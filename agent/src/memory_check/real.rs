@@ -12,6 +12,7 @@
 //! only into the settings file of the scratch home, which is private and removed with it. Nothing
 //! of a case, of the memory or of a model answer is logged.
 
+use std::ffi::OsString;
 use std::io::Write as _;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ use time::format_description::well_known::Rfc3339;
 use super::judge::{self, Held};
 use super::{Case, Judging, Session, Sessions, Tokens};
 use crate::activity::label;
+use crate::claude_code::{CHECK_CONFIG_DIR_VAR, CHECK_TOKEN_VAR};
 use crate::claude_model::ClaudeModel;
 use crate::ipc::request;
 use crate::model::{ClaudeModelName, Flow};
@@ -463,8 +465,8 @@ impl Drop for Live {
 /// Where the scratch `claude` finds the person's one Claude Code login.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SignIn {
-    /// `CLAUDE_CODE_OAUTH_TOKEN` is set: the scratch `claude` inherits it and needs nothing else.
-    Token,
+    /// `CLAUDE_CODE_OAUTH_TOKEN` is set: the scratch agent hands it to `claude` and nothing else.
+    Token(OsString),
     /// The config folder of the person's login, read in place by the scratch `claude`.
     ConfigDir(PathBuf),
     /// No folder is known (on a Mac the login is in the keychain, which the scratch home does not hide).
@@ -474,8 +476,8 @@ pub enum SignIn {
 /// Finds the login a scratch `claude` should use, from the environment of this process.
 ///
 /// No login file is ever copied: a refresh token is single use, so a copy that refreshes first
-/// kills the person's own login. The scratch `claude` either inherits the token from the
-/// environment, or reads the real config folder in place.
+/// kills the person's own login. The scratch `claude` gets the token, or reads the real config
+/// folder in place.
 #[must_use]
 pub fn claude_sign_in() -> SignIn {
     sign_in_from(
@@ -486,34 +488,39 @@ pub fn claude_sign_in() -> SignIn {
 }
 
 fn sign_in_from(
-    token: Option<std::ffi::OsString>,
-    config_dir: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
+    token: Option<OsString>,
+    config_dir: Option<OsString>,
+    home: Option<OsString>,
 ) -> SignIn {
-    if token.is_some_and(|t| !t.is_empty()) {
-        return SignIn::Token;
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        return SignIn::Token(token);
     }
-    let dir = config_dir
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home.map(|h| PathBuf::from(h).join(".claude")));
-    match dir {
+    // A folder the person named stays named, file or not: on a Mac the keychain entry is named
+    // after it.
+    if let Some(dir) = config_dir.filter(|d| !d.is_empty()) {
+        return SignIn::ConfigDir(PathBuf::from(dir));
+    }
+    match home.map(|h| PathBuf::from(h).join(".claude")) {
         Some(dir) if dir.join(".credentials.json").is_file() => SignIn::ConfigDir(dir),
         _ => SignIn::Keychain,
     }
 }
 
-/// Points a scratch agent's `claude` at the person's login: with a token in the environment the
-/// agent inherits it (nothing here removes it); otherwise `CLAUDE_CONFIG_DIR` names the real
-/// config folder, because the scratch `HOME` has no login of its own.
+/// Hands a scratch agent the person's login for its `claude`. The agent starts `claude` without
+/// `CLAUDE_CODE_*` and reads `CLAUDE_CONFIG_DIR` for its own scans of the person's files, so the
+/// login goes under names only the `claude` child maps back ([`crate::claude_code::CHECK_TOKEN_VAR`]):
+/// the agent's own scans keep reading the scratch home.
 pub fn apply_claude_sign_in(cmd: &mut Command, sign_in: &SignIn) {
+    cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN")
+        .env_remove("CLAUDE_CONFIG_DIR");
     match sign_in {
+        SignIn::Token(token) => {
+            cmd.env(CHECK_TOKEN_VAR, token);
+        }
         SignIn::ConfigDir(dir) => {
-            cmd.env("CLAUDE_CONFIG_DIR", dir);
+            cmd.env(CHECK_CONFIG_DIR_VAR, dir);
         }
-        SignIn::Token | SignIn::Keychain => {
-            cmd.env_remove("CLAUDE_CONFIG_DIR");
-        }
+        SignIn::Keychain => {}
     }
 }
 
@@ -543,41 +550,56 @@ mod tests {
     use std::io::Read as _;
     use std::os::unix::net::UnixStream;
 
-    fn os(s: &str) -> std::ffi::OsString {
+    fn os(s: &str) -> OsString {
         s.into()
     }
 
-    #[test]
-    fn a_token_in_the_environment_is_inherited_and_no_login_is_copied() {
-        let sign_in = sign_in_from(Some(os("t")), Some(os("/real/claude")), Some(os("/home/p")));
-        assert_eq!(sign_in, SignIn::Token);
-        let mut cmd = Command::new("true");
-        apply_claude_sign_in(&mut cmd, &sign_in);
-        // The token is not touched, and no config folder is set.
-        let envs: Vec<_> = cmd.get_envs().collect();
-        assert!(envs.iter().all(|(k, _)| *k != "CLAUDE_CODE_OAUTH_TOKEN"));
-        assert!(envs.contains(&(std::ffi::OsStr::new("CLAUDE_CONFIG_DIR"), None)));
+    fn value(cmd: &Command, name: &str) -> Option<OsString> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == name)
+            .and_then(|(_, v)| v.map(OsString::from))
+    }
+
+    fn removed(cmd: &Command, name: &str) -> bool {
+        cmd.get_envs().any(|(k, v)| k == name && v.is_none())
     }
 
     #[test]
-    fn without_a_token_the_real_config_folder_is_passed_in_place() {
+    fn a_token_is_handed_over_for_claude_only_and_no_login_is_copied() {
+        let sign_in = sign_in_from(Some(os("t")), Some(os("/real/claude")), Some(os("/home/p")));
+        assert_eq!(sign_in, SignIn::Token(os("t")));
+        let mut cmd = Command::new("true");
+        apply_claude_sign_in(&mut cmd, &sign_in);
+        assert_eq!(value(&cmd, CHECK_TOKEN_VAR), Some(os("t")));
+        // The agent's own variables for the login are removed, so its scans stay in the scratch home.
+        assert!(removed(&cmd, "CLAUDE_CODE_OAUTH_TOKEN"));
+        assert!(removed(&cmd, "CLAUDE_CONFIG_DIR"));
+        assert!(value(&cmd, CHECK_CONFIG_DIR_VAR).is_none());
+    }
+
+    #[test]
+    fn without_a_token_the_real_config_folder_is_handed_over_in_place() {
         let dir = std::env::temp_dir().join(format!("cb-si-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
-        let sign_in = sign_in_from(
+        let sign_in = sign_in_from(None, None, Some(dir.parent().unwrap().into()));
+        // `$HOME/.claude` has no file here, so the keychain is assumed ...
+        assert_eq!(sign_in, SignIn::Keychain);
+        // ... and a named folder stays named, with or without a file in it.
+        let named = sign_in_from(
             None,
             Some(dir.clone().into_os_string()),
             Some(os("/home/p")),
         );
-        assert_eq!(sign_in, SignIn::ConfigDir(dir.clone()));
+        assert_eq!(named, SignIn::ConfigDir(dir.clone()));
         let mut cmd = Command::new("true");
-        apply_claude_sign_in(&mut cmd, &sign_in);
-        let set = cmd
-            .get_envs()
-            .find(|(k, _)| *k == "CLAUDE_CONFIG_DIR")
-            .and_then(|(_, v)| v);
-        assert_eq!(set, Some(dir.as_os_str()));
-        // Nothing is written into a scratch home: the folder is the original, untouched.
+        apply_claude_sign_in(&mut cmd, &named);
+        assert_eq!(
+            value(&cmd, CHECK_CONFIG_DIR_VAR),
+            Some(dir.clone().into_os_string())
+        );
+        assert!(removed(&cmd, "CLAUDE_CONFIG_DIR"));
+        // Nothing was written: the folder is the original.
         assert_eq!(
             std::fs::read_to_string(dir.join(".credentials.json")).unwrap(),
             "{}"
@@ -586,9 +608,26 @@ mod tests {
     }
 
     #[test]
-    fn with_no_login_file_the_keychain_is_assumed() {
+    fn an_empty_token_and_no_folder_means_the_keychain() {
         let sign_in = sign_in_from(Some(os("")), None, Some(os("/nonexistent-home")));
         assert_eq!(sign_in, SignIn::Keychain);
+    }
+
+    #[test]
+    fn an_old_scratch_folder_is_swept_and_a_new_one_is_not() {
+        let old = std::env::temp_dir().join(format!("cb-sweeptest-old-{}", std::process::id()));
+        let new = std::env::temp_dir().join(format!("cb-sweeptest-new-{}", std::process::id()));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let back = std::time::SystemTime::now() - Duration::from_hours(48);
+        std::fs::File::open(&old)
+            .unwrap()
+            .set_modified(back)
+            .unwrap();
+        sweep_old_scratch("cb-sweeptest-");
+        assert!(!old.exists());
+        assert!(new.exists());
+        let _ = std::fs::remove_dir_all(&new);
     }
 
     /// What the socket answers to `memory-check`, as the lines it sends.

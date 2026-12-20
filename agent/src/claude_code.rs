@@ -220,14 +220,37 @@ fn is_scrubbed(name: &OsStr) -> bool {
         || upper == "ELECTRON_RUN_AS_NODE"
 }
 
-/// The environment `claude` starts with: that of `search` less what [`is_scrubbed`] names. For the
+/// The memory check's scratch agent gets the sign-in for `claude` under these names, which
+/// nothing else reads: the agent's own scans must not follow the person's real config folder, and
+/// the token a parent session passes on stays scrubbed.
+pub const CHECK_TOKEN_VAR: &str = "CONSTRUCT_CHECK_CLAUDE_CODE_OAUTH_TOKEN";
+/// See [`CHECK_TOKEN_VAR`]: the person's real Claude config folder, for the child only.
+pub const CHECK_CONFIG_DIR_VAR: &str = "CONSTRUCT_CHECK_CLAUDE_CONFIG_DIR";
+
+/// The environment `claude` starts with: that of `search` less what [`is_scrubbed`] names, plus
+/// the sign-in the memory check hands over ([`CHECK_TOKEN_VAR`], [`CHECK_CONFIG_DIR_VAR`]). For the
 /// chat turn, which starts `claude` itself.
-pub(crate) fn scrubbed_env(search: &Search) -> impl Iterator<Item = (&OsString, &OsString)> {
-    search
+pub(crate) fn scrubbed_env(search: &Search) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = search
         .env
         .iter()
-        .filter(|(name, _)| !is_scrubbed(name))
-        .map(|(name, value)| (name, value))
+        .filter(|(name, _)| {
+            !is_scrubbed(name) && name != CHECK_TOKEN_VAR && name != CHECK_CONFIG_DIR_VAR
+        })
+        .cloned()
+        .collect();
+    for (from, to) in [
+        (CHECK_TOKEN_VAR, "CLAUDE_CODE_OAUTH_TOKEN"),
+        (CHECK_CONFIG_DIR_VAR, "CLAUDE_CONFIG_DIR"),
+    ] {
+        if let Some((_, value)) = search.env.iter().find(|(name, _)| name == from)
+            && !value.is_empty()
+        {
+            env.retain(|(name, _)| name != to);
+            env.push((to.into(), value.clone()));
+        }
+    }
+    env
 }
 
 /// Runs `program` with `args` and the environment of `search` less what [`is_scrubbed`] names;
@@ -241,6 +264,50 @@ pub(crate) fn run(search: &Search, program: &Path, args: &[&str], limit: Duratio
         success: ran.status.success(),
         out: String::from_utf8_lossy(&ran.out).into_owned(),
     })
+}
+
+#[cfg(test)]
+mod check_env_tests {
+    use super::*;
+
+    fn search(env: &[(&str, &str)]) -> Search {
+        Search {
+            path: None,
+            home: None,
+            system: false,
+            env: env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
+        }
+    }
+
+    fn get(env: &[(OsString, OsString)], name: &str) -> Option<String> {
+        env.iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn the_checks_sign_in_reaches_claude_and_a_planted_token_does_not() {
+        let env = scrubbed_env(&search(&[
+            ("CLAUDE_CODE_OAUTH_TOKEN", "planted"),
+            (CHECK_TOKEN_VAR, "given"),
+            (CHECK_CONFIG_DIR_VAR, "/real/claude"),
+        ]));
+        assert_eq!(
+            get(&env, "CLAUDE_CODE_OAUTH_TOKEN").as_deref(),
+            Some("given")
+        );
+        assert_eq!(
+            get(&env, "CLAUDE_CONFIG_DIR").as_deref(),
+            Some("/real/claude")
+        );
+        assert!(get(&env, CHECK_TOKEN_VAR).is_none());
+    }
+
+    #[test]
+    fn without_the_checks_variables_the_token_stays_scrubbed() {
+        let env = scrubbed_env(&search(&[("CLAUDE_CODE_OAUTH_TOKEN", "planted")]));
+        assert!(get(&env, "CLAUDE_CODE_OAUTH_TOKEN").is_none());
+    }
 }
 
 /// The version out of `claude --version` ("2.1.0 (Claude Code)").
