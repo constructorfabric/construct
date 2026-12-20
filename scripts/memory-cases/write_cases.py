@@ -308,13 +308,44 @@ def write_plan(plan, writer, attempts=2):
     return None, note
 
 
+def profile_facts(entities, links):
+    """The facts of a starting profile, as the check adds them (`{property, value}`).
+
+    The profile schema holds no link from a tracker key, a part or a piece of work to an entity, so the
+    link is stated where the schema has a place for it: in the entity's `summary`; a commitment is seeded
+    as an activity with that summary. `entities` is [{type, value}], `links` is [{from: {kind, value}, to: {type, value}}]."""
+    facts = []
+    for entity in entities:
+        said = []
+        for link in links:
+            if link["to"] != {"type": entity["type"], "value": entity["value"]}:
+                continue
+            kind, value = link["from"]["kind"], link["from"]["value"]
+            said.append({
+                "tracker_key": f"Its issues are in the tracker project {value}.",
+                "ticket": f"Its umbrella ticket is {value}.",
+                "work": f"The {value} is a piece of its work.",
+                "part": f"It includes the {value}.",
+            }[kind])
+        value = {"name": entity["value"], "summary": " ".join(said)} if said else {"name": entity["value"]}
+        # The administrator's add takes no node that needs an owner, and a commitment hangs on a thing: the
+        # context of a commitment is seeded as the activity it belongs to, which the root owns.
+        facts.append({"property": "activity" if entity["type"] == "commitment" else entity["type"], "value": value})
+    return facts
+
+
 def to_case(plan, texts):
-    """The case of the check (`agent/tests/eval/memory.json`): the plan with text in each message."""
-    return {
+    """The case of the check (`agent/tests/eval/memory.json`): the plan with text in each message.
+    A plan with a starting profile gives the case a `profile`; one without gives it none."""
+    case = {
         "name": plan["id"], "folder": plan["folder"], "kinds": plan["kinds"],
         "steps": [{"messages": t} for t in texts],
         "expect": plan["expect"], "forbid": plan["forbid"],
     }
+    profile = plan.get("profile") or {}
+    if profile.get("links"):
+        case["profile"] = profile_facts(profile["entities"], profile["links"])
+    return case
 
 
 # ---- the blind reader ----------------------------------------------------------------------------------

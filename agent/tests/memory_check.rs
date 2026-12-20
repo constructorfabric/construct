@@ -9,7 +9,7 @@ use std::thread;
 
 use construct_agent::ipc::Server;
 use construct_agent::memory_check::judge::{self, Held};
-use construct_agent::memory_check::{Case, Judging, Session, Sessions, Tokens, cases, run};
+use construct_agent::memory_check::{Case, Fact, Judging, Session, Sessions, Tokens, cases, run};
 use construct_agent::settings::Settings;
 use serde_json::{Value, json};
 
@@ -358,4 +358,96 @@ fn a_type_named_only_in_kinds_is_scored_so_a_held_one_counts_against_the_case() 
     let (verdict, lines) = lines_of(&cases, &mut memories, &mut judging);
     assert_eq!(lines[0]["checks"], json!(["project"]));
     assert_eq!(verdict, Some(false), "{lines:?}");
+}
+
+/// A session that writes down what is done to it, in order.
+struct Recorder {
+    events: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Session for Recorder {
+    fn seed(&mut self, facts: &[Fact]) -> Result<(), String> {
+        let mut events = self.events.lock().unwrap();
+        events.extend(
+            facts
+                .iter()
+                .map(|f| format!("seed {} {}", f.property, f.value["name"].as_str().unwrap())),
+        );
+        Ok(())
+    }
+
+    fn say(&mut self, _: &str, messages: &[String]) -> Result<(), String> {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("say {}", messages.join(" ")));
+        Ok(())
+    }
+
+    fn memory(&mut self) -> Result<Vec<Held>, String> {
+        self.events.lock().unwrap().push("memory".into());
+        Ok(Vec::new())
+    }
+
+    fn planner_tokens(&mut self) -> Tokens {
+        Tokens::default()
+    }
+}
+
+struct Recording {
+    events: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Sessions for Recording {
+    fn open(&mut self, _: &Case) -> Result<Box<dyn Session>, String> {
+        Ok(Box::new(Recorder {
+            events: self.events.clone(),
+        }))
+    }
+}
+
+fn events_of(cases: &[Case]) -> Vec<String> {
+    let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut sessions = Recording {
+        events: events.clone(),
+    };
+    run(&mut sessions, &mut Judging5::default(), cases, &mut |_| {
+        true
+    });
+    let seen = events.lock().unwrap();
+    seen.clone()
+}
+
+#[test]
+fn the_starting_profile_of_a_case_is_in_the_memory_before_its_first_message() {
+    let cases: Vec<Case> = serde_json::from_value(json!([{
+        "name": "a",
+        "folder": "/w/a",
+        "profile": [
+            { "property": "product", "value": { "name": "Atlas", "summary": "Its issues are in the tracker project ABC." } },
+            { "property": "project", "value": { "name": "Borealis" } }
+        ],
+        "steps": [{ "messages": ["one"] }, { "messages": ["two"] }],
+        "expect": [{ "type": "product", "value": "Atlas" }]
+    }]))
+    .unwrap();
+    assert_eq!(
+        events_of(&cases),
+        [
+            "seed product Atlas",
+            "seed project Borealis",
+            "say one",
+            "say two",
+            "memory"
+        ]
+    );
+}
+
+#[test]
+fn a_case_without_a_profile_seeds_nothing_and_the_committed_cases_have_none() {
+    assert_eq!(
+        events_of(&two_cases()),
+        ["say one", "memory", "say two", "memory"]
+    );
+    assert!(cases().unwrap().iter().all(|c| c.profile.is_empty()));
 }

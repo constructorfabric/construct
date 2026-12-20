@@ -39,6 +39,15 @@
         "type": "project",
         "value": "CFD"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Drenkrirgak",
+          "summary": "Its issues are in the tracker project CFD."
+        }
+      }
     ]
   },
   {
@@ -197,6 +206,15 @@
         "type": "project",
         "value": "ZNF"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Krolzhexnol",
+          "summary": "Its issues are in the tracker project ZNF."
+        }
+      }
     ]
   },
   {
@@ -279,6 +297,15 @@
       {
         "type": "project",
         "value": "onboarding screens"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vlulskamkrol rollout",
+          "summary": "The onboarding screens is a piece of its work."
+        }
       }
     ]
   },
@@ -404,6 +431,15 @@
       {
         "type": "project",
         "value": "GFM"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Trarzhimvo",
+          "summary": "Its issues are in the tracker project GFM."
+        }
       }
     ]
   },
@@ -581,7 +617,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vlalvlirdruk",
+          "summary": "Its umbrella ticket is GFM-1437."
+        }
+      }
+    ]
   },
   {
     "name": "s2-designer-w0-plain-activity-1",
@@ -748,6 +793,15 @@
       {
         "type": "project",
         "value": "VKC"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Giktrelpek",
+          "summary": "Its issues are in the tracker project VKC."
+        }
       }
     ]
   },
@@ -1038,6 +1092,15 @@
         "type": "project",
         "value": "empty states"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Droxzhaxku redesign",
+          "summary": "The empty states is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -1122,7 +1185,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Mamtroxgik",
+          "summary": "Its umbrella ticket is RSD-4015."
+        }
+      }
+    ]
   },
   {
     "name": "s3-designer-w0-mixed-1",
@@ -1247,6 +1319,15 @@
       {
         "type": "project",
         "value": "QMP"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Kamvlomven",
+          "summary": "Its issues are in the tracker project QMP."
+        }
       }
     ]
   },
@@ -1400,7 +1481,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Skurvlamvu refresh",
+          "summary": "Its umbrella ticket is CFM-6302."
+        }
+      }
+    ]
   },
   {
     "name": "s3-designer-w2-context-tracker-ticket-1",
@@ -1441,6 +1531,15 @@
       {
         "type": "project",
         "value": "NJM"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Lexdrorpa",
+          "summary": "Its issues are in the tracker project NJM."
+        }
       }
     ]
   },
@@ -1538,6 +1637,15 @@
       {
         "type": "product",
         "value": "empty states"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Bixdrukskan",
+          "summary": "The empty states is a piece of its work."
+        }
       }
     ]
   },
@@ -1646,7 +1754,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Makdralzhox rollout",
+          "summary": "Its umbrella ticket is TRS-7825."
+        }
+      }
+    ]
   },
   {
     "name": "s4-designer-w0-context-tracker-ticket-1",
@@ -1687,6 +1804,15 @@
       {
         "type": "project",
         "value": "JHV"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Zumkrolkex",
+          "summary": "Its issues are in the tracker project JHV."
+        }
       }
     ]
   },
@@ -1822,6 +1948,15 @@
       {
         "type": "project",
         "value": "onboarding screens"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Drakzhukzhu rollout",
+          "summary": "The onboarding screens is a piece of its work."
+        }
       }
     ]
   },

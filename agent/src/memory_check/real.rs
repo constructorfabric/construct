@@ -27,7 +27,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::judge::{self, Held};
-use super::{Case, Judging, Session, Sessions, Tokens};
+use super::{Case, Fact, Judging, Session, Sessions, Tokens};
 use crate::activity::label;
 use crate::claude_code::{CHECK_CONFIG_DIR_VAR, CHECK_TOKEN_VAR};
 use crate::claude_model::ClaudeModel;
@@ -364,7 +364,47 @@ impl Live {
     }
 }
 
+/// Adds `fact` to the memory of the scratch agent whose files are under `root`, as an
+/// administrator does through the host's own port and token. Nothing is sent to a model.
+///
+/// # Errors
+/// A fixed text with the status the host answered, never the fact.
+pub fn add_fact(root: &Path, fact: &Fact) -> Result<(), String> {
+    let connection: Value = std::fs::read_to_string(root.join("run/construct/connection.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or("the scratch agent has no connection file")?;
+    let token = connection["token"]
+        .as_str()
+        .ok_or("the connection file has no token")?;
+    let subject = toolkit_security::constants::DEFAULT_SUBJECT_ID;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let response = agent
+        .post(&format!(
+            "http://127.0.0.1:{}/construct/v1/admin/subjects/{subject}/facts",
+            connection["port"]
+        ))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .send(json!({ "property": fact.property, "value": fact.value }).to_string())
+        .map_err(|_| "the starting profile could not be sent".to_owned())?;
+    match response.status().as_u16() {
+        201 => Ok(()),
+        status => Err(format!(
+            "the host refused a fact of the starting profile: {status}"
+        )),
+    }
+}
+
 impl Session for Live {
+    fn seed(&mut self, facts: &[Fact]) -> Result<(), String> {
+        facts.iter().try_for_each(|fact| add_fact(&self.root, fact))
+    }
+
     fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String> {
         let path = self.log();
         let io = |e: std::io::Error| e.kind().to_string();

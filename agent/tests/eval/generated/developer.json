@@ -39,6 +39,15 @@
         "type": "project",
         "value": "QNF"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Pikvlalvuk",
+          "summary": "Its issues are in the tracker project QNF."
+        }
+      }
     ]
   },
   {
@@ -96,6 +105,15 @@
         "type": "product",
         "value": "usage dashboard"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Zenzhemfin",
+          "summary": "The usage dashboard is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -147,7 +165,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vurtrarvi",
+          "summary": "Its umbrella ticket is CMH-6063."
+        }
+      }
+    ]
   },
   {
     "name": "s1-developer-w1-context-tracker-ticket-1",
@@ -188,6 +215,15 @@
       {
         "type": "project",
         "value": "FQJ"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Loxvlamgu",
+          "summary": "Its issues are in the tracker project FQJ."
+        }
       }
     ]
   },
@@ -309,6 +345,15 @@
       {
         "type": "product",
         "value": "onboarding emails"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Luldrunbi",
+          "summary": "The onboarding emails is a piece of its work."
+        }
       }
     ]
   },
@@ -489,6 +534,15 @@
         "type": "product",
         "value": "access report"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Falskixskik",
+          "summary": "The access report is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -652,6 +706,15 @@
         "type": "product",
         "value": "billing sync"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Rextrexkrok",
+          "summary": "The billing sync is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -711,7 +774,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Trurkrilfen migration",
+          "summary": "Its umbrella ticket is ZTT-9613."
+        }
+      }
+    ]
   },
   {
     "name": "s2-developer-w1-plain-activity-1",
@@ -982,6 +1054,15 @@
         "type": "project",
         "value": "GMJ"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Gonkrakvum",
+          "summary": "Its issues are in the tracker project GMJ."
+        }
+      }
     ]
   },
   {
@@ -1066,7 +1147,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Zulzhiltel",
+          "summary": "Its umbrella ticket is FMS-3794."
+        }
+      }
+    ]
   },
   {
     "name": "s3-developer-w0-mixed-1",
@@ -1265,7 +1355,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vliltrelvli relaunch",
+          "summary": "Its umbrella ticket is LTW-4838."
+        }
+      }
+    ]
   },
   {
     "name": "s3-developer-w1-context-tracker-ticket-1",
@@ -1306,6 +1405,15 @@
       {
         "type": "project",
         "value": "FNV"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Nirvlokskax",
+          "summary": "Its issues are in the tracker project FNV."
+        }
       }
     ]
   },
@@ -1662,6 +1770,15 @@
         "type": "product",
         "value": "usage dashboard"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Dakkrorkem",
+          "summary": "The usage dashboard is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -1730,6 +1847,15 @@
       {
         "type": "project",
         "value": "KJX"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Pexzhaxpen",
+          "summary": "Its issues are in the tracker project KJX."
+        }
       }
     ]
   },
@@ -1854,6 +1980,15 @@
       {
         "type": "project",
         "value": "audit trail"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Temtremkrik pilot",
+          "summary": "The audit trail is a piece of its work."
+        }
       }
     ]
   },
