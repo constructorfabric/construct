@@ -512,16 +512,28 @@ impl Findings {
     /// folder, its branch and how often its user named each id.
     #[must_use]
     pub fn assign(&self, folder: &str, branch: &str, named: &[(String, i64)]) -> Assigned {
-        let project = assign::project_of(folder);
+        let of_folder = assign::project_of(folder);
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        // A folder that is there, holds no repository and is tied to no project by the findings
+        // names none: a session whose only sign of a project is a new folder gives no project. A
+        // folder that is gone cannot be looked at, so it keeps the name it had.
+        let named_by_folder = !std::path::Path::new(&of_folder).exists()
+            || assign::place_of(folder, home.as_deref()) == assign::Place::Repository
+            || self.mapping_of(&of_folder).is_some();
+        let project = if named_by_folder {
+            of_folder.clone()
+        } else {
+            String::new()
+        };
         if self.mappings.is_empty() {
             return Assigned {
                 ticket: assign::ticket_for(folder, branch, named),
-                collection: self.collection_of(&project, "", ""),
+                collection: self.collection_of(&of_folder, "", ""),
                 project,
                 ..Assigned::default()
             };
         }
-        let mapping = self.mapping_of(&project);
+        let mapping = self.mapping_of(&of_folder);
         let tracker = mapping.map(|m| m.tracker.as_str());
         // The ids of the tracker first; then the ids no tracker has a project for, which the
         // findings say nothing about, so the plain rules take them as they are.
@@ -554,7 +566,7 @@ impl Findings {
         } else {
             self.area_label(&tracker, &key)
         };
-        let collection = self.collection_of(&project, &key, &area);
+        let collection = self.collection_of(&of_folder, &key, &area);
         let ticket = if ticket.is_empty() {
             ticket
         } else {
@@ -1131,6 +1143,26 @@ mod tests {
                 "",
             ]
         );
+    }
+
+    #[test]
+    fn a_new_folder_alone_gives_no_project_and_a_repository_or_a_tied_folder_does() {
+        let base = std::env::temp_dir().join(format!("folder-project-{}", std::process::id()));
+        let repository = base.join("shop");
+        std::fs::create_dir_all(repository.join(".git")).unwrap();
+        let fresh = base.join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        let none = Findings::default();
+        let repo_folder = repository.to_string_lossy().into_owned();
+        let fresh_folder = fresh.to_string_lossy().into_owned();
+        // Under the temporary folder every folder is shared; a repository is still one.
+        assert_eq!(none.assign(&repo_folder, "", &[]).project, repo_folder);
+        assert_eq!(none.assign(&fresh_folder, "", &[]).project, "");
+        // A folder that is gone is not looked at: the sessions of an old folder keep their project.
+        assert_eq!(none.assign("/w/gone", "", &[]).project, "/w/gone");
+        let tied = parse(TEXT);
+        assert_eq!(tied.assign("/w/shop", "", &[]).project, "/w/shop");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
