@@ -114,6 +114,10 @@ const SET: &str = "CONSTRUCT_EVAL_SET";
 /// can be split into runs short enough for one sitting. Unset takes every persona.
 const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
 
+/// A file the run appends one line to for each case it finishes, and reads again at the start: a run
+/// that is stopped (a session that ends, a machine that restarts) goes on from the cases it has not done.
+const PROGRESS: &str = "CONSTRUCT_EVAL_PROGRESS";
+
 fn generated_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval/generated")
 }
@@ -563,6 +567,22 @@ impl Tokens {
                     .fetch_add((field("cost=") * 1e6) as u64, Ordering::SeqCst);
             }
         }
+    }
+
+    fn all(&self) -> [u64; 4] {
+        [
+            self.calls.load(Ordering::SeqCst),
+            self.prompt.load(Ordering::SeqCst),
+            self.answer.load(Ordering::SeqCst),
+            self.cost.load(Ordering::SeqCst),
+        ]
+    }
+
+    fn put(&self, n: [u64; 4]) {
+        self.calls.fetch_add(n[0], Ordering::SeqCst);
+        self.prompt.fetch_add(n[1], Ordering::SeqCst);
+        self.answer.fetch_add(n[2], Ordering::SeqCst);
+        self.cost.fetch_add(n[3], Ordering::SeqCst);
     }
 
     fn get(&self) -> (u64, u64, u64) {
@@ -1064,6 +1084,7 @@ fn quality_table(title: &str, rows: &BTreeMap<String, Count>) -> String {
 #[test]
 #[allow(clippy::too_many_lines)]
 #[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
+#[allow(clippy::cast_possible_truncation)]
 fn the_memory_meets_the_level_of_each_type() {
     let eval = Arc::new(Eval::from_env());
     let planner_tokens = Arc::new(Tokens::default());
@@ -1084,18 +1105,94 @@ fn the_memory_meets_the_level_of_each_type() {
     let mut by_way: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();
     let mut no_verdict = 0;
+    let progress_path = std::env::var(PROGRESS).ok();
+    let mut finished: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(path) = &progress_path {
+        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+            if let Ok(row) = serde_json::from_str::<Value>(line)
+                && let Some(name) = row["name"].as_str()
+            {
+                finished.insert(name.to_owned(), row.clone());
+            }
+        }
+    }
     for labelled in &cases {
+        let key = format!("{}/{}", labelled.set, labelled.case.name);
         let mut own: BTreeMap<String, Count> = BTreeMap::new();
-        let result = run_case(
-            &labelled.case,
-            &eval,
-            &relay_url,
-            &mut judge,
-            &mut own,
-            &mut report,
-            &planner_tokens,
-        );
-        no_verdict += result.no_verdict;
+        let mut hits: Vec<(String, bool)> = Vec::new();
+        if let Some(row) = finished.get(&key) {
+            // Done in an earlier run: its numbers come from the file.
+            for (kind, n) in row["own"].as_object().into_iter().flatten() {
+                let n = |i: usize| n[i].as_u64().unwrap_or(0) as usize;
+                own.insert(
+                    kind.clone(),
+                    Count {
+                        right: n(0),
+                        said: n(1),
+                        wanted: n(2),
+                    },
+                );
+            }
+            for h in row["hits"].as_array().into_iter().flatten() {
+                hits.push((
+                    h[0].as_str().unwrap_or_default().to_owned(),
+                    h[1].as_bool().unwrap_or(false),
+                ));
+            }
+            no_verdict += row["no_verdict"].as_u64().unwrap_or(0) as usize;
+            let take = |name: &str| -> [u64; 4] {
+                let v = &row[name];
+                std::array::from_fn(|i| v[i].as_u64().unwrap_or(0))
+            };
+            planner_tokens.put(take("planner"));
+            judge_tokens.put(take("judge"));
+        } else {
+            let (planner_before, judge_before) = (planner_tokens.all(), judge_tokens.all());
+            let result = run_case(
+                &labelled.case,
+                &eval,
+                &relay_url,
+                &mut judge,
+                &mut own,
+                &mut report,
+                &planner_tokens,
+            );
+            no_verdict += result.no_verdict;
+            for (kind, value, right) in &result.entities {
+                if let Some(ways) = labelled.ways.get(&(kind.clone(), value.clone())) {
+                    // The way that makes the entity interesting counts; an entity only named plainly is `named`.
+                    let way = ["context", "request", "ticket_id", "short"]
+                        .into_iter()
+                        .find(|w| ways.iter().any(|x| x == w))
+                        .map_or("named", |w| match w {
+                            "short" => "short form",
+                            "ticket_id" => "ticket id",
+                            "request" => "request",
+                            _ => "implied by context",
+                        });
+                    hits.push((way.to_owned(), *right));
+                }
+            }
+            if let Some(path) = &progress_path {
+                let diff = |after: [u64; 4], before: [u64; 4]| -> Vec<u64> {
+                    (0..4).map(|i| after[i] - before[i]).collect()
+                };
+                let row = serde_json::json!({
+                    "name": key,
+                    "own": own.iter().map(|(k, c)| (k.clone(), [c.right, c.said, c.wanted])).collect::<BTreeMap<_, _>>(),
+                    "hits": hits,
+                    "no_verdict": result.no_verdict,
+                    "planner": diff(planner_tokens.all(), planner_before),
+                    "judge": diff(judge_tokens.all(), judge_before),
+                });
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .unwrap_or_else(|e| panic!("{PROGRESS}: {e}"));
+                writeln!(file, "{row}").unwrap();
+            }
+        }
         let add = |into: &mut BTreeMap<String, Count>, key: String, count: Count| {
             let sum = into.entry(key).or_default();
             sum.right += count.right;
@@ -1119,25 +1216,13 @@ fn the_memory_meets_the_level_of_each_type() {
                 );
             }
         }
-        for (kind, value, right) in &result.entities {
-            if let Some(ways) = labelled.ways.get(&(kind.clone(), value.clone())) {
-                // The way that makes the entity interesting counts; an entity only named plainly is `named`.
-                let way = ["context", "request", "ticket_id", "short"]
-                    .into_iter()
-                    .find(|w| ways.iter().any(|x| x == w))
-                    .map_or("named", |w| match w {
-                        "short" => "short form",
-                        "ticket_id" => "ticket id",
-                        "request" => "request",
-                        _ => "implied by context",
-                    });
-                let count = Count {
-                    right: usize::from(*right),
-                    said: 0,
-                    wanted: 1,
-                };
-                add(&mut by_way, way.to_owned(), count);
-            }
+        for (way, right) in hits {
+            let count = Count {
+                right: usize::from(right),
+                said: 0,
+                wanted: 1,
+            };
+            add(&mut by_way, way, count);
         }
     }
     writeln!(report, "{:<20} {:>9} {:>7}", "type", "precision", "recall").unwrap();
