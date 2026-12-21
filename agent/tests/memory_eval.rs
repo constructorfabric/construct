@@ -952,8 +952,25 @@ impl Stand {
         self.wait("the backfill", Duration::from_mins(60), |s| {
             let backfill = &s["facts"]["backfill"];
             assert_ne!(backfill["state"], "stopped", "{backfill}");
-            backfill["state"] == "done" && backfill["left"] == 0
+            // A backfill whose last prompt failed stays `running` in the host; every prompt is out
+            // of the queue and counted as sent or failed then, which is the end of the run.
+            let counted =
+                backfill["sent"].as_u64().unwrap_or(0) + backfill["failed"].as_u64().unwrap_or(0);
+            backfill["left"] == 0
+                && (backfill["state"] == "done"
+                    || counted >= backfill["total"].as_u64().unwrap_or(0))
         });
+        let status = self.status().unwrap();
+        let backfill = &status["facts"]["backfill"];
+        writeln!(
+            std::io::stderr(),
+            "backfill: total {} sent {} stored {} failed {}",
+            backfill["total"],
+            backfill["sent"],
+            backfill["stored"],
+            backfill["failed"]
+        )
+        .unwrap();
     }
 
     /// Waits until the host has handled `total` prompts (sent to the planner or failed).
