@@ -93,7 +93,8 @@ SURNAMES = (
     "Berg", "Costa", "Dahl", "Ekman", "Falk", "Grau", "Holm", "Ivers", "Jansen", "Kovac",
     "Lind", "Moreau", "Novak", "Ortiz", "Petrov", "Quinn", "Rossi", "Sato", "Torres", "Vidal",
 )  # fmt: skip
-# The colleagues who asked in an earlier run, one a line, in the work folder.
+# The colleagues who asked in an earlier run, in the work folder: a line is the colleague, a tab
+# and the text of the scenario as a JSON string; a colleague with no text counts for every text.
 ASKED = "asked.txt"
 # A suggestion is the one planted when this share of the words of its quote is in the planted text.
 QUOTE_MATCH = 0.5
@@ -340,17 +341,16 @@ def run_words(rng: random.Random, person: str, asked: set[str], today: datetime.
     """The words that change on every run. The agent never suggests a request again once it was
     dismissed or closed: the id of a suggestion is who asks and what, and the summary of what does
     not always keep the number. So a request that is to give a card on every run comes from a
-    colleague who never asked before, and asks with a number drawn for the run. `other` is a
-    second colleague, for the messages around it, and `week_ago` the day a week before today."""
+    colleague not in `asked`, the colleagues who asked with the same text before, and asks with a
+    number drawn for the run. `other` is a second colleague, for the messages around it, and
+    `week_ago` the day a week before today."""
     names = [
-        f"{first} {last}"
-        for first in COLLEAGUES
-        for last in SURNAMES
-        if first.lower() != person.lower() and f"{first} {last}" not in asked
+        f"{first} {last}" for first in COLLEAGUES for last in SURNAMES if first.lower() != person.lower()
     ]
-    if not names:
-        raise SetupError(f"every colleague of the list has asked before (see {ASKED})")
-    colleague = rng.choice(names)
+    fresh = [n for n in names if n not in asked]
+    if not fresh:
+        raise SetupError(f"every colleague of the list has asked with this text before (see {ASKED})")
+    colleague = rng.choice(fresh)
     other = rng.choice([n for n in names if n.split()[0] != colleague.split()[0]])
     week_ago = today - datetime.timedelta(days=7)
     return {
@@ -1321,11 +1321,13 @@ class Runner:
         result = Result(scenario.name, scenario.expect, run=n)
         wanted = wanted_skills(scenario, self.settings)
         asked_file = self.settings.work_dir / ASKED
-        asked = set(asked_file.read_text().splitlines()) if asked_file.is_file() else set()
+        lines = asked_file.read_text().splitlines() if asked_file.is_file() else []
+        text = json.dumps(scenario.text)
+        asked = {n for n, _, t in (line.partition("\t") for line in lines) if t in ("", text)}
         today = datetime.date.fromtimestamp(self.clock.now())
         per_run = run_words(self.rng, self.settings.words.get("person", ""), asked, today)
         with asked_file.open("a") as f:
-            f.write(per_run["colleague"] + "\n")
+            f.write(f"{per_run['colleague']}\t{text}\n")
         planted = fill(scenario.text, self.settings.words, per_run)
         result.request = planted
         result.criteria = [fill(c, self.settings.words, per_run) for c in scenario.criteria]

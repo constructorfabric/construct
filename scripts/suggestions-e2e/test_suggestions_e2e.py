@@ -436,6 +436,7 @@ def run_main(
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
+        self.texts = {s.name: s.text for s in e2e.load_scenarios()}
 
     def results(self):
         [run] = list((self.folder / "work" / "runs").iterdir())
@@ -536,19 +537,51 @@ class RunTest(unittest.TestCase):
     def test_a_colleague_who_asked_before_does_not_ask_again(self):
         _, _, _, first = run_main(self.folder, seed=1)
         _, _, _, second = run_main(self.folder, seed=1)
-        asked = (self.folder / "work" / e2e.ASKED).read_text().splitlines()
-        self.assertEqual(len(set(asked)), 2)
-        self.assertIn(f"Thanks, {asked[0]}", first.planted)
-        self.assertIn(f"Thanks, {asked[1]}", second.planted)
+        lines = (self.folder / "work" / e2e.ASKED).read_text().splitlines()
+        asked = [line.split("\t") for line in lines]
+        self.assertEqual([t for _, t in asked], [json.dumps(self.texts["colleague-request-in-window"])] * 2)
+        self.assertNotEqual(asked[0][0], asked[1][0])
+        self.assertIn(f"Thanks, {asked[0][0]}", first.planted)
+        self.assertIn(f"Thanks, {asked[1][0]}", second.planted)
 
-    def test_a_run_with_every_colleague_asked_before_stops(self):
+    def test_a_colleague_who_asked_with_another_text_asks_again(self):
         (self.folder / "work").mkdir()
+        # Every colleague asked with another text, and all but one with this one too.
         everyone = [f"{f} {s}" for f in e2e.COLLEAGUES for s in e2e.SURNAMES]
-        (self.folder / "work" / e2e.ASKED).write_text("\n".join(everyone) + "\n")
+        left = everyone[0]
+        text = json.dumps(self.texts["colleague-request-in-window"])
+        lines = [f"{n}\t{json.dumps(self.texts['pm-comment-in-tracker'])}" for n in everyone]
+        lines += [f"{n}\t{text}" for n in everyone if n != left]
+        (self.folder / "work" / e2e.ASKED).write_text("\n".join(lines) + "\n")
         code, out, _, desk = run_main(self.folder)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Thanks, {left}", desk.planted)
+        last = (self.folder / "work" / e2e.ASKED).read_text().splitlines()[-1]
+        self.assertEqual(last, f"{left}\t{text}")
+
+    def test_scenarios_with_the_same_text_share_their_colleagues(self):
+        # The four revision scenarios in a Claude Code chat plant the same request.
+        names = ("request-done-in-claude-chat", "request-refused-in-claude-chat")
+        self.assertEqual(self.texts[names[0]], self.texts[names[1]])
+        everyone = [f"{f} {s}" for f in e2e.COLLEAGUES for s in e2e.SURNAMES]
+        (self.folder / "work").mkdir()
+        lines = [f"{n}\t{json.dumps(self.texts[names[0]])}" for n in everyone]
+        (self.folder / "work" / e2e.ASKED).write_text("\n".join(lines) + "\n")
+        code, out, _, desk = run_main(self.folder, argv=("run", "--only", names[1]))
         self.assertEqual(code, 2, out)
-        self.assertIn("every colleague of the list has asked before", out)
-        self.assertEqual(desk.calls, [])
+        self.assertIn("every colleague of the list has asked with this text before", out)
+
+    def test_a_run_with_every_colleague_asked_with_its_text_before_stops(self):
+        everyone = [f"{f} {s}" for f in e2e.COLLEAGUES for s in e2e.SURNAMES]
+        text = json.dumps(self.texts["colleague-request-in-window"])
+        for asked in (everyone, [f"{n}\t{text}" for n in everyone]):
+            with self.subTest(asked=asked[0]):
+                (self.folder / "work").mkdir(exist_ok=True)
+                (self.folder / "work" / e2e.ASKED).write_text("\n".join(asked) + "\n")
+                code, out, _, desk = run_main(self.folder)
+                self.assertEqual(code, 2, out)
+                self.assertIn("every colleague of the list has asked with this text before", out)
+                self.assertEqual(desk.calls, [])
 
     def test_no_suggestion_fails_and_exits_non_zero(self):
         code, out, agent, _ = run_main(self.folder, agent_kw={"after": 10_000})
