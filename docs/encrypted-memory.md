@@ -7,8 +7,9 @@ Memory. Switching groups changes the visible cards without starting a new sessio
 authentication. Both groups share the database, chat, model settings, collection preferences and phone
 pairing. The groups provide no access control within an unlocked session.
 
-This development version starts with a new disk image and keeps your lock preference. It leaves
-previous data files on disk without importing them. Existing plaintext files, source
+This development version starts with a new disk image in `construct-vaults/profile`. If the previous
+development disk is present, protection defaults to on. Construct leaves previous data and Keychain
+items in place without importing them. Existing plaintext files, source
 logs, previously synchronized phones, backups, filesystem snapshots and external model providers are
 outside the scope of this protection.
 
@@ -20,12 +21,18 @@ Silicon Macs the signed helper uses Secure Enclave key agreement and HKDF to der
 an AES-256 encrypted APFS sparse bundle. The helper passes the password to the disk utility through a
 pipe. It keeps the password out of the renderer, command arguments and configuration.
 
+The owner-only `memory-<disk UUID>.key` file beside the disk contains the encrypted, device-bound
+Secure Enclave representation and a public key. Protected unlocks require a fresh user-presence
+check even with a copy of this file. Keep the file and disk together.
+
 **Turn on Touch ID** asks for user presence through macOS. A fresh authentication opens the whole
 profile. The user can choose the Mac password option in the same system dialog. Choosing **Not now**
 on first use allows automatic opening. Anyone using that signed-in account can then open the profile.
 Changing protection on an existing profile requires authentication. The login Keychain stores a
 device-bound wrapping credential and sealed disk password for automatic opening. Turning protection
-back on replaces this record. It cannot revoke earlier copies in backups.
+back on replaces this record. It cannot revoke earlier copies in backups. Login Keychain operations
+run without dialogs. If macOS requires permission to read the automatic policy, Construct requires
+authentication. An unavailable Keychain can also prevent changing the setting.
 
 ## Session lifetime
 

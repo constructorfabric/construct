@@ -107,8 +107,9 @@ Claude Code, Codex and ChatGPT log records from the sources you enabled while Co
 It processes them when you next unlock. Restarting the agent pauses collection until the next unlock.
 Claude app snapshots, screen capture and model processing also wait for you to unlock.
 
-This development build starts a fresh profile. It leaves previous development data in place and
-does not import it. Files from builds that stored data in plain text remain outside this protection.
+This development build starts a fresh profile. If the previous development disk is present,
+Touch ID protection starts on. Construct leaves the old files in place without importing them.
+Files from builds that stored data in plain text remain outside this protection.
 
 ## Your profile from past prompts
 
@@ -338,8 +339,9 @@ which creates the database, takes about 100 MB for the agent.
 ## Where your data lives and who can read it
 
 On Apple Silicon Macs the agent stores memory in an AES-256 encrypted APFS disk image at
-`~/.local/share/construct-vaults/memory.sparsebundle` by default. The login Keychain holds
-device-bound Secure Enclave key material. Losing access to the Mac or its keys can make the image
+`~/.local/share/construct-vaults/profile/memory.sparsebundle` by default. Keep the matching
+`memory-<disk UUID>.key` file alongside it. It holds an encrypted Secure Enclave key representation bound
+to this Mac. Losing access to the Mac or its keys can make the image
 permanently unreadable. There is no separate recovery key. The image size and timestamps are visible
 on disk. Other programs running as you can access the contents while the volume is mounted.
 
