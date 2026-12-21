@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -27,18 +28,28 @@ private const val ERROR_BODY_CHARS = 200
 internal const val MAX_TEXT_CHARS = 10_000
 internal const val MAX_NAME_CHARS = 200
 internal const val MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024
+internal const val MAX_FIELD_CHARS = 200
+private val EMAIL = Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""")
+
+/** Whether [email] looks like an address: something, an `@`, a domain with a dot, no spaces. */
+fun looksLikeEmail(email: String): Boolean = EMAIL.matches(email.trim())
 
 @Suppress("MagicNumber")
 private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
 /**
  * What the person sends: [text], the optional PNG [screenshot], and [liked] (true a like, false a dislike, null
- * neither).
+ * neither). [email] is where the person may be contacted, only when they agreed to it. [appVersion], [system] and
+ * [page] say where the feedback was written: the app's version and build, the system and its version, and the page.
  */
 class Feedback(
     val text: String,
     val liked: Boolean? = null,
     val screenshot: ByteArray? = null,
+    val email: String? = null,
+    val appVersion: String? = null,
+    val system: String? = null,
+    val page: String? = null,
 )
 
 /**
@@ -50,8 +61,9 @@ class Feedback(
  * Swift too, which cannot build a Ktor client.
  *
  * Limits, counted as the service counts them, in Unicode characters and bytes: the text is not blank, has no null
- * character and is at most 10000 characters; a screenshot is a PNG of at most 10 MiB. A feedback that breaks one comes
- * back as [Outcome.Failed] and nothing is sent. The name is cut to 200 characters without splitting one.
+ * character and is at most 10000 characters; a screenshot is a PNG of at most 10 MiB; an email looks like an address.
+ * A feedback that breaks one comes back as [Outcome.Failed] and nothing is sent. The name, the app's version, the
+ * system and the page are cut to 200 characters without splitting one; a blank one is left out.
  */
 class FeedbackClient(
     private val address: String,
@@ -74,7 +86,22 @@ class FeedbackClient(
             put("name", cleanName(name))
             put("source", "phone")
             feedback.screenshot?.let { put("screenshot", Base64.encode(it)) }
+            feedback.email
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { put("email", it) }
+            putField("app_version", feedback.appVersion)
+            putField("system", feedback.system)
+            putField("page", feedback.page)
         }.toString()
+
+    private fun JsonObjectBuilder.putField(
+        key: String,
+        value: String?,
+    ) {
+        val clean = value?.replace("\u0000", "")?.trim()?.takeCharacters(MAX_FIELD_CHARS)
+        if (!clean.isNullOrEmpty()) put(key, clean)
+    }
 
     private fun cleanName(name: String): String = name.replace("\u0000", "").trim().takeCharacters(MAX_NAME_CHARS)
 
@@ -83,6 +110,7 @@ class FeedbackClient(
             feedback.text.isBlank() -> "the text is empty"
             feedback.text.countCharacters() > MAX_TEXT_CHARS -> "the text is too long"
             feedback.text.contains('\u0000') -> "the text has a null character"
+            feedback.email != null && !looksLikeEmail(feedback.email) -> "the email is not an address"
             feedback.screenshot == null -> null
             feedback.screenshot.size > MAX_SCREENSHOT_BYTES -> "the screenshot is too big"
             !feedback.screenshot.startsWith(PNG_SIGNATURE) -> "the screenshot is not a PNG"

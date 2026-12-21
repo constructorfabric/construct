@@ -1,140 +1,288 @@
 import SwiftUI
 
-/// The feedback sheet, opened by a shake: a text field, the screenshot of the screen the person was on (attached
-/// until removed, and marked up in the system's Markup), a like and a dislike, and Send.
+/// The feedback window, drawn as the desktop one is: a card with its title and a close button, a like and a dislike,
+/// the text, the screenshot taken when it opened (edited in place, removed or added back), whether the person may be
+/// contacted and at which email, a line with what else is sent, and Cancel and Send at the bottom. Editing the
+/// screenshot takes the whole window until Cancel or Done. Closing it unsent keeps what was written for next time.
 struct FeedbackScreen: View {
     @ObservedObject var model: FeedbackDraft
     let close: () -> Void
+    @State private var editing = false
     @FocusState private var typing: Bool
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if editing, let original = model.original {
+                ScreenshotEditor(screenshot: original, marks: model.marks) { marks in
+                    if let marks { model.mark(marks) }
+                    editing = false
+                }
+            } else {
+                window
+            }
+        }
+        .background(ConstructTheme.color(.card).ignoresSafeArea())
+        .interactiveDismissDisabled(model.sending || editing)
+        .onDisappear { model.closed() }
+    }
+
+    private var window: some View {
+        VStack(spacing: ConstructTheme.Space.none) {
+            header
             ScrollView {
-                VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+                VStack(alignment: .leading, spacing: FeedbackLayout.gap) {
                     switch model.phase {
                     case .sent: sent
                     default: form
                     }
                 }
-                .padding(ConstructTheme.Space.large)
+                .padding(FeedbackLayout.padding)
             }
-            .background(ConstructTheme.color(.background))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("Send feedback")
-                        .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                        .foregroundColor(ConstructTheme.color(.foreground))
-                        .accessibilityAddTraits(.isHeader)
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(model.phase == .sent ? "Done" : "Cancel", action: close)
-                        .disabled(model.sending)
-                        .accessibilityIdentifier("feedback-close")
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
+            footer
         }
-        .interactiveDismissDisabled(model.sending)
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Send feedback")
+                .font(.system(size: ConstructTheme.TextSize.lead, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.foreground))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            FeedbackIconButton(icon: "xmark", label: "Close", action: close)
+                .disabled(model.sending)
+                .accessibilityIdentifier("feedback-close")
+        }
+        .padding(.horizontal, FeedbackLayout.padding)
+        .padding(.top, FeedbackLayout.padding)
     }
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
-                SectionLabel("Your feedback")
-                TextField("What would you change?", text: $model.text, axis: .vertical)
-                    .lineLimit(4...10)
-                    .focused($typing)
-                    .padding(ConstructTheme.Space.medium)
-                    .background(ConstructTheme.color(.card))
-                    .clipShape(RoundedRectangle(cornerRadius: ConstructTheme.Radius.large))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: ConstructTheme.Radius.large)
-                            .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
-                    )
-                    .accessibilityIdentifier("feedback-text")
+        VStack(alignment: .leading, spacing: FeedbackLayout.gap) {
+            rating
+            textField
+            screenshotRow
+            contactSection
+            HStack(spacing: ConstructTheme.Space.extraSmall) {
+                Image(systemName: "info.circle").accessibilityHidden(true)
+                Text(model.context.alsoSends)
             }
-            if let shot = model.screenshot { screenshot(shot) }
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
-                SectionLabel("How is it? (optional)")
-                HStack(spacing: ConstructTheme.Space.medium) {
-                    choice("Like", "hand.thumbsup", true)
-                    choice("Dislike", "hand.thumbsdown", false)
-                }
-            }
+            .font(.system(size: ConstructTheme.TextSize.caption))
+            .foregroundColor(ConstructTheme.color(.mutedForeground))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("feedback-also-sends")
             if case let .failed(reason) = model.phase {
                 InlineNotice(text: "The feedback was not sent: \(reason)", error: true)
             }
-            Button {
-                typing = false
-                Task { await model.send() }
-            } label: {
-                Group {
-                    if model.sending { ProgressView() } else { Text("Send") }
-                }
-                .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!model.canSend)
-            .accessibilityIdentifier("feedback-send")
         }
     }
 
+    private var rating: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: FeedbackLayout.gap) {
+                ratingQuestion
+                Spacer(minLength: 0)
+                ratingButtons
+            }
+            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+                ratingQuestion
+                ratingButtons
+            }
+        }
+    }
+
+    private var ratingQuestion: some View {
+        Text("How is Construct working for you?")
+            .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
+            .foregroundColor(ConstructTheme.color(.foreground))
+    }
+
+    private var ratingButtons: some View {
+        HStack(spacing: ConstructTheme.Space.small) {
+            choice("Like", "hand.thumbsup", true)
+            choice("Dislike", "hand.thumbsdown", false)
+        }
+    }
+
+    private var textField: some View {
+        TextField("What works, what\u{2019}s broken, what you\u{2019}d like to have\u{2026}", text: $model.text,
+                  axis: .vertical)
+            .lineLimit(5...10)
+            .font(.system(size: ConstructTheme.TextSize.secondary))
+            .focused($typing)
+            .padding(ConstructTheme.Space.medium)
+            .frame(minHeight: FeedbackLayout.textHeight, alignment: .topLeading)
+            .background(ConstructTheme.color(.background))
+            .clipShape(RoundedRectangle(cornerRadius: ConstructTheme.Radius.small))
+            .overlay(FeedbackOutline())
+            .accessibilityLabel("Your feedback")
+            .accessibilityIdentifier("feedback-text")
+    }
+
     private var sent: some View {
-        VStack(spacing: ConstructTheme.Space.medium) {
+        VStack(spacing: ConstructTheme.Space.small) {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: ConstructTheme.TextSize.section))
                 .foregroundColor(ConstructTheme.design(.successText))
                 .accessibilityHidden(true)
-            Text("Thank you. Your feedback was sent.")
-                .font(.system(size: ConstructTheme.TextSize.body))
+            Text("Thanks, it\u{2019}s sent")
+                .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
                 .foregroundColor(ConstructTheme.color(.foreground))
+            Text(sentText)
+                .font(.system(size: ConstructTheme.TextSize.secondary))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                .multilineTextAlignment(.center)
                 .accessibilityIdentifier("feedback-sent")
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, ConstructTheme.Space.large)
+        .padding(.vertical, ConstructTheme.Space.large)
     }
 
-    private func screenshot(_ data: Data) -> some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
-            SectionLabel("Screenshot")
-            DesignCard {
-                if let image = UIImage(data: data) {
-                    Image(uiImage: image)
+    private var sentText: String {
+        let email = model.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "The Construct team got your feedback" + (model.attached ? ", with your screenshot." : ".")
+            + (model.contact ? " They may write to you at \(email)." : "")
+    }
+
+    private var footer: some View {
+        HStack(spacing: ConstructTheme.Space.small) {
+            Spacer()
+            if model.phase == .sent {
+                Button("Done", action: close)
+                    .buttonStyle(FeedbackButtonStyle(kind: .primary))
+                    .accessibilityIdentifier("feedback-done")
+            } else {
+                Button("Cancel", action: close)
+                    .buttonStyle(FeedbackButtonStyle(kind: .ghost))
+                    .disabled(model.sending)
+                    .accessibilityIdentifier("feedback-cancel")
+                Button {
+                    typing = false
+                    Task { await model.send() }
+                } label: {
+                    HStack(spacing: ConstructTheme.Space.extraSmall) {
+                        if model.sending {
+                            Text("Sending\u{2026}")
+                        } else {
+                            Image(systemName: "paperplane").accessibilityHidden(true)
+                            Text("Send")
+                        }
+                    }
+                }
+                .buttonStyle(FeedbackButtonStyle(kind: .primary))
+                .disabled(!model.canSend)
+                .accessibilityIdentifier("feedback-send")
+            }
+        }
+        .padding(FeedbackLayout.padding)
+        .overlay(alignment: .top) { FeedbackRule() }
+    }
+}
+
+/// The screenshot row, the contact section and the like and dislike buttons of the window.
+extension FeedbackScreen {
+    @ViewBuilder var screenshotRow: some View {
+        if model.attached, let preview = model.preview {
+            HStack(spacing: FeedbackLayout.gap) {
+                Button { editing = true } label: {
+                    Image(uiImage: preview)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxHeight: ConstructTheme.ControlSize.feedbackPreview)
-                        .frame(maxWidth: .infinity)
-                        .padding(ConstructTheme.Space.medium)
-                        .accessibilityLabel("Screenshot of the screen")
+                        .frame(width: FeedbackLayout.thumbnail, height: FeedbackLayout.thumbnail)
+                        .overlay(Rectangle().stroke(ConstructTheme.color(.border),
+                                                    lineWidth: ConstructTheme.ControlSize.stroke))
                 }
-                HStack(spacing: ConstructTheme.Space.medium) {
-                    Button("Mark up") { beginMarkup(data) }
-                        .accessibilityIdentifier("feedback-markup")
-                    Spacer()
-                    Button("Remove", role: .destructive, action: model.removeScreenshot)
-                        .accessibilityIdentifier("feedback-remove-screenshot")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit the screenshot")
+                .accessibilityIdentifier("feedback-thumbnail")
+                VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
+                    Text("Screenshot of \(model.context.page)")
+                        .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
+                        .foregroundColor(ConstructTheme.color(.foreground))
+                    Text(model.marks.summary)
+                        .font(.system(size: ConstructTheme.TextSize.caption))
+                        .foregroundColor(ConstructTheme.color(.mutedForeground))
+                        .accessibilityIdentifier("feedback-screenshot-summary")
                 }
-                .padding(ConstructTheme.Space.medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                FeedbackIconButton(icon: "pencil", label: "Edit the screenshot") { editing = true }
+                    .accessibilityIdentifier("feedback-markup")
+                FeedbackIconButton(icon: "trash", label: "Delete the screenshot", action: model.removeScreenshot)
+                    .accessibilityIdentifier("feedback-remove-screenshot")
+            }
+            .padding(ConstructTheme.Space.small)
+            .overlay(FeedbackOutline(radius: ConstructTheme.Radius.medium))
+        } else if model.original != nil {
+            HStack(spacing: FeedbackLayout.gap) {
+                Image(systemName: "photo")
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .accessibilityHidden(true)
+                Text("No screenshot")
+                    .font(.system(size: ConstructTheme.TextSize.caption))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Add screenshot", action: model.addScreenshot)
+                    .buttonStyle(FeedbackButtonStyle(kind: .ghost))
+                    .accessibilityIdentifier("feedback-add-screenshot")
+            }
+            .padding(ConstructTheme.Space.small)
+            .overlay(FeedbackOutline(radius: ConstructTheme.Radius.medium, dashed: true))
+        }
+    }
+
+    var contactSection: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+            Button { model.contact.toggle() } label: {
+                HStack(spacing: ConstructTheme.Space.small) {
+                    FeedbackCheckbox(isOn: model.contact)
+                    Text("You may contact me about this")
+                        .font(.system(size: ConstructTheme.TextSize.secondary))
+                        .foregroundColor(ConstructTheme.color(.foreground))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(model.contact ? [.isSelected] : [])
+            .accessibilityIdentifier("feedback-contact")
+            if model.contact {
+                VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
+                    TextField("name@company.com", text: $model.email)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(size: ConstructTheme.TextSize.secondary))
+                        .focused($typing)
+                        .padding(.horizontal, ConstructTheme.Space.medium)
+                        .frame(height: FeedbackLayout.control)
+                        .background(ConstructTheme.color(.background))
+                        .clipShape(RoundedRectangle(cornerRadius: ConstructTheme.Radius.small))
+                        .overlay(FeedbackOutline(error: !model.email.isEmpty && !model.emailIsAddress))
+                        .accessibilityLabel("Email to contact you")
+                        .accessibilityIdentifier("feedback-email")
+                    if !model.email.isEmpty && !model.emailIsAddress {
+                        Text("Enter a valid email, for example name@company.com.")
+                            .font(.system(size: ConstructTheme.TextSize.caption))
+                            .foregroundColor(ConstructTheme.color(.destructive))
+                            .accessibilityIdentifier("feedback-email-error")
+                    }
+                }
+                .padding(.leading, FeedbackLayout.indent)
             }
         }
     }
 
-    private func choice(_ title: String, _ icon: String, _ like: Bool) -> some View {
+    func choice(_ title: String, _ icon: String, _ like: Bool) -> some View {
         let chosen = model.liked == like
         return Button { model.choose(like) } label: {
-            Label(title, systemImage: chosen ? icon + ".fill" : icon)
-                .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch)
+            HStack(spacing: ConstructTheme.Space.extraSmall) {
+                Image(systemName: chosen ? icon + ".fill" : icon).accessibilityHidden(true)
+                Text(title)
+            }
         }
-        .buttonStyle(.bordered)
-        .tint(chosen ? ConstructTheme.color(.primary) : ConstructTheme.color(.mutedForeground))
+        .buttonStyle(FeedbackButtonStyle(kind: .outline, pressed: chosen))
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier(like ? "feedback-like" : "feedback-dislike")
-    }
-
-    private func beginMarkup(_ data: Data) {
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("feedback-\(UUID().uuidString).png")
-        guard (try? data.write(to: file)) != nil else { return }
-        ScreenshotMarkup.present(file: file) { [model] drawing in model.replaceScreenshot(drawing) }
     }
 }

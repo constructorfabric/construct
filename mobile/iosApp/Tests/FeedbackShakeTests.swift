@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class FeedbackShakeTests: XCTestCase {
     private struct Quiet: FeedbackSender {
-        func send(text: String, liked: Bool?, screenshot: Data?) async -> String? { nil }
+        func send(_ message: FeedbackMessage) async -> String? { nil }
     }
 
     /// The window with the page's host, once the content has appeared: the modifier subscribes to the shake before
@@ -131,22 +131,44 @@ final class FeedbackShakeTests: XCTestCase {
     }
 }
 
-private struct Sent {
-    let text: String
-    let liked: Bool?
-    let screenshot: Data?
-}
-
 /// What the sheet sends and when it can.
 @MainActor
 final class FeedbackDraftTests: XCTestCase {
     private final class Recorder: FeedbackSender, @unchecked Sendable {
-        var sent: Sent?
+        var sent: FeedbackMessage?
         var reason: String?
-        func send(text: String, liked: Bool?, screenshot: Data?) async -> String? {
-            sent = Sent(text: text, liked: liked, screenshot: screenshot)
+        func send(_ message: FeedbackMessage) async -> String? {
+            sent = message
             return reason
         }
+    }
+
+    private let context = FeedbackContext(appVersion: "1.0 (7)", system: "iOS 27.2", page: "Chat")
+    /// A white PNG of 100 by 50 pixels, and a grey one, as a screenshot is.
+    private let white = FeedbackDraftTests.png(.white)
+    private let grey = FeedbackDraftTests.png(.gray)
+
+    private static func png(_ color: UIColor) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 100, height: 50), format: format).pngData { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
+        }
+    }
+
+    /// The colour of the pixel at (`across`, `down`) of a PNG, as red, green and blue from 0 to 255.
+    private func pixel(_ png: Data?, _ across: Int, _ down: Int) -> [Int] {
+        guard let png, let image = UIImage(data: png)?.cgImage,
+              let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
+        let start = down * image.bytesPerRow + across * image.bitsPerPixel / 8
+        return [Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])]
+    }
+    /// A keeper of its own for each test, so that a kept draft does not reach another test.
+    private var keeper = FeedbackKeeper()
+
+    override func setUp() async throws {
+        keeper = FeedbackKeeper()
     }
 
     func testTheScreenshotReachesKotlinByteForByte() {
@@ -158,7 +180,7 @@ final class FeedbackDraftTests: XCTestCase {
     }
 
     func testNothingIsSentWithoutATextAndALikeIsNotEnough() {
-        let model = FeedbackDraft(sender: Recorder(), screenshot: nil)
+        let model = FeedbackDraft(sender: Recorder(), screenshot: nil, context: context, keeper: keeper)
         XCTAssertFalse(model.canSend)
         model.text = "  \n "
         XCTAssertFalse(model.canSend)
@@ -179,16 +201,16 @@ final class FeedbackDraftTests: XCTestCase {
 
     func testTheScreenshotIsSentUntilItIsRemoved() async {
         let recorder = Recorder()
-        let model = FeedbackDraft(sender: recorder, screenshot: Data([1, 2]))
+        let model = FeedbackDraft(sender: recorder, screenshot: white, context: context, keeper: keeper)
         model.text = " Too dim "
         model.choose(true)
         await model.send()
         XCTAssertEqual(model.phase, .sent)
         XCTAssertEqual(recorder.sent?.text, "Too dim")
         XCTAssertEqual(recorder.sent?.liked, true)
-        XCTAssertEqual(recorder.sent?.screenshot, Data([1, 2]))
+        XCTAssertEqual(recorder.sent?.screenshot, white, "a screenshot with no marks is sent as it was taken")
 
-        let removed = FeedbackDraft(sender: recorder, screenshot: Data([1, 2]))
+        let removed = FeedbackDraft(sender: recorder, screenshot: white, context: context, keeper: keeper)
         removed.text = "Hi"
         removed.removeScreenshot()
         await removed.send()
@@ -198,10 +220,153 @@ final class FeedbackDraftTests: XCTestCase {
     func testARefusedFeedbackShowsWhyAndCanBeSentAgain() async {
         let recorder = Recorder()
         recorder.reason = "503: busy"
-        let model = FeedbackDraft(sender: recorder, screenshot: nil)
+        let model = FeedbackDraft(sender: recorder, screenshot: nil, context: context, keeper: keeper)
         model.text = "Hi"
         await model.send()
         XCTAssertEqual(model.phase, .failed("503: busy"))
         XCTAssertTrue(model.canSend)
+    }
+
+    func testTheFeedbackSaysWhereItWasWrittenAndGivesTheEmailOnlyWhenThePersonMayBeContacted() async {
+        let recorder = Recorder()
+        let model = FeedbackDraft(sender: recorder, screenshot: nil, context: context, keeper: keeper)
+        model.text = "Hi"
+        model.email = "ada@example.test"
+        await model.send()
+        XCTAssertEqual(recorder.sent?.context, context)
+        XCTAssertNil(recorder.sent?.email)
+
+        let contacted = FeedbackDraft(sender: recorder, screenshot: nil, context: context, keeper: keeper)
+        contacted.text = "Hi"
+        contacted.contact = true
+        contacted.email = " ada@example.test "
+        await contacted.send()
+        XCTAssertEqual(recorder.sent?.email, "ada@example.test")
+    }
+
+    func testAPersonWhoMayBeContactedGivesAnAddressBeforeSend() {
+        let model = FeedbackDraft(sender: Recorder(), screenshot: nil, context: context, keeper: keeper)
+        model.text = "Hi"
+        model.contact = true
+        XCTAssertFalse(model.canSend)
+        model.email = "ada at example"
+        XCTAssertFalse(model.canSend)
+        model.email = "ada@example.test"
+        XCTAssertTrue(model.canSend)
+        model.contact = false
+        model.email = "not one"
+        XCTAssertTrue(model.canSend)
+    }
+
+    func testTheLineSaysWhatElseIsSent() {
+        XCTAssertEqual(context.alsoSends, "Also sends: Construct 1.0 (7) · iOS 27.2 · Chat page")
+    }
+
+    func testClosingUnsentKeepsTheDraftAndAMarkedUpScreenshotForTheNextSheet() {
+        let first = FeedbackDraft(sender: Recorder(), screenshot: white, context: context, keeper: keeper)
+        first.text = "Too dim"
+        first.choose(false)
+        first.contact = true
+        first.email = "ada@example.test"
+        first.closed()
+
+        let next = FeedbackDraft(sender: Recorder(), screenshot: grey, context: context, keeper: keeper)
+        XCTAssertEqual(next.text, "Too dim")
+        XCTAssertEqual(next.liked, false)
+        XCTAssertTrue(next.contact)
+        XCTAssertEqual(next.email, "ada@example.test")
+        XCTAssertEqual(next.screenshot, grey, "an untouched screenshot is taken again of the screen now")
+
+        let box = ScreenshotMark.highlight(CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5))
+        next.mark([box])
+        next.closed()
+        let marked = FeedbackDraft(sender: Recorder(), screenshot: white, context: context, keeper: keeper)
+        XCTAssertEqual(marked.marks, [box], "the person's marks are kept")
+        XCTAssertEqual(pixel(marked.screenshot, 99, 49), [128, 128, 128], "with the screenshot they were drawn on")
+    }
+
+    func testASentFeedbackKeepsNothingAndAnEmptyOneIsNotKept() async {
+        let model = FeedbackDraft(sender: Recorder(), screenshot: nil, context: context, keeper: keeper)
+        model.text = "Hi"
+        model.closed()
+        XCTAssertNotNil(keeper.kept)
+        let again = FeedbackDraft(sender: Recorder(), screenshot: nil, context: context, keeper: keeper)
+        await again.send()
+        again.closed()
+        XCTAssertNil(keeper.kept)
+
+        FeedbackDraft(sender: Recorder(), screenshot: white, context: context, keeper: keeper).closed()
+        XCTAssertNil(keeper.kept)
+    }
+
+    func testTheSentScreenshotHasTheMarksDrawnOnItAndIsCutToTheCrop() async {
+        let recorder = Recorder()
+        let model = FeedbackDraft(sender: recorder, screenshot: grey, context: context, keeper: keeper)
+        model.text = "Hi"
+        model.mark([
+            .highlight(CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.6)),
+            .marker([CGPoint(x: 0.6, y: 0.5), CGPoint(x: 0.9, y: 0.5)]),
+            .crop(CGRect(x: 0, y: 0, width: 1, height: 1)),
+            .highlight(CGRect(x: 0.5, y: 0.5, width: 0.001, height: 0.4))
+        ])
+        XCTAssertEqual(model.marks.count, 2, "a crop of the whole screenshot and a box too thin are dropped")
+        XCTAssertEqual(model.marks.summary, "2 marks added. Hide anything private before sending.")
+        await model.send()
+        let sent = recorder.sent?.screenshot
+        let line = pixel(sent, 10, 15)
+        XCTAssertGreaterThan(line[0] - line[1], 40, "the highlight's red line: \(line)")
+        XCTAssertNotEqual(pixel(sent, 75, 25), [128, 128, 128], "the marker hides what is under it")
+        XCTAssertEqual(pixel(sent, 95, 5), [128, 128, 128], "the rest is as it was")
+
+        model.mark(model.marks + [.crop(CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5))])
+        XCTAssertEqual(model.marks.summary, "2 marks added, cropped. Hide anything private before sending.")
+        let cropped = model.screenshot.flatMap(UIImage.init(data:))?.cgImage
+        XCTAssertEqual([cropped?.width, cropped?.height], [50, 25])
+    }
+
+    func testTheScreenshotCanBeRemovedAndAddedBackWithoutItsMarks() {
+        let model = FeedbackDraft(sender: Recorder(), screenshot: white, context: context, keeper: keeper)
+        model.mark([.highlight(CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3))])
+        model.removeScreenshot()
+        XCTAssertFalse(model.attached)
+        XCTAssertNil(model.screenshot)
+        model.addScreenshot()
+        XCTAssertTrue(model.attached)
+        XCTAssertEqual(model.marks, [])
+        XCTAssertEqual(model.screenshot, white)
+        XCTAssertEqual([ScreenshotMark]().summary, "Attached automatically. Hide anything private before sending.")
+    }
+
+    func testACropSideStopsShortOfTheOppositeOneAndOnlyAHandleWithinReachIsTaken() {
+        let box = CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)
+        let size = CGSize(width: 300, height: 600)
+        XCTAssertEqual(CropDrag.side(near: CGPoint(x: 0.8, y: 0.8), of: box, in: size), .bottomRight)
+        XCTAssertEqual(CropDrag.side(near: CGPoint(x: 0.5, y: 0.21), of: box, in: size), .top)
+        XCTAssertNil(CropDrag.side(near: CGPoint(x: 0.5, y: 0.5), of: box, in: size))
+        let moved = CropDrag(side: .left, box: box).moved(to: CGPoint(x: 0.95, y: 0.5))
+        XCTAssertEqual(moved.minX, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(moved.maxX, 0.8, accuracy: 0.0001)
+        let corner = CropDrag(side: .topLeft, box: box).moved(to: CGPoint(x: 0.3, y: 0.4))
+        XCTAssertEqual(corner, CGRect(x: 0.3, y: 0.4, width: 0.5, height: 0.4))
+    }
+
+    func testADragGrowsABoxFromWhereItStartedAndAStrokeByEachPoint() {
+        let start = CGPoint(x: 0.6, y: 0.6)
+        guard case let .highlight(box) = ScreenshotEditor.grow(.highlight(.zero), start: start,
+                                                                to: CGPoint(x: 0.2, y: 0.8)) else {
+            return XCTFail("a box grows into a box")
+        }
+        XCTAssertEqual(box.minX, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(box.minY, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(box.width, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(box.height, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(
+            ScreenshotEditor.grow(.marker([start]), start: start, to: CGPoint(x: 0.7, y: 0.6)),
+            .marker([start, CGPoint(x: 0.7, y: 0.6)])
+        )
+        XCTAssertEqual(ScreenshotEditor.unit(CGPoint(x: -5, y: 150), in: CGSize(width: 100, height: 100)),
+                       CGPoint(x: 0, y: 1))
+        let fitted = ScreenshotEditor.fit(CGSize(width: 1206, height: 2622), in: CGSize(width: 300, height: 300))
+        XCTAssertEqual(fitted.height, 300, accuracy: 0.001)
     }
 }

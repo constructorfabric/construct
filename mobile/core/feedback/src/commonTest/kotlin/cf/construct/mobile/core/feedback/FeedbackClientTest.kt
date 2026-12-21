@@ -75,6 +75,56 @@ class FeedbackClientTest {
         }
 
     @Test
+    fun postsTheContactAndWhereTheFeedbackWasWritten() =
+        runTest {
+            val (outcome, sent) =
+                sendWith(
+                    Feedback(
+                        "Look",
+                        email = " ada@example.test ",
+                        appVersion = "0.1.1 (261217.1)",
+                        system = "iOS 27.2",
+                        page = "Settings",
+                    ),
+                )
+            assertEquals(Outcome.Ok(Unit), outcome)
+            val body = sent!!.body
+            assertEquals("ada@example.test", body["email"]!!.jsonPrimitive.content)
+            assertEquals("0.1.1 (261217.1)", body["app_version"]!!.jsonPrimitive.content)
+            assertEquals("iOS 27.2", body["system"]!!.jsonPrimitive.content)
+            assertEquals("Settings", body["page"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun leavesOutTheContactAndWhereWhenTheyAreNotGivenOrBlank() =
+        runTest {
+            val (_, sent) = sendWith(Feedback("Look", appVersion = " ", page = "\u0000"))
+            val body = sent!!.body
+            assertNull(body["email"])
+            assertNull(body["app_version"])
+            assertNull(body["system"])
+            assertNull(body["page"])
+        }
+
+    @Test
+    fun refusesAnEmailThatIsNotAnAddressAndSendsNothing() =
+        runTest {
+            val (outcome, sent) = sendWith(Feedback("Look", email = "ada at example"))
+            assertEquals(Outcome.Failed("the email is not an address"), outcome)
+            assertNull(sent)
+        }
+
+    @Test
+    fun anAddressHasAnAtADomainWithADotAndNoSpaces() {
+        assertTrue(looksLikeEmail("ada@example.test"))
+        assertTrue(looksLikeEmail(" ada@example.test "))
+        assertFalse(looksLikeEmail("ada@example"))
+        assertFalse(looksLikeEmail("ada example@test.io"))
+        assertFalse(looksLikeEmail("@example.test"))
+        assertFalse(looksLikeEmail(""))
+    }
+
+    @Test
     fun postsTheScreenshotAsBase64() =
         runTest {
             val (outcome, sent) = sendWith(Feedback("Look", screenshot = png))

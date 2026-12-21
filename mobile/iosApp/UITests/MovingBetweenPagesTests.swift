@@ -61,6 +61,33 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "closing the sheet did not go back to Settings")
     }
 
+    /// "You may contact me about this" shows the email field, Send waits for an address while it is on, and the line
+    /// under the form says what else is sent.
+    func testTheContactToggleShowsTheEmailAndSendWaitsForAnAddress() {
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["open-feedback"].tap()
+        let text = app.textFields["feedback-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "the feedback sheet did not open")
+        let also = app.descendants(matching: .any)["feedback-also-sends"]
+        XCTAssertTrue(also.label.hasSuffix("· Settings page"), also.label)
+        XCTAssertFalse(app.textFields["feedback-email"].exists)
+
+        app.buttons["feedback-contact"].tap()
+        let email = app.textFields["feedback-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5), "no email field")
+        email.tap()
+        email.typeText("ada@example")
+        XCTAssertTrue(app.staticTexts["feedback-email-error"].waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Hi")
+        let send = app.buttons["feedback-send"]
+        XCTAssertFalse(send.isEnabled, "Send is on without an address")
+        email.tap()
+        email.typeText(".test")
+        XCTAssertFalse(app.staticTexts["feedback-email-error"].exists)
+        XCTAssertTrue(send.isEnabled)
+    }
+
     /// A thing's page is pushed over the list as any iPhone page is: the bar's Memory button and a swipe from the left
     /// edge both go back to the list.
     func testAThingIsPushedOverTheListAndGoesBackWithTheBarOrASwipe() {
