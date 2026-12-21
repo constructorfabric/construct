@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { Vault, parseVault, vaultCommand } from '../src/vault';
+import { Vault, parseVault, vaultCommand, vaultRequired } from '../src/vault';
 import type { VaultStatus } from '../src/vault-protocol';
 
 const locked: VaultStatus = { state: 'locked' };
 const unlocked: VaultStatus = { state: 'unlocked' };
 
 describe('memory lock controls', () => {
+  it('always uses the vault in packaged Mac builds, even with a test environment', () => {
+    const test = { CONSTRUCT_TEST_RUN: '1' };
+    expect(vaultRequired('darwin', true, test)).toBe(true);
+    expect(vaultRequired('darwin', false, {})).toBe(true);
+    expect(vaultRequired('darwin', false, test)).toBe(false);
+    expect(vaultRequired('darwin', false, { ...test, CONSTRUCT_TEST_VAULT: '1' })).toBe(true);
+    expect(vaultRequired('linux', true, {})).toBe(false);
+    expect(vaultRequired('win32', true, {})).toBe(false);
+  });
+
   it('accepts one unlock and rejects legacy commands and selectors', () => {
     expect(vaultCommand({ action: 'unlock' })).toBe('memory-unlock');
     expect(vaultCommand({ action: 'unlock', space: 'work' })).toBeNull();

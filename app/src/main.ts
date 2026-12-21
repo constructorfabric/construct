@@ -12,7 +12,7 @@ import {
   systemPreferences,
 } from 'electron';
 import { t } from './translation';
-import { Vault, callVault } from './vault';
+import { Vault, callVault, vaultRequired } from './vault';
 import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
 import started from 'electron-squirrel-startup';
 import {
@@ -197,9 +197,7 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let vault: Vault | null = null;
 let memoryGeneration = 0;
-const useVault =
-  process.platform === 'darwin' &&
-  (process.env.CONSTRUCT_TEST_RUN !== '1' || process.env.CONSTRUCT_TEST_VAULT === '1');
+const useVault = vaultRequired(process.platform, app.isPackaged, process.env);
 // Kept here: a tray that is garbage-collected leaves the menu bar.
 let collectionTray: ReturnType<typeof startCollectionTray> | null = null;
 let chatHandlers: ChatHandlers | null = null;

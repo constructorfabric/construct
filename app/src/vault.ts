@@ -1,10 +1,23 @@
 import path from 'node:path';
 import { isRecord, parseLine } from './agent-json';
 import { agentSocketPath, callSocket } from './agent-socket';
+import { TEST_RUN_VARIABLE } from './agent-service';
 import { autoLockMinutes, isFreshProfile } from './vault-protocol';
 import type { VaultStatus } from './vault-protocol';
 
 const unavailable: VaultStatus = { state: 'error' };
+
+// Only unpackaged tests can run directly against a disposable worker.
+export function vaultRequired(
+  platform: NodeJS.Platform,
+  packaged: boolean,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  return (
+    platform === 'darwin' &&
+    (packaged || env[TEST_RUN_VARIABLE] !== '1' || env.CONSTRUCT_TEST_VAULT === '1')
+  );
+}
 
 function validMinutes(value: unknown): value is number {
   return autoLockMinutes.some((minutes) => value === minutes);
