@@ -81,7 +81,21 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let cases: Vec<Case> =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        for case in cases {
+        for mut case in cases {
+            if let Some(records) = case.records.as_mut() {
+                // A relative file is read from the folder of the case files.
+                let path = dir.join(&records.file);
+                records.file = path.to_string_lossy().into_owned();
+                let ok = std::fs::read_to_string(&path)
+                    .is_ok_and(|t| construct_agent::memory_check::records_lines(&t, false).is_ok());
+                if !ok || !case.steps.is_empty() {
+                    return Err(format!(
+                        "{}: the case {} is not usable",
+                        file.display(),
+                        case.name
+                    ));
+                }
+            }
             if !names.insert(case.name.clone()) {
                 return Err(format!(
                     "{}: the case {} is twice",
@@ -89,7 +103,7 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
                     case.name
                 ));
             }
-            if case.steps.is_empty()
+            if (case.steps.is_empty() && case.records.is_none())
                 || case.steps.iter().any(|s| {
                     s.messages.is_empty()
                         || s.messages.iter().any(|m| m.trim().is_empty())
@@ -392,6 +406,23 @@ fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
         r#"[{"name":"turns","folder":"/f","steps":[{"messages":["x"],"turns":[{"role":"user","text":"y"}]}],"expect":[{"type":"project","value":"Q"}]}]"#,
     )
     .unwrap();
+    assert!(local_cases(&dir).err().unwrap().contains("not usable"));
+    std::fs::remove_file(dir.join("c.json")).unwrap();
+    // A case of a stored session names a file of the folder; a file that is no session is refused.
+    std::fs::write(
+        dir.join("s.jsonl"),
+        r#"{"kind":"turn","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:01Z","folder":"/f","role":"user","author":"person","text":"hi"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("c.json"),
+        r#"[{"name":"stored","folder":"/f","records":{"file":"s.jsonl"},"expect":[{"type":"project","value":"Q"}]}]"#,
+    )
+    .unwrap();
+    let cases = local_cases(&dir).unwrap();
+    let stored = cases.iter().find(|c| c.name == "stored").unwrap();
+    assert!(stored.records.as_ref().unwrap().file.ends_with("/s.jsonl"));
+    std::fs::write(dir.join("s.jsonl"), "no record").unwrap();
     assert!(local_cases(&dir).err().unwrap().contains("not usable"));
     std::fs::remove_file(dir.join("c.json")).unwrap();
     assert!(local_cases(&dir.join("missing")).is_err());
@@ -893,6 +924,31 @@ impl Stand {
         }
     }
 
+    /// Puts a stored session where the host keeps its records and has it planned by a backfill, the
+    /// way a person's earlier sessions are. The lines are already past the connector.
+    fn play_records(&self, lines: &[String], session: &str) {
+        let dir = self.root.join("data/construct/records/claude-code");
+        std::fs::create_dir_all(&dir).unwrap();
+        let name: String = session
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        std::fs::write(dir.join(format!("{name}.jsonl")), lines.join("\n") + "\n").unwrap();
+        let reply = self.ask(r#"backfill {"days":20000}"#);
+        assert!(reply.get("error").is_none(), "{reply}");
+        self.wait("the backfill", Duration::from_mins(60), |s| {
+            let backfill = &s["facts"]["backfill"];
+            assert_ne!(backfill["state"], "stopped", "{backfill}");
+            backfill["state"] == "done" && backfill["left"] == 0
+        });
+    }
+
     /// Waits until the host has handled `total` prompts (sent to the planner or failed).
     fn wait_taken(&self, total: u64) {
         self.wait("the prompts", Duration::from_mins(15), |s| {
@@ -1039,6 +1095,15 @@ fn run_case(
         add_fact(&stand.root, fact).expect("a fact of the starting profile");
     }
     let mut sent = 0;
+    if let Some(records) = &case.records {
+        let text = std::fs::read_to_string(&records.file).unwrap();
+        let (lines, id) =
+            construct_agent::memory_check::records_lines(&text, records.user_only).unwrap();
+        stand.play_records(&lines, &id);
+        for h in stand.memory().iter().filter(|h| scored.contains(&h.kind)) {
+            writeln!(report, "SHOWN {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+        }
+    }
     for step in &case.steps {
         stand.play(case, step);
         sent += log::prompts(&log::turns_of(&step.messages, &step.turns)).len() as u64;
