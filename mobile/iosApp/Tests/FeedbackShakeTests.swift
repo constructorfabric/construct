@@ -61,6 +61,22 @@ final class FeedbackShakeTests: XCTestCase {
         window.isHidden = true
     }
 
+    func testSendFeedbackInSettingsOpensTheSheetAsAShakeWould() async throws {
+        let (window, host) = try await start(on: .settings)
+        NotificationCenter.default.post(name: .constructFeedbackAsked, object: window)
+        try await wait { host.presentedViewController != nil }
+        XCTAssertNotNil(host.presentedViewController)
+        window.isHidden = true
+    }
+
+    func testAskingForFeedbackDoesNotOpenTheSheetOnTheGlasshousePage() async throws {
+        let (window, host) = try await start(on: .glasshouse)
+        NotificationCenter.default.post(name: .constructFeedbackAsked, object: window)
+        try await settle()
+        XCTAssertNil(host.presentedViewController)
+        window.isHidden = true
+    }
+
     func testAnotherMotionDoesNotOpenTheSheet() async throws {
         let (window, host) = try await start(on: .chat)
         window.motionEnded(.none, with: nil)

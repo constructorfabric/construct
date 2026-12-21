@@ -45,6 +45,7 @@ import {
   FEEDBACK_CLOSE_CHANNEL,
   FEEDBACK_MARKUP_CHANNEL,
   FEEDBACK_MARKUP_END_CHANNEL,
+  FEEDBACK_OPEN_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
 } from './feedback-protocol';
@@ -288,6 +289,9 @@ const registerAgent = async () => {
 // The Glasshouse page's web page is drawn above the window, and no window opens over it.
 let glasshouseShown = false;
 
+/** Opens the feedback window, from the menu or the sidebar, unless the Glasshouse page is shown. */
+const openFeedback = (): Promise<void> => openFeedbackWindow(mainWindow, () => !glasshouseShown);
+
 const refreshMenu = (): void => {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
@@ -296,7 +300,7 @@ const refreshMenu = (): void => {
         appName: app.name,
         feedbackEnabled: !glasshouseShown,
         sendFeedback: () => {
-          void openFeedbackWindow(mainWindow, () => !glasshouseShown);
+          void openFeedback();
         },
       }),
     ),
@@ -452,6 +456,7 @@ function startApp(): void {
       address: feedbackAddress(process.env),
       readName: readFullName,
     });
+    ipcMain.handle(FEEDBACK_OPEN_CHANNEL, () => openFeedback());
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
     ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => feedbackPicture());
     ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) =>

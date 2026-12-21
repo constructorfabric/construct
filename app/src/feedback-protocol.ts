@@ -31,6 +31,8 @@ export interface FeedbackPicture {
 export type FeedbackResult = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 export interface FeedbackApi {
+  /** Opens the feedback window over the app's window, as Send Feedback in the menu does. */
+  readonly openFeedback: () => Promise<void>;
   /** Posts the feedback to the feedback service, from the main process. */
   readonly sendFeedback: (input: FeedbackInput) => Promise<FeedbackResult>;
   /** The picture of the app's window taken before the feedback window opened, if there is one. */
@@ -51,6 +53,7 @@ export interface FeedbackApi {
   readonly onFeedbackPictureMarkedUp: (listener: (png: string) => void) => () => void;
 }
 
+export const FEEDBACK_OPEN_CHANNEL = 'feedback:open';
 export const FEEDBACK_SEND_CHANNEL = 'feedback:send';
 export const FEEDBACK_PICTURE_CHANNEL = 'feedback:picture';
 export const FEEDBACK_CLOSE_CHANNEL = 'feedback:close';
