@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -25,6 +26,125 @@ function listen(
     server.once('error', reject);
     server.listen(file, () => resolve(server));
   });
+}
+
+test('close hides immediately and activation waits for a fresh locked window', () =>
+  exerciseClose('reopen'));
+test('quit during close shares one lock and waits for phone pairing in the background', () =>
+  exerciseClose('quit'));
+test('quit hides immediately and a failed eject brings back a safe retry screen', () =>
+  exerciseClose('failure'));
+
+async function exerciseClose(mode: 'reopen' | 'quit' | 'failure'): Promise<void> {
+  const root = mkdtempSync(path.join(tmpdir(), 'cb-vault-'));
+  const sockets = path.join(root, 'construct');
+  mkdirSync(sockets);
+  const lock = gate();
+  const pairing = gate();
+  let locks = 0;
+  let closes = 0;
+  let state: VaultStatus = {
+    state: 'locked',
+    privacy: { enabled: true, asked: true, minutes: 10 },
+  };
+  const control = await listen(path.join(sockets, 'vault.sock'), async (line) => {
+    if (line === 'memory-unlock') state = { ...state, state: 'unlocked' };
+    if (line === 'memory-lock') {
+      locks++;
+      await lock.promise;
+      state =
+        mode === 'failure' && locks === 1
+          ? { state: 'error', error: 'busy' }
+          : { ...state, state: 'locked', error: undefined };
+    }
+    return JSON.stringify(state);
+  });
+  const worker = await listen(path.join(sockets, 'agent.sock'), (line) => {
+    if (line === 'status') return runningReply({});
+    if (line === 'settings-get') return settingsReply(true);
+    if (line === 'phone-pairing-open')
+      return JSON.stringify({
+        payload: 'construct-pair://192.0.2.1:1234?v=1&fp=example&s=example',
+        code: '12345678',
+        address: '192.0.2.1:1234',
+        expires_in: 300,
+      });
+    if (line === 'phone-pairing-close') {
+      closes++;
+      return pairing.promise.then(() => '{"ok":true}');
+    }
+    return '{"error":"test"}';
+  });
+  try {
+    const app = await electron.launch({
+      args: [appDir, '--no-sandbox', '--user-data-dir=' + path.join(root, 'data')],
+      env: stringEnv({
+        HOME: root,
+        TMPDIR: root,
+        XDG_DATA_HOME: root,
+        CONSTRUCT_TEST_VAULT: '1',
+        CONSTRUCT_BROWSER_URL: '',
+        CONSTRUCT_AGENT_REGISTER: '0',
+      }),
+    });
+    try {
+      const page = await app.firstWindow();
+      await page.locator('#unlock-construct').click();
+      await expect(page.locator('#memory-lock')).toBeVisible();
+      if (mode === 'quit') {
+        expect(
+          await page.evaluate(async () => (await window.constructAgent.openPhonePairing()).ok),
+        ).toBe(true);
+      }
+      const exit = mode === 'quit' ? once(app.process(), 'exit') : undefined;
+      const hidden = await app.evaluate(({ app, BrowserWindow, dialog, powerMonitor }, mode) => {
+        dialog.showErrorBox = () => undefined;
+        const [window] = BrowserWindow.getAllWindows();
+        if (!window) throw new Error('missing main window');
+        if (mode === 'failure') app.quit();
+        else window.close();
+        const hidden = !window.isVisible();
+        powerMonitor.emit('lock-screen');
+        if (mode === 'quit') app.quit();
+        app.emit('activate');
+        return hidden && BrowserWindow.getAllWindows().every((w) => !w.isVisible());
+      }, mode);
+      expect(hidden).toBe(true);
+      await expect.poll(() => locks).toBe(1);
+      expect(page.isClosed()).toBe(false);
+      if (exit) {
+        await expect.poll(() => closes).toBe(1);
+        lock.release();
+        await expect.poll(() => state.state).toBe('locked');
+        expect(page.isClosed()).toBe(false);
+        pairing.release();
+        expect(await exit).toEqual([0, null]);
+        expect(closes).toBe(1);
+      } else {
+        const reopened = app.waitForEvent('window');
+        lock.release();
+        const fresh = await reopened;
+        await expect(fresh.locator('#sidebar')).toHaveCount(0);
+        if (mode === 'failure') {
+          await expect(fresh.getByRole('alert')).toContainText(
+            'Your memory may still be accessible',
+          );
+        } else {
+          await expect(fresh.locator('#unlock-construct')).toBeVisible();
+        }
+        expect(page.isClosed()).toBe(true);
+      }
+      expect(locks).toBe(1);
+    } finally {
+      lock.release();
+      pairing.release();
+      if (app.process().exitCode === null) await app.close();
+    }
+  } finally {
+    control.close();
+    worker.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 test('one unlock opens both groups and switching in Memory never reauthenticates', () =>

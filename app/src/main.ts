@@ -198,7 +198,8 @@ let collectionTray: ReturnType<typeof startCollectionTray> | null = null;
 let chatHandlers: ChatHandlers | null = null;
 const phone = createPhoneHandlers({ env: process.env, platform: process.platform });
 let phoneShutdown: Promise<void> | null = null;
-let windowClosing = false;
+let closing: Promise<void> | null = null;
+let memoryMayBeOpen = false;
 let rendererReplacing = false;
 let quitting = false;
 let quitReady = false;
@@ -212,10 +213,42 @@ function finishPhonePairing(): Promise<void> {
 
 /** Keep the old renderer's cleanup ahead of any pairing from its replacement. */
 function retirePhoneRenderer(): void {
-  if (quitting || (!phone.needsClose() && phoneShutdown === null)) return;
+  if (quitting || closing || (!phone.needsClose() && phoneShutdown === null)) return;
   const cleanup = finishPhonePairing();
   void cleanup.then(() => {
-    if (!quitting && !windowClosing && phoneShutdown === cleanup) phoneShutdown = null;
+    if (!quitting && !closing && phoneShutdown === cleanup) phoneShutdown = null;
+  });
+}
+
+function needsCleanup(): boolean {
+  return closing !== null || vault !== null || phoneShutdown !== null || phone.needsClose();
+}
+
+// Closing and quitting can overlap. Hide the windows immediately and share the work,
+// keeping Electron alive until both the pairing offer and the memory session are closed.
+function closeInBackground(): void {
+  if (closing) return;
+  if (quitting) BrowserWindow.getAllWindows().forEach((window) => window.hide());
+  else {
+    mainWindow?.getChildWindows().forEach((child) => child.hide());
+    mainWindow?.hide();
+  }
+  const pairing = phoneShutdown !== null || phone.needsClose() ? finishPhonePairing() : null;
+  closing = Promise.all([vault?.run({ action: 'lock' }), pairing]).then(([result]) => {
+    // A missing agent on first launch must still let the app quit. After opening
+    // memory, a lost reply means we cannot confirm it is safe to exit.
+    const failed = result && result.state !== 'locked' && (result.error || memoryMayBeOpen);
+    if (!quitting || failed) mainWindow?.destroy();
+    closing = null;
+    phoneShutdown = null;
+    if (failed) {
+      quitting = false;
+      showWindow();
+      dialog.showErrorBox(t('Vault.Unavailable'), t('Vault.EjectFailed'));
+    } else if (quitting) {
+      quitReady = true;
+      app.quit();
+    }
   });
 }
 
@@ -300,10 +333,11 @@ const refreshMenu = (): void => {
         appName: app.name,
         feedbackEnabled: !glasshouseShown,
         sendFeedback: () => {
+          if (closing || quitting) return;
           const generation = memoryGeneration;
           void openFeedbackWindow(
             mainWindow,
-            () => !glasshouseShown && generation === memoryGeneration,
+            () => !closing && !quitting && !glasshouseShown && generation === memoryGeneration,
           );
         },
       }),
@@ -320,6 +354,7 @@ const setGlasshouseShown = (shown: boolean): void => {
 
 const createWindow = () => {
   const window = new BrowserWindow({
+    show: process.platform !== 'darwin',
     width: 960,
     height: 640,
     minWidth: 720,
@@ -328,6 +363,11 @@ const createWindow = () => {
     autoHideMenuBar: process.platform === 'win32',
     webPreferences: appWebPreferences,
   });
+  if (process.platform === 'darwin') {
+    window.once('ready-to-show', () => {
+      if (!closing && !quitting && window === mainWindow) window.show();
+    });
+  }
   lockNavigation(window);
   // The page of a new window does not listen to the menu bar icon yet, and a target kept for a
   // window that closed before it listened is dropped.
@@ -341,33 +381,27 @@ const createWindow = () => {
     rendererReplacing = window.webContents.isCrashed();
   });
   window.webContents.on('render-process-gone', () => {
-    void vault?.run({ action: 'lock' });
+    if (!closing && !quitting) void vault?.run({ action: 'lock' });
     rendererReplacing = true;
     retirePhoneRenderer();
   });
   window.on('close', (event) => {
-    const alreadyClosing = windowClosing;
-    windowClosing = true;
-    if (quitReady || (phoneShutdown === null && !phone.needsClose())) return;
+    if (quitReady || !needsCleanup()) return;
     event.preventDefault();
-    if (alreadyClosing) return;
-    void finishPhonePairing().then(() => {
-      if (!quitting && !window.isDestroyed()) window.destroy();
-    });
+    closeInBackground();
   });
   window.on('closed', () => {
     mainWindow = null;
-    if (!quitting) void vault?.run({ action: 'lock' });
-    setGlasshouseShown(false);
-    windowClosing = false;
     // A forced window destruction can skip the close event.
-    retirePhoneRenderer();
+    if (!quitting && needsCleanup()) closeInBackground();
+    setGlasshouseShown(false);
     // The window is gone, and so is the one who wanted the answer.
     chatHandlers?.close();
   });
 
   loadAppPage(window);
   mainWindow = window;
+  return window;
 };
 
 const traysShow = new TrayShow({
@@ -378,36 +412,24 @@ const traysShow = new TrayShow({
 });
 
 // Brings the window to the front, or opens one: on macOS the app stays alive without a window.
-function showWindow(): void {
-  if (mainWindow === null) {
-    createWindow();
+function showWindow(whenOpen?: (window: BrowserWindow) => void): void {
+  if (quitting) return;
+  if (closing) {
+    void closing.then(() => showWindow(whenOpen));
     return;
   }
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore();
-  }
-  mainWindow.focus();
+  const window = mainWindow ?? createWindow();
+  if (window.isMinimized()) window.restore();
+  if (window.isVisible()) window.focus();
+  whenOpen?.(window);
 }
 
-// Brings the window to the front from the menu bar icon; false while the app quits.
-function openFromTray(): boolean {
-  if (quitting) {
-    return false;
-  }
-  showWindow();
-  // A click in the menu bar does not make the app the active one on macOS.
-  if (process.platform === 'darwin') {
-    app.focus({ steal: true });
-  }
-  return true;
-}
-
-// Brings the window forward and tells it the page an item of the menu names; a page that is still
-// loading is told when it listens.
-function showFromTray(target: TrayTarget): void {
-  if (openFromTray()) {
-    traysShow.show(target);
-  }
+function showFromTray(target?: TrayTarget): void {
+  showWindow(() => {
+    // A click in the menu bar does not make the app the active one on macOS.
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    if (target !== undefined) traysShow.show(target);
+  });
 }
 
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
@@ -431,32 +453,15 @@ function startApp(): void {
     // build allows; first, so that the sessions of the pages made later have the chooser (native-passkeys.ts).
     void startNativePasskeys({ window: () => mainWindow });
     app.on('before-quit', (event) => {
-      const alreadyQuitting = quitting;
       quitting = true;
-      const pairing = phoneShutdown !== null || phone.needsClose();
-      if (quitReady || (vault === null && !pairing)) return;
+      if (quitReady || !needsCleanup()) return;
       event.preventDefault();
-      if (alreadyQuitting) return;
-      void Promise.all([
-        pairing ? finishPhonePairing() : null,
-        vault?.run({ action: 'lock' }),
-      ]).then(([, result]) => {
-        if (quitReady) return;
-        if (result?.state === 'error' && result.error) {
-          quitting = false;
-          phoneShutdown = null;
-          showWindow();
-          dialog.showErrorBox(t('Vault.Unavailable'), t('Vault.EjectFailed'));
-          return;
-        }
-        quitReady = true;
-        app.quit();
-      });
+      closeInBackground();
     });
     ipcMain.handle(PHONE_OPEN_CHANNEL, ({ sender }) => {
       if (
         sender !== mainWindow?.webContents ||
-        windowClosing ||
+        closing ||
         rendererReplacing ||
         quitting ||
         phoneShutdown !== null
@@ -758,7 +763,7 @@ function startApp(): void {
           }
         },
         open: () => {
-          openFromTray();
+          showFromTray();
         },
         choose: () => {
           // The question is in the chat; a window that is open may show another page. A window
@@ -772,6 +777,8 @@ function startApp(): void {
     }
     if (useVault) {
       const control = new Vault(callVault, (next, previous) => {
+        if (next.state === 'unlocked' || next.state === 'unlocking') memoryMayBeOpen = true;
+        if (next.state === 'locked') memoryMayBeOpen = false;
         if (mainWindow && !mainWindow.isDestroyed())
           mainWindow.webContents.send(VAULT_CHANGED, next);
         if (previous.state === 'unlocked' && next.state !== 'unlocked') {
@@ -791,7 +798,7 @@ function startApp(): void {
       });
       vault = control;
       const lock = (): void => {
-        if (!quitting) void control.run({ action: 'lock' });
+        if (!quitting && !closing) void control.run({ action: 'lock' });
       };
       powerMonitor.on('lock-screen', lock);
       powerMonitor.on('suspend', lock);
@@ -832,7 +839,7 @@ function startApp(): void {
         awaySince = undefined;
       });
       const timer = setInterval(() => {
-        if (quitting) return;
+        if (quitting || closing) return;
         if (idle()) lock();
         else void control.poll();
       }, 1000);
@@ -843,6 +850,7 @@ function startApp(): void {
       if (
         event.sender !== mainWindow?.webContents ||
         event.senderFrame !== event.sender.mainFrame ||
+        closing ||
         quitting
       )
         throw new Error('vault unavailable');
@@ -855,26 +863,13 @@ function startApp(): void {
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.
     webLinks.ready((address) => {
-      if (quitting) {
-        return;
-      }
-      if (mainWindow === null) {
-        createWindow();
-      }
-      if (!webBrowser.open(address) || mainWindow === null) {
-        return;
-      }
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.focus();
-      mainWindow.webContents.send(WEB_BROWSER_OPENED_CHANNEL);
+      showWindow((window) => {
+        if (webBrowser.open(address)) window.webContents.send(WEB_BROWSER_OPENED_CHANNEL);
+      });
     });
 
     app.on('activate', () => {
-      if (!quitting && BrowserWindow.getAllWindows().length === 0) {
-        createWindow();
-      }
+      if (closing || BrowserWindow.getAllWindows().length === 0) showWindow();
     });
   });
 }
