@@ -255,7 +255,7 @@ pub fn run(
         total.right += count.right;
         total.said += count.said;
         total.wanted += count.wanted;
-        let meets = count.meets(judge::LEVEL);
+        let meets = count.meets(judge::level_of(kind));
         good &= meets;
         let line = json!({ "check": {
             "name": kind,
