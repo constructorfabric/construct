@@ -620,18 +620,9 @@ impl<S: Sink> Follower<S> {
     /// # Errors
     /// Fails when the sink cannot write or the progress cannot be saved; `status` shows it
     /// too, and the next pass tries again.
-    pub fn pass(&mut self) -> io::Result<()> {
-        #[cfg(unix)]
-        let assigned = crate::vault::allows;
-        #[cfg(not(unix))]
-        let assigned = |_: &str| true;
-        self.pass_assigned(assigned)
-    }
-
-    // An assigned but paused source advances past new records. An unassigned
-    // source must never be opened or checkpointed in this space.
+    // One pass over every tool; split it when a part grows its own logic.
     #[allow(clippy::too_many_lines)]
-    fn pass_assigned(&mut self, assigned: impl Fn(&str) -> bool) -> io::Result<()> {
+    pub fn pass(&mut self) -> io::Result<()> {
         // An erasure waits for this lock, so it never comes in the middle of a pass.
         let erase = self.erase.clone();
         let _pass = erase.as_ref().map(|e| crate::sync::lock(&e.0.pass));
@@ -661,21 +652,8 @@ impl<S: Sink> Follower<S> {
             unsettled,
             ..
         } = self;
-        let assigned_here = |source: &str| {
-            if assigned(source) {
-                return true;
-            }
-            stats.update(source, |s| {
-                s.off = true;
-                s.scanning = false;
-            });
-            false
-        };
         let mut failure = None;
         for tool in tools.iter() {
-            if !assigned_here(tool.name()) {
-                continue;
-            }
             let off = !is_on(switch.as_ref(), tool.name());
             let installed = tool.installed(home);
             stats.update(tool.name(), |s| {
@@ -750,9 +728,6 @@ impl<S: Sink> Follower<S> {
         for snapshot in snapshots.iter_mut() {
             if failure.is_some() {
                 break;
-            }
-            if !assigned_here(snapshot.name()) {
-                continue;
             }
             let mut ctx = SnapshotCtx {
                 home,
@@ -1115,54 +1090,6 @@ impl<S: Sink> Ctx<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Forbidden;
-    impl Tool for Forbidden {
-        fn name(&self) -> &'static str {
-            "codex"
-        }
-        fn root(&self, _: &Path) -> PathBuf {
-            panic!("unassigned project directory accessed")
-        }
-        fn find_files(&self, _: &Path) -> io::Result<connectors::Listing> {
-            panic!("unassigned source listed")
-        }
-        fn parse_line(&self, _: &mut FileState, _: &str) -> Parsed {
-            panic!("unassigned log read")
-        }
-    }
-    impl Snapshot for Forbidden {
-        fn name(&self) -> &'static str {
-            "claude-app"
-        }
-        fn installed(&self, _: &Path) -> bool {
-            panic!("unassigned app accessed")
-        }
-        fn read(&mut self, _: &Path) -> Result<Option<Vec<Conversation>>, String> {
-            panic!("unassigned cache copied")
-        }
-        fn forget(&mut self) {}
-    }
-
-    #[test]
-    fn unassigned_sources_are_neither_listed_nor_copied() -> io::Result<()> {
-        let dir = std::env::temp_dir().join(format!("absent-home-{}", std::process::id()));
-        let stats = Stats::default();
-        let mut follower = Follower::new(
-            Registry::new(vec![Box::new(Forbidden)]),
-            &dir,
-            FileSink::new(&dir),
-            stats.clone(),
-        )?
-        .with_snapshots(vec![Box::new(Forbidden)]);
-        follower.pass_assigned(|_| false)?;
-        for source in ["codex", "claude-app"] {
-            assert!(stats.lock()[source].off);
-            assert!(!stats.lock()[source].scanning);
-        }
-        assert_eq!(follower.progress, Progress::default());
-        Ok(())
-    }
 
     #[test]
     fn a_message_is_new_once_and_again_after_the_entry_is_cleared() {

@@ -905,7 +905,6 @@ impl Settings {
     pub fn collects(&self, tool: &str) -> bool {
         let c = self.collection();
         self.collection_on()
-            && crate::vault::allows(tool)
             && match tool {
                 "claude-code" => c.claude_code,
                 "codex" => c.codex,

@@ -44,10 +44,26 @@ fn starts_locked_with_no_database_memory_or_client_access() -> io::Result<()> {
     }
     let status: serde_json::Value = serde_json::from_str(&ask("memory-lock-status")?)?;
     assert_eq!(status["state"], "locked");
-    assert!(status["space"].is_null());
+    for field in [
+        "space",
+        "migration",
+        "archive",
+        "archivePath",
+        "routes",
+        "owners",
+    ] {
+        assert!(status.get(field).is_none());
+    }
     assert_eq!(fs::metadata(&control)?.permissions().mode() & 0o777, 0o600);
     assert!(ask("memory-search {}").is_err());
-    assert!(ask("memory-unlock {\"space\":\"invalid\"}").is_err());
+    for retired in [
+        r#"memory-unlock {"space":"work"}"#,
+        "memory-migrate",
+        "memory-review",
+        "memory-routes {}",
+    ] {
+        assert!(ask(retired).is_err());
+    }
     assert!(ask("memory-lock")?.contains("\"locked\""));
     assert!(ask("status")?.contains("\"running\""));
     assert!(!root.join("data/construct").exists());

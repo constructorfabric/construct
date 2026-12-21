@@ -1,36 +1,33 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
 struct Fake {
-    mounted: Mutex<Option<Space>>,
+    mounted: AtomicBool,
     deny: bool,
     busy: bool,
 }
 impl Storage for Fake {
-    fn exists(&self, _: &Path, _: Space) -> bool {
+    fn exists(&self, _: &Path) -> bool {
         true
     }
-    fn healthy(&self, _: &Path, space: Space) -> bool {
-        *self.mounted.lock().unwrap() == Some(space)
+    fn healthy(&self, _: &Path) -> bool {
+        self.mounted.load(Ordering::SeqCst)
     }
 
-    fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf> {
+    fn open(&self, root: &Path) -> io::Result<PathBuf> {
         if self.deny {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        assert!(self.mounted.lock().unwrap().replace(space).is_none());
-        Ok(root.join(space.name()))
+        assert!(!self.mounted.swap(true, Ordering::SeqCst));
+        Ok(root.join("memory"))
     }
-    fn close(&self, _: &Path, space: Space) -> io::Result<()> {
+    fn close(&self, _: &Path) -> io::Result<()> {
         if self.busy {
             return Err(io::Error::other("busy"));
         }
-        let mut current = self.mounted.lock().unwrap();
-        if *current == Some(space) {
-            *current = None;
-        }
+        self.mounted.store(false, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -44,28 +41,29 @@ fn failed_authentication_closes_any_partial_mount() {
             ..Fake::default()
         },
     );
-    assert!(vault.open(Space::Work).is_err());
-    assert!(vault.active.is_none());
+    assert!(vault.open().is_err());
+    assert!(!vault.active);
 }
 
 #[test]
-fn unmount_failure_blocks_switch_until_cleanup() {
+fn unmount_failure_blocks_reopening_until_cleanup() {
     let mut vault = Vault::new("test".into(), Fake::default());
-    vault.open(Space::Work).unwrap();
+    vault.open().unwrap();
     vault.storage.busy = true;
     assert!(vault.close().is_err());
-    assert!(vault.open(Space::Personal).is_err());
+    assert!(vault.open().is_err());
     vault.storage.busy = false;
     vault.close().unwrap();
-    assert_eq!(
-        vault.open(Space::Personal).unwrap(),
-        Path::new("test/personal")
-    );
+    assert_eq!(vault.open().unwrap(), Path::new("test/memory"));
 }
 
 #[test]
-fn invalid_and_missing_spaces_never_default_to_work() {
-    for input in ["null", r#""Work""#, r#""../work""#] {
-        assert!(serde_json::from_str::<Space>(input).is_err());
-    }
+fn recovery_ejects_a_stale_volume_even_without_an_active_lease() {
+    let storage = Fake::default();
+    storage.mounted.store(true, Ordering::SeqCst);
+    let mut vault = Vault::new("test".into(), storage);
+    vault.recover().unwrap();
+    assert!(!vault.storage.healthy(&vault.root));
+    assert!(vault.open().is_ok());
+    assert!(vault.open().is_err());
 }

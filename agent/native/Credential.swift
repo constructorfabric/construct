@@ -36,15 +36,15 @@ struct Credential: Codable {
     // The software peer is discarded after creation. For a new image when
     // protection is off, derive from its side of ECDH just this once. Every
     // later protected unlock uses the user-presence-bound enclave key.
-    static func create(space: String, automatic: Bool) throws -> (Self, Data) {
+    static func create(automatic: Bool) throws -> (Self, Data) {
         let key = try generate(protected: true)
         let peer = P256.KeyAgreement.PrivateKey()
         let saved = Self(enclave: key.dataRepresentation, peer: peer.publicKey.x963Representation)
         if automatic {
             let secret = try peer.sharedSecretFromKeyAgreement(with: key.publicKey)
-            return (saved, saved.password(secret: secret, space: space))
+            return (saved, saved.password(secret: secret))
         }
-        return (saved, try saved.password(space: space))
+        return (saved, try saved.password())
     }
 
     static func wrappingCredential() throws -> Self {
@@ -71,36 +71,28 @@ struct Credential: Codable {
         )
     }
 
-    private func password(secret: SharedSecret, space: String) -> Data {
-        // Preserve the original derivation for existing encrypted images.
+    private func password(secret: SharedSecret) -> Data {
         let password = secret.hkdfDerivedSymmetricKey(
             using: SHA256.self, salt: peer,
-            sharedInfo: Data("cf.construct.memory.v1/\(space)".utf8), outputByteCount: 32
+            sharedInfo: Data("cf.construct.memory.v1/memory".utf8), outputByteCount: 32
         )
         return password.withUnsafeBytes { Data($0).base64EncodedData() }
     }
 
-    func password(space: String, authorization: Authorization? = nil) throws -> Data {
-        let reason: String
-        switch space {
-        case "work": reason = "unlock your Work memory"
-        case "personal": reason = "unlock your Personal memory"
-        case "review": reason = "unlock your earlier memory"
-        default: throw VaultError.credentials
-        }
-        // Reuse a context only within a single explicit policy change.
-        let prompt = authorization ?? Authorization(reason)
+    func password(authorization: Authorization? = nil) throws -> Data {
+        // macOS prefixes the reason with the name of the requesting app.
+        let prompt = authorization ?? Authorization("unlock your memory")
         return try withExtendedLifetime(prompt) {
-            password(secret: try sharedSecret(context: prompt.context), space: space)
+            password(secret: try sharedSecret(context: prompt.context))
         }
     }
 
-    func store(id: String, space: String) throws {
-        try Keychain.write(JSONEncoder().encode(self), id: id, space: space)
+    func store(id: String) throws {
+        try Keychain.write(JSONEncoder().encode(self), id: id, scope: "memory")
     }
 
-    static func read(id: String, space: String) throws -> Self {
-        guard let data = try Keychain.read(id: id, space: space) else { throw VaultError.credentials }
+    static func read(id: String) throws -> Self {
+        guard let data = try Keychain.read(id: id, scope: "memory") else { throw VaultError.credentials }
         return try JSONDecoder().decode(Self.self, from: data)
     }
 
@@ -114,17 +106,17 @@ struct Credential: Codable {
 }
 
 enum Keychain {
-    private static func query(id: String, space: String) -> [String: Any] {
+    private static func query(id: String, scope: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "cf.construct.memory.v1.\(space)",
+            kSecAttrService as String: "cf.construct.memory.v1.\(scope)",
             kSecAttrAccount as String: id,
             kSecAttrSynchronizable as String: false
         ]
     }
 
-    static func write(_ data: Data, id: String, space: String, replace: Bool = false) throws {
-        var item = query(id: id, space: space)
+    static func write(_ data: Data, id: String, scope: String, replace: Bool = false) throws {
+        var item = query(id: id, scope: scope)
         let value = [kSecValueData as String: data]
         let status: OSStatus
         if replace {
@@ -134,12 +126,12 @@ enum Keychain {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         // Verify the round trip before publishing an image or a policy.
-        guard status == errSecSuccess, try read(id: id, space: space) == data
+        guard status == errSecSuccess, try read(id: id, scope: scope) == data
         else { throw VaultError.credentials }
     }
 
-    static func read(id: String, space: String) throws -> Data? {
-        var match = query(id: id, space: space)
+    static func read(id: String, scope: String) throws -> Data? {
+        var match = query(id: id, scope: scope)
         match[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(match as CFDictionary, &result)

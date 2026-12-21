@@ -3,10 +3,9 @@
 //! It retains only hashed paths and offsets between passes. On supervisor restart
 //! the ordinary follower catches up at unlock, including any existing boxes.
 //! Snapshot sources require scratch space and wait for the encrypted mount.
-use super::Space;
 use crate::host::{generate_token, write_private};
 use crate::records::{FileSink, Sink, sync_dir};
-use crate::sync::lock;
+use crate::settings::Settings;
 use connectors::{Line, Parsed, Record, Registry, Tool, for_each_line};
 use crypto_box::{PublicKey, SecretKey, aead::OsRng};
 use sha2::{Digest, Sha256};
@@ -15,34 +14,46 @@ use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod tests;
 
-static COLLECTORS: Mutex<BTreeMap<PathBuf, Collector>> = Mutex::new(BTreeMap::new());
 const KEY: &str = ".queue-key";
 const PENDING: &str = "queue-pending";
 const REVIEW: &str = "queue-review";
 const MAX_BATCH: u64 = 128 << 20;
 
-struct Collector {
+pub(super) struct Collector {
+    sources: Vec<&'static str>,
     recipient: PublicKey,
     offsets: BTreeMap<[u8; 32], u64>,
 }
 
-fn inbox(root: &Path, space: Space) -> PathBuf {
-    root.join(format!("{}-inbox", space.name()))
+fn inbox(root: &Path) -> PathBuf {
+    root.join("memory-inbox")
 }
 
 pub(crate) fn excluded_folders(root: &Path) -> Vec<PathBuf> {
-    let legacy = root.with_file_name("construct");
-    std::iter::once(legacy)
-        .chain(Space::ALL.map(|space| root.join(space.name()).join("data/construct")))
-        .flat_map(|data| crate::workspace::agent_session_folders(&data))
-        .collect()
+    // Never import the agent's own Claude sessions, including older sessions
+    // recorded at its pre-encryption working directory.
+    [
+        root.with_file_name("construct"),
+        root.join("memory/data/construct"),
+    ]
+    .into_iter()
+    .flat_map(|data| crate::workspace::agent_session_folders(&data))
+    .collect()
+}
+
+fn sources(mount: &Path) -> io::Result<Vec<&'static str>> {
+    let settings = Settings::open(&mount.join("config/construct"))?;
+    Ok(Registry::builtin()
+        .iter()
+        .map(Tool::name)
+        .filter(|name| settings.collects(name))
+        .collect())
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -92,45 +103,53 @@ fn hash(path: &str) -> [u8; 32] {
     Sha256::digest(path.as_bytes()).into()
 }
 
-/// Called on the authenticated mount after its worker has stopped.
-/// # Errors
-/// A missing key or unreadable checkpoint disables locked collection.
-pub fn begin(root: &Path, space: Space, mount: &Path) -> io::Result<()> {
-    let dir = inbox(root, space);
-    let recipient = secret(mount)?.public_key();
-    let progress = FileSink::new(&mount.join("data/construct")).load_progress()?;
-    let offsets = progress
-        .files
-        .into_iter()
-        .map(|(path, at)| (hash(&path), at.offset))
-        .collect();
-    lock(&COLLECTORS).insert(dir, Collector { recipient, offsets });
-    Ok(())
-}
+impl Collector {
+    /// Capture consent after the worker stops. Do not retain the settings
+    /// object, profile or secret key after the volume is unmounted.
+    pub(super) fn begin(mount: &Path) -> io::Result<Option<Self>> {
+        let sources = sources(mount)?;
+        if sources.is_empty() {
+            return Ok(None);
+        }
+        let recipient = secret(mount)?.public_key();
+        let progress = FileSink::new(&mount.join("data/construct")).load_progress()?;
+        let offsets = progress
+            .files
+            .into_iter()
+            .map(|(path, at)| (hash(&path), at.offset))
+            .collect();
+        Ok(Some(Self {
+            sources,
+            recipient,
+            offsets,
+        }))
+    }
 
-/// Only process explicitly assigned, consented sources. No model or live worker is required.
-/// # Errors
-/// Returns an error for missing home, unreadable files or a failed sealed write.
-pub fn collect(root: &Path, space: Space, sources: &[String]) -> io::Result<()> {
-    let dir = inbox(root, space);
-    let mut collectors = lock(&COLLECTORS);
-    let Some(collector) = collectors.get_mut(&dir) else {
-        return Ok(());
-    };
-    let home = crate::ipc::absolute_env_path("HOME").ok_or(io::ErrorKind::NotFound)?;
-    let registry = Registry::builtin_apart(&excluded_folders(root));
-    let mut result = Ok(());
-    for tool in sources.iter().filter_map(|name| registry.get(name)) {
-        for file in tool.find_files(&tool.root(&home))?.files {
-            if let Err(e) = collector.scan(&dir, tool, &file) {
-                result = Err(e);
+    pub(super) fn collect(&mut self, root: &Path) -> io::Result<()> {
+        let dir = inbox(root);
+        let home = crate::ipc::absolute_env_path("HOME").ok_or(io::ErrorKind::NotFound)?;
+        let registry = Registry::builtin_apart(&excluded_folders(root));
+        let mut result = Ok(());
+        for tool in registry.iter() {
+            if !self.sources.contains(&tool.name()) {
+                continue;
+            }
+            let files = match tool.find_files(&tool.root(&home)) {
+                Ok(listing) => listing.files,
+                Err(error) => {
+                    result = Err(error);
+                    continue;
+                }
+            };
+            for file in files {
+                if let Err(e) = self.scan(&dir, tool, &file) {
+                    result = Err(e);
+                }
             }
         }
+        result
     }
-    result
-}
 
-impl Collector {
     fn write(&self, dir: &Path, records: &[Record]) -> io::Result<()> {
         if records.is_empty() {
             return Ok(());
@@ -215,13 +234,13 @@ fn permitted(records: &[Record], enabled: impl Fn(&str) -> bool) -> bool {
 }
 
 /// After authentication, transfer each envelope onto the encrypted volume.
-/// Never overwrite a key for a nonempty inbox. Invalid or unassigned data
+/// Never overwrite a key for a nonempty inbox. Corrupt or disabled data
 /// stays inside the vault for review, never entering the profile.
 /// # Errors
 /// A failed write or missing key preserves the external envelopes for retry.
-pub fn prepare(root: &Path, space: Space, mount: &Path, sources: &[String]) -> io::Result<()> {
-    let dir = inbox(root, space);
-    lock(&COLLECTORS).remove(&dir);
+pub(super) fn prepare(root: &Path, mount: &Path) -> io::Result<()> {
+    let dir = inbox(root);
+    let sources = sources(mount)?;
     private_dir(&dir)?;
     let data = mount.join("data/construct");
     private_dir(&mount.join("data"))?;
@@ -239,9 +258,7 @@ pub fn prepare(root: &Path, space: Space, mount: &Path, sources: &[String]) -> i
         let allowed = unlocked
             .as_ref()
             .and_then(|plain| serde_json::from_slice::<Vec<Record>>(plain).ok())
-            .is_some_and(|records| {
-                permitted(&records, |source| sources.iter().any(|s| s == source))
-            });
+            .is_some_and(|records| permitted(&records, |source| sources.contains(&source)));
         let (to, body) = match &unlocked {
             Some(plain) if allowed => (data.join(PENDING), plain.as_slice()),
             _ => (data.join(REVIEW), bytes.as_slice()),

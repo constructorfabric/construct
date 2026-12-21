@@ -1,7 +1,7 @@
 //! One memory service process per unlock. No worker exists when locked. Socket
 //! targets are unique per lease, so a long-running MCP conversation cannot
-//! follow the public link into a different space.
-use super::{Space, WORKER};
+//! reuse an expired connection after a subsequent unlock.
+use super::WORKER;
 use crate::ipc;
 use rustix::process::{Pid, Signal, kill_process};
 use std::fs;
@@ -21,20 +21,20 @@ pub(super) struct Worker {
     public: PathBuf,
 }
 
-fn mounted(root: &Path, space: Space) -> bool {
+fn mounted(root: &Path) -> bool {
     let Ok(base) = root.symlink_metadata() else {
         return false;
     };
-    root.join(space.name())
+    root.join("memory")
         .symlink_metadata()
         .is_ok_and(|m| base.is_dir() && m.is_dir() && m.dev() != base.dev())
 }
 
 impl Worker {
-    pub(super) fn start(root: &Path, space: Space, current: impl Fn() -> bool) -> io::Result<Self> {
-        let mount = root.join(space.name());
-        if space == Space::Review || !mounted(root, space) {
-            return Err(io::Error::other("a mounted memory space is required"));
+    pub(super) fn start(root: &Path, current: impl Fn() -> bool) -> io::Result<Self> {
+        let mount = root.join("memory");
+        if !mounted(root) {
+            return Err(io::Error::other("a mounted memory volume is required"));
         }
         let public = ipc::socket_path()?;
         let runtime = ipc::runtime_dir()?;
@@ -45,7 +45,6 @@ impl Worker {
         let child = Command::new(std::env::current_exe()?)
             .arg("memory-worker")
             .arg(root)
-            .arg(space.name())
             .env("CONSTRUCT_WORKER_SOCKET", &name)
             .env("XDG_DATA_HOME", mount.join("data"))
             .env("XDG_CONFIG_HOME", mount.join("config"))
@@ -112,21 +111,19 @@ pub fn initialize() -> io::Result<()> {
         .next()
         .map(PathBuf::from)
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let space = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
-        Some("work") => Space::Work,
-        Some("personal") => Space::Personal,
-        _ => return Err(io::ErrorKind::InvalidInput.into()),
-    };
-    let mount = root.join(space.name());
+    if args.next().is_some() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mount = root.join("memory");
     if !root.is_absolute()
-        || !mounted(&root, space)
+        || !mounted(&root)
         || ipc::absolute_env_path("XDG_DATA_HOME") != Some(mount.join("data"))
         || ipc::absolute_env_path("TMPDIR") != Some(mount.join("tmp"))
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     WORKER
-        .set((root, space))
+        .set(root)
         .map_err(|_| io::Error::other("worker already started"))?;
     // The supervisor holds the only writer. An abrupt exit closes it too.
     thread::spawn(move || {

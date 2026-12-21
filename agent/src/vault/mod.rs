@@ -1,33 +1,11 @@
 //! A single authenticated storage lease at a time. The process that holds it owns
 //! no records or database handles. All memory clients live in a disposable worker.
-use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Space {
-    Work,
-    Personal,
-    /// Read-only in the agent. No worker, model, MCP or phone endpoint.
-    Review,
-}
-
-impl Space {
-    pub const ALL: [Self; 3] = [Self::Work, Self::Personal, Self::Review];
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Work => "work",
-            Self::Personal => "personal",
-            Self::Review => "review",
-        }
-    }
-}
 
 /// Backends enforce authentication according to the protected policy and
 /// never return an unencrypted root. Default to requiring authentication.
@@ -51,23 +29,23 @@ pub trait Storage: Send + Sync {
     }
 
     /// Whether the persistent encrypted container exists, independent of lock state.
-    fn exists(&self, root: &Path, space: Space) -> bool;
+    fn exists(&self, root: &Path) -> bool;
     /// Whether the authenticated lease, including its crash watcher, is still live.
-    fn healthy(&self, root: &Path, space: Space) -> bool;
+    fn healthy(&self, root: &Path) -> bool;
 
     /// # Errors
     /// Authentication was cancelled or the protected directory could not be opened.
-    fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf>;
+    fn open(&self, root: &Path) -> io::Result<PathBuf>;
     /// Must be idempotent, including after a partial open or an earlier crash.
     /// # Errors
     /// The volume could not be proven closed.
-    fn close(&self, root: &Path, space: Space) -> io::Result<()>;
+    fn close(&self, root: &Path) -> io::Result<()>;
 }
 
 pub struct Vault<S: Storage> {
     root: PathBuf,
     storage: S,
-    active: Option<Space>,
+    active: bool,
 }
 
 impl<S: Storage> Vault<S> {
@@ -75,18 +53,18 @@ impl<S: Storage> Vault<S> {
         Self {
             root,
             storage,
-            active: None,
+            active: false,
         }
     }
 
     /// # Errors
     /// Refuses overlapping leases, including one whose cleanup failed.
-    pub fn open(&mut self, space: Space) -> io::Result<PathBuf> {
-        if self.active.is_some() {
-            return Err(io::Error::other("close the current space first"));
+    pub fn open(&mut self) -> io::Result<PathBuf> {
+        if self.active {
+            return Err(io::Error::other("memory is already open"));
         }
-        self.active = Some(space);
-        match self.storage.open(&self.root, space) {
+        self.active = true;
+        match self.storage.open(&self.root) {
             Ok(path) => Ok(path),
             Err(error) => {
                 self.close()?;
@@ -98,25 +76,20 @@ impl<S: Storage> Vault<S> {
     /// # Errors
     /// A failure retains the lease to allow another lock attempt.
     pub fn close(&mut self) -> io::Result<()> {
-        if let Some(space) = self.active {
-            self.storage.close(&self.root, space)?;
-            self.active = None;
+        if self.active {
+            self.storage.close(&self.root)?;
+            self.active = false;
         }
         Ok(())
     }
 
-    /// Recover stale mounts before accepting any unlock.
+    /// Eject a stale disk even if this supervisor did not open it.
     /// # Errors
-    /// One or more volumes remained accessible.
+    /// The platform could not confirm that memory is closed.
     pub fn recover(&mut self) -> io::Result<()> {
-        let active = self.active;
-        let mut result = self.close();
-        for space in Space::ALL {
-            if Some(space) != active {
-                result = result.and(self.storage.close(&self.root, space));
-            }
-        }
-        result
+        self.storage.close(&self.root)?;
+        self.active = false;
+        Ok(())
     }
 }
 
@@ -127,11 +100,11 @@ impl<S: Storage> Drop for Vault<S> {
 }
 
 // Set once during worker bootstrap, before the first settings or data store is opened.
-static WORKER: OnceLock<(PathBuf, Space)> = OnceLock::new();
+static WORKER: OnceLock<PathBuf> = OnceLock::new();
 
 #[must_use]
 pub fn worker_root() -> Option<&'static Path> {
-    WORKER.get().map(|(root, _)| root.as_path())
+    WORKER.get().map(PathBuf::as_path)
 }
 
 #[cfg(target_os = "macos")]
@@ -147,13 +120,5 @@ pub mod worker;
 
 #[must_use]
 pub(crate) fn worker_mount() -> Option<PathBuf> {
-    WORKER.get().map(|(root, space)| root.join(space.name()))
+    worker_root().map(|root| root.join("memory"))
 }
-
-#[cfg(unix)]
-mod routes;
-#[cfg(unix)]
-pub(crate) use routes::allows;
-
-#[cfg(unix)]
-mod migration;

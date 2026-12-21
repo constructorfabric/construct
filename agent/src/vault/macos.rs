@@ -1,6 +1,6 @@
 //! Attach one encrypted APFS sparse bundle. A native helper watches the lease,
 //! performs authentication and supplies the secret directly to hdiutil.
-use super::{Space, Storage};
+use super::Storage;
 use crate::sync::lock;
 use std::fs::{self, Permissions};
 use std::io::{self, Read};
@@ -12,7 +12,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub struct MacStorage(Mutex<Option<(Space, Child)>>);
+pub struct MacStorage(Mutex<Option<Child>>);
 
 /// A stale directory, a symlink and an actual mount are different states.
 /// Never detach an arbitrary path or start the worker on the underlying disk.
@@ -46,8 +46,8 @@ fn helper(root: &Path, target: &str) -> io::Result<Command> {
     Ok(helper)
 }
 
-fn authenticate(root: &Path, space: Space) -> io::Result<Child> {
-    let mut child = helper(root, space.name())?
+fn authenticate(root: &Path) -> io::Result<Child> {
+    let mut child = helper(root, "memory")?
         .arg("open")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -147,25 +147,25 @@ impl Storage for MacStorage {
         Ok(())
     }
 
-    fn exists(&self, root: &Path, space: Space) -> bool {
-        root.join(format!("{}.sparsebundle", space.name()))
+    fn exists(&self, root: &Path) -> bool {
+        root.join("memory.sparsebundle")
             .symlink_metadata()
             .is_ok_and(|m| m.is_dir())
     }
 
-    fn healthy(&self, root: &Path, space: Space) -> bool {
-        mounted(root, &root.join(space.name())).unwrap_or(false)
-            && lock(&self.0).as_mut().is_some_and(|(current, child)| {
-                *current == space && matches!(child.try_wait(), Ok(None))
-            })
+    fn healthy(&self, root: &Path) -> bool {
+        mounted(root, &root.join("memory")).unwrap_or(false)
+            && lock(&self.0)
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
-    fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf> {
-        let mount = root.join(space.name());
+    fn open(&self, root: &Path) -> io::Result<PathBuf> {
+        let mount = root.join("memory");
         if mounted(root, &mount)? {
             return Err(io::Error::other("memory already mounted"));
         }
-        let image = root.join(format!("{}.sparsebundle", space.name()));
+        let image = root.join("memory.sparsebundle");
         match image.symlink_metadata() {
             Ok(metadata) if metadata.is_dir() => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
@@ -173,9 +173,9 @@ impl Storage for MacStorage {
         }
         let mut watcher = lock(&self.0);
         if watcher.is_some() {
-            return Err(io::Error::other("another memory space is open"));
+            return Err(io::Error::other("memory is already open"));
         }
-        *watcher = Some((space, authenticate(root, space)?));
+        *watcher = Some(authenticate(root)?);
         if !mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory did not mount"));
         }
@@ -188,17 +188,13 @@ impl Storage for MacStorage {
         Ok(mount)
     }
 
-    fn close(&self, root: &Path, space: Space) -> io::Result<()> {
-        let mount = root.join(space.name());
+    fn close(&self, root: &Path) -> io::Result<()> {
+        let mount = root.join("memory");
         let mut watcher = lock(&self.0);
-        if let Some((_, child)) = watcher.take_if(|(active, _)| *active == space) {
+        if let Some(child) = watcher.take() {
             wait_for_eject(child)?;
-        } else if mounted(root, &mount)?
-            || root
-                .join(format!("{}.sparsebundle", space.name()))
-                .try_exists()?
-        {
-            wait_for_eject(helper(root, space.name())?.arg("close").spawn()?)?;
+        } else if mounted(root, &mount)? || root.join("memory.sparsebundle").try_exists()? {
+            wait_for_eject(helper(root, "memory")?.arg("close").spawn()?)?;
         }
         if mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory remains mounted"));
@@ -217,18 +213,18 @@ mod tests {
         let root = std::env::temp_dir().join(format!("memory-close-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, Permissions::from_mode(0o700)).unwrap();
-        let mount = root.join("work");
+        let mount = root.join("memory");
         let storage = MacStorage::default();
         for _ in 0..2 {
-            storage.close(&root, Space::Work).unwrap();
+            storage.close(&root).unwrap();
         }
         fs::create_dir(&mount).unwrap();
-        assert!(storage.open(&root, Space::Work).is_err());
-        assert!(storage.close(&root, Space::Work).is_err());
+        assert!(storage.open(&root).is_err());
+        assert!(storage.close(&root).is_err());
         fs::remove_dir(&mount).unwrap();
         std::os::unix::fs::symlink(&root, &mount).unwrap();
-        assert!(storage.open(&root, Space::Work).is_err());
-        assert!(storage.close(&root, Space::Work).is_err());
+        assert!(storage.open(&root).is_err());
+        assert!(storage.close(&root).is_err());
         fs::remove_file(&mount).unwrap();
         fs::remove_dir(&root).unwrap();
     }

@@ -35,12 +35,14 @@ private func encryptedID(_ image: URL) throws -> String {
 }
 
 // An automatic policy lives in a single atomic login Keychain item. A fresh
-// device-bound key wraps individual image passwords. Re-enabling protection
+// device-bound key wraps the memory image password. Re-enabling protection
 // replaces the entire record, including the only copy of the wrapping key.
-// The original user-presence credentials never change or leave the Keychain.
+// The user-presence credential remains available when protection resumes.
 private struct Automatic: Codable {
     let wrapper: Credential
-    var entries: [String: Data] = [:]
+    // Keep the old manifest format to authenticate the saved preference.
+    // Only the current memory image may be read or added.
+    private var entries: [String: Data] = [:]
     private var seal = Data()
 
     init() throws { wrapper = try Credential.wrappingCredential() }
@@ -68,14 +70,16 @@ private struct Automatic: Codable {
         return result
     }
 
-    mutating func add(_ password: Data, name: String, account: String) throws {
+    mutating func save(_ password: Data, id: String, account: String) throws {
+        let name = "memory/\(id)"
         let key = try wrapper.wrappingKey(account: account)
         guard let box = try AES.GCM.seal(password, using: key, authenticating: Data(name.utf8)).combined
         else { throw VaultError.credentials }
-        entries[name] = box
+        entries = [name: box]
     }
 
-    func password(name: String, account: String) throws -> Data {
+    func password(id: String, account: String) throws -> Data {
+        let name = "memory/\(id)"
         guard let box = entries[name] else { throw VaultError.credentials }
         return try AES.GCM.open(AES.GCM.SealedBox(combined: box),
                                 using: wrapper.wrappingKey(account: account),
@@ -83,7 +87,7 @@ private struct Automatic: Codable {
     }
 }
 
-private let spaces = ["work", "personal", "review"]
+private let imageName = "memory.sparsebundle"
 private let protectedRecord = Data("enabled".utf8)
 
 private struct Policy {
@@ -95,7 +99,7 @@ private struct Policy {
     init(root: URL) throws {
         let id = Data(SHA256.hash(data: Data(root.path.utf8))).base64EncodedString()
         account = id
-        let data = try Keychain.read(id: id, space: "policy")
+        let data = try Keychain.read(id: id, scope: "policy")
         exists = data != nil
         if let data, data != protectedRecord {
             automatic = try Automatic.read(data, account: id)
@@ -107,48 +111,47 @@ private struct Policy {
         }
     }
 
-    mutating func set(enabled: Bool, root: URL) throws {
+    func set(enabled: Bool, root: URL) throws {
         let prompt = Authorization(enabled ? "turn on memory protection" : "turn off memory protection")
         var next = enabled ? nil : try Automatic()
-        var found = false
-        for space in spaces {
-            let image = root.appendingPathComponent("\(space).sparsebundle")
-            guard FileManager.default.fileExists(atPath: image.path) else { continue }
-            found = true
+        let image = root.appendingPathComponent(imageName)
+        if FileManager.default.fileExists(atPath: image.path) {
             // hdiutil isencrypted refuses an image that is already mounted.
-            // Only use its public identifier from inside that mounted volume.
             let id: String
             if try device(image) != nil {
-                let url = root.appendingPathComponent(space).appendingPathComponent(".image-id")
+                let url = root.appendingPathComponent("memory/.image-id")
                 guard let stored = UUID(uuidString: try String(contentsOf: url, encoding: .utf8))
                 else { throw VaultError.image }
                 id = stored.uuidString
             } else {
                 id = try encryptedID(image)
             }
-            let credential = try Credential.read(id: id, space: space)
-            var password = try credential.password(space: space, authorization: prompt)
+            var password = try Credential.read(id: id).password(authorization: prompt)
             defer { password.resetBytes(in: 0..<password.count) }
-            try next?.add(password, name: "\(space)/\(id)", account: account)
+            try next?.save(password, id: id, account: account)
+        } else if enabled || status != "unset" {
+            // Only the initial "Not now" skips authentication.
+            try Credential.confirm(prompt)
         }
-        // Only "Not now" on an empty, previously unconfigured install skips authentication.
-        if !found && (enabled || status != "unset") { try Credential.confirm(prompt) }
         let record = try next?.encode(account: account) ?? protectedRecord
         guard getppid() == supervisor else { throw VaultError.credentials }
-        try Keychain.write(record, id: account, space: "policy", replace: exists)
+        try Keychain.write(record, id: account, scope: "policy", replace: exists)
     }
 
-    func password(id: String, space: String) throws -> Data {
+    func password(id: String) throws -> Data {
         if let automatic {
-            return try automatic.password(name: "\(space)/\(id)", account: account)
+            return try automatic.password(id: id, account: account)
         }
-        return try Credential.read(id: id, space: space).password(space: space)
+        return try Credential.read(id: id).password()
     }
 
-    mutating func add(_ password: Data, id: String, space: String) throws {
-        guard var automatic else { return }
-        try automatic.add(password, name: "\(space)/\(id)", account: account)
-        try Keychain.write(automatic.encode(account: account), id: account, space: "policy", replace: true)
+    func provision(_ password: Data, id: String) throws {
+        guard automatic != nil else { return }
+        // A new profile gets a fresh wrapping key. Never carry passwords
+        // from previous independent volumes into its automatic policy.
+        var next = try Automatic()
+        try next.save(password, id: id, account: account)
+        try Keychain.write(next.encode(account: account), id: account, scope: "policy", replace: true)
     }
 }
 
@@ -163,20 +166,20 @@ private func exclusive<T>(_ root: URL, _ operation: () throws -> T) throws -> T 
     return try operation()
 }
 
-private func unlock(root: URL, space: String) throws {
+private func unlock(root: URL) throws {
     let fm = FileManager.default
-    let image = root.appendingPathComponent("\(space).sparsebundle")
-    let mount = root.appendingPathComponent(space)
-    var policy = try Policy(root: root)
+    let image = root.appendingPathComponent(imageName)
+    let mount = root.appendingPathComponent("memory")
+    let policy = try Policy(root: root)
     var password = Data()
     defer { password.resetBytes(in: 0..<password.count) }
     let id: String
     if fm.fileExists(atPath: image.path) {
         id = try encryptedID(image)
-        password = try policy.password(id: id, space: space)
+        password = try policy.password(id: id)
     } else {
         let credential: Credential
-        (credential, password) = try Credential.create(space: space, automatic: policy.status == "disabled")
+        (credential, password) = try Credential.create(automatic: policy.status == "disabled")
         // Publish the empty image only after key storage succeeds. An interrupted
         // create can never replace an existing image or contain a user's data.
         let staging = root.appendingPathComponent("\(UUID().uuidString).sparsebundle")
@@ -184,8 +187,8 @@ private func unlock(root: URL, space: String) throws {
                       "-fs", "APFS", "-volname", "Construct Memory", "-encryption",
                       "AES-256", "-stdinpass", staging.path], password: password)
         id = try encryptedID(staging)
-        try credential.store(id: id, space: space)
-        try policy.add(password, id: id, space: space)
+        try credential.store(id: id)
+        try policy.provision(password, id: id)
         try fm.moveItem(at: staging, to: image)
     }
     guard try encryptedID(image) == id else { throw VaultError.image }
@@ -196,7 +199,7 @@ private func unlock(root: URL, space: String) throws {
     try Data(id.utf8).write(to: mount.appendingPathComponent(".image-id"), options: .atomic)
     // The authenticated first open is also the user's opt-in.
     if policy.status == "unset" {
-        try Keychain.write(protectedRecord, id: policy.account, space: "policy", replace: false)
+        try Keychain.write(protectedRecord, id: policy.account, scope: "policy", replace: false)
     }
 }
 
@@ -233,11 +236,11 @@ private func detach(_ image: URL) throws {
     if try device(image) != nil { throw VaultError.image }
 }
 
-private func serve(root: URL, space: String, opening: Bool) throws {
-    let image = root.appendingPathComponent("\(space).sparsebundle")
+private func serve(root: URL, opening: Bool) throws {
+    let image = root.appendingPathComponent(imageName)
     // A replacement supervisor must wait for the old watcher to finish
     // ejecting its disk before another unlock can attach the same image.
-    let path = root.appendingPathComponent("\(space).lock").path
+    let path = root.appendingPathComponent("memory.lock").path
     let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw VaultError.image }
     defer { close(fd) }
@@ -250,7 +253,7 @@ private func serve(root: URL, space: String, opening: Bool) throws {
     if !opening { return try detach(image) }
     guard try device(image) == nil else { throw VaultError.image }
     do {
-        try exclusive(root) { try unlock(root: root, space: space) }
+        try exclusive(root) { try unlock(root: root) }
         // Send only readiness, then watch the supervisor's lifetime pipe.
         // Ignore EPIPE on an interrupted unlock so we still reach detach.
         signal(SIGPIPE, SIG_IGN)
@@ -280,15 +283,15 @@ struct Memory {
                 case "status": print(try Policy(root: root).status)
                 case "enable", "disable":
                     try exclusive(root) {
-                        var policy = try Policy(root: root)
+                        let policy = try Policy(root: root)
                         try policy.set(enabled: args[3] == "enable", root: root)
                         print(try Policy(root: root).status)
                     }
                 default: exit(EX_USAGE)
                 }
             } else {
-                guard spaces.contains(args[2]), ["open", "close"].contains(args[3]) else { exit(EX_USAGE) }
-                try serve(root: root, space: args[2], opening: args[3] == "open")
+                guard args[2] == "memory", ["open", "close"].contains(args[3]) else { exit(EX_USAGE) }
+                try serve(root: root, opening: args[3] == "open")
             }
         } catch VaultError.image {
             exit(EX_IOERR)
