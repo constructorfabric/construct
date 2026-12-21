@@ -113,6 +113,7 @@ import {
   WEB_BROWSER_GET_CHANNEL,
   WEB_BROWSER_GO_CHANNEL,
   WEB_BROWSER_HIDE_CHANNEL,
+  WEB_BROWSER_LISTENING_CHANNEL,
   WEB_BROWSER_NEW_TAB_CHANNEL,
   WEB_BROWSER_OPEN_CHANNEL,
   WEB_BROWSER_SELECT_TAB_CHANNEL,
@@ -369,6 +370,8 @@ const api: ConstructAgentApi = {
       listener();
     };
     ipcRenderer.on(WEB_BROWSER_OPENED_CHANNEL, handler);
+    // Only now can the main process hand off URLs received before unlock.
+    ipcRenderer.send(WEB_BROWSER_LISTENING_CHANNEL);
     return () => {
       ipcRenderer.removeListener(WEB_BROWSER_OPENED_CHANNEL, handler);
     };

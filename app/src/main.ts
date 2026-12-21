@@ -156,6 +156,7 @@ import {
   WEB_BROWSER_GET_CHANNEL,
   WEB_BROWSER_GO_CHANNEL,
   WEB_BROWSER_HIDE_CHANNEL,
+  WEB_BROWSER_LISTENING_CHANNEL,
   WEB_BROWSER_NEW_TAB_CHANNEL,
   WEB_BROWSER_OPEN_CHANNEL,
   WEB_BROWSER_OPENED_CHANNEL,
@@ -210,6 +211,31 @@ let rendererReplacing = false;
 let quitting = false;
 let quitReady = false;
 
+// The gate mounts before the workspace. Do not let a late renderer message
+// reopen a private view or reach the worker once locking has started.
+function workspaceOpen(): boolean {
+  return !closing && !quitting && (!useVault || vault?.current.state === 'unlocked');
+}
+
+function handleWorkspace(
+  channel: string,
+  handle: (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+): void {
+  ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+    if (
+      useVault &&
+      (!workspaceOpen() ||
+        event.sender !== mainWindow?.webContents ||
+        event.senderFrame !== event.sender.mainFrame)
+    )
+      throw new Error('Construct is locked');
+    const generation = memoryGeneration;
+    const result = await handle(event, ...args);
+    if (generation !== memoryGeneration) throw new Error('Construct is locked');
+    return result;
+  });
+}
+
 function finishPhonePairing(): Promise<void> {
   phoneShutdown ??= phone.close().then((result) => {
     if (!result.ok) console.warn('Could not confirm that phone pairing closed.');
@@ -234,6 +260,7 @@ function needsCleanup(): boolean {
 // keeping Electron alive until both the pairing offer and the memory session are closed.
 function closeInBackground(): void {
   if (closing) return;
+  webLinks.pause();
   if (quitting) BrowserWindow.getAllWindows().forEach((window) => window.hide());
   else {
     mainWindow?.getChildWindows().forEach((child) => child.hide());
@@ -267,7 +294,9 @@ let browserChatPort = false;
 // A second launch has nothing to open until the first one has finished starting.
 let startupDone = false;
 // The web addresses that the system hands to the app (see web-link-handoff.ts).
-const webLinks = createWebLinkHandoff();
+const webLinks = createWebLinkHandoff(() => {
+  if (startupDone) showWindow();
+});
 
 const moveDeclinedMarker = () => path.join(app.getPath('userData'), 'move-declined');
 
@@ -333,11 +362,11 @@ let glasshouseShown = false;
 
 /** Opens the feedback window, from the menu or the sidebar, unless the Glasshouse page is shown. */
 const openFeedback = async (): Promise<void> => {
-  if (closing || quitting) return;
+  if (!workspaceOpen() || glasshouseShown) return;
   const generation = memoryGeneration;
   await openFeedbackWindow(
     mainWindow,
-    () => !closing && !quitting && !glasshouseShown && generation === memoryGeneration,
+    () => workspaceOpen() && !glasshouseShown && generation === memoryGeneration,
   );
 };
 
@@ -347,7 +376,7 @@ const refreshMenu = (): void => {
       appMenuTemplate({
         platform: process.platform,
         appName: app.name,
-        feedbackEnabled: !glasshouseShown,
+        feedbackEnabled: workspaceOpen() && !glasshouseShown,
         sendFeedback: () => {
           void openFeedback();
         },
@@ -385,6 +414,7 @@ const createWindow = () => {
   traysShow.newWindow();
   window.webContents.on('did-start-loading', () => {
     traysShow.reset();
+    webLinks.pause();
     rendererReplacing = true;
     retirePhoneRenderer();
   });
@@ -403,6 +433,7 @@ const createWindow = () => {
   });
   window.on('closed', () => {
     mainWindow = null;
+    webLinks.pause();
     // A forced window destruction can skip the close event.
     if (!quitting && needsCleanup()) closeInBackground();
     setGlasshouseShown(false);
@@ -472,9 +503,8 @@ function startApp(): void {
     ipcMain.handle(PHONE_OPEN_CHANNEL, ({ sender }) => {
       if (
         sender !== mainWindow?.webContents ||
-        closing ||
+        !workspaceOpen() ||
         rendererReplacing ||
-        quitting ||
         phoneShutdown !== null
       ) {
         return { ok: false, error: 'The pairing window is closing.' };
@@ -482,9 +512,9 @@ function startApp(): void {
       return phone.open();
     });
     ipcMain.handle(PHONE_CLOSE_CHANNEL, () => phone.close());
-    ipcMain.handle(PHONE_STATUS_CHANNEL, () => phone.status());
-    ipcMain.handle(PHONE_LIST_CHANNEL, (_event, after: unknown) => phone.list(after));
-    ipcMain.handle(PHONE_UNPAIR_CHANNEL, (_event, id: unknown) => phone.unpair(id));
+    handleWorkspace(PHONE_STATUS_CHANNEL, () => phone.status());
+    handleWorkspace(PHONE_LIST_CHANNEL, (_event, after: unknown) => phone.list(after));
+    handleWorkspace(PHONE_UNPAIR_CHANNEL, (_event, id: unknown) => phone.unpair(id));
     ipcMain.handle(NEEDS_MOVE_CHANNEL, () => needsMove);
     // The feedback is posted from here: the window's content security policy has no `connect-src`.
     const sendFeedback = createFeedbackHandler({
@@ -492,23 +522,27 @@ function startApp(): void {
       readName: readFullName,
     });
     ipcMain.handle(FEEDBACK_OPEN_CHANNEL, () => openFeedback());
-    ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
-    ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => feedbackPicture());
-    ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) =>
-      markUpFeedbackPicture(sender, png),
-    );
+    ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => {
+      if (!workspaceOpen()) throw new Error('Construct is locked');
+      return sendFeedback(input);
+    });
+    ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => (workspaceOpen() ? feedbackPicture() : null));
+    ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) => {
+      if (!workspaceOpen()) throw new Error('Construct is locked');
+      return markUpFeedbackPicture(sender, png);
+    });
     ipcMain.handle(FEEDBACK_MARKUP_END_CHANNEL, ({ sender }) => {
       endFeedbackMarkUp(sender);
     });
     ipcMain.handle(FEEDBACK_CLOSE_CHANNEL, ({ sender }) => {
       BrowserWindow.fromWebContents(sender)?.close();
     });
-    ipcMain.handle(USER_NAME_CHANNEL, () => readUserName(process.platform));
-    ipcMain.handle(STATUS_CHANNEL, () => readAgentStatus(process.env, process.platform));
+    handleWorkspace(USER_NAME_CHANNEL, () => readUserName(process.platform));
+    handleWorkspace(STATUS_CHANNEL, () => readAgentStatus(process.env, process.platform));
     const settings = createSettingsHandlers(
       { env: process.env, platform: process.platform },
       (progress) => {
-        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        if (workspaceOpen() && mainWindow !== null && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send(SETTINGS_TEST_PROGRESS_CHANNEL, progress);
         }
       },
@@ -517,75 +551,83 @@ function startApp(): void {
         collectionTray?.seen(result);
       },
       (progress) => {
-        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        if (workspaceOpen() && mainWindow !== null && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send(MEMORY_CHECK_PROGRESS_CHANNEL, progress);
         }
       },
     );
     // Only the main window's page shows the target: the feedback window has the same preload.
     ipcMain.handle(TRAY_LISTENING_CHANNEL, (event) =>
-      mainWindow !== null && event.sender === mainWindow.webContents ? traysShow.listening() : null,
+      workspaceOpen() && mainWindow !== null && event.sender === mainWindow.webContents
+        ? traysShow.listening()
+        : null,
     );
-    ipcMain.handle(SETTINGS_GET_CHANNEL, () => settings.get());
-    ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
-    ipcMain.handle(SETTINGS_TEST_CHANNEL, (_event, input: unknown) => settings.test(input));
-    ipcMain.handle(SETTINGS_REMOVE_KEY_CHANNEL, () => settings.removeKey());
-    ipcMain.handle(MEMORY_CHECK_CHANNEL, () => settings.memoryCheck());
+    handleWorkspace(SETTINGS_GET_CHANNEL, () => settings.get());
+    handleWorkspace(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
+    handleWorkspace(SETTINGS_TEST_CHANNEL, (_event, input: unknown) => settings.test(input));
+    handleWorkspace(SETTINGS_REMOVE_KEY_CHANNEL, () => settings.removeKey());
+    handleWorkspace(MEMORY_CHECK_CHANNEL, () => settings.memoryCheck());
     ipcMain.handle(MEMORY_CHECK_CANCEL_CHANNEL, () => {
       settings.cancelMemoryCheck();
     });
     // The answer's events go to the window that is open; with no window there is no one to tell.
     const chat = createChatHandlers({ env: process.env, platform: process.platform }, (event) => {
-      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+      if (workspaceOpen() && mainWindow !== null && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(CHAT_EVENT_CHANNEL, event);
       }
     });
     chatHandlers = chat;
-    ipcMain.handle(CHAT_LIST_CHANNEL, () => chat.list());
-    ipcMain.handle(CHAT_GET_CHANNEL, (_event, conversation: unknown) => chat.get(conversation));
-    ipcMain.handle(CHAT_DELETE_CHANNEL, (_event, which: unknown) => chat.remove(which));
-    ipcMain.handle(CHAT_SEND_CHANNEL, (_event, input: unknown) => chat.send(input));
+    handleWorkspace(CHAT_LIST_CHANNEL, () => chat.list());
+    handleWorkspace(CHAT_GET_CHANNEL, (_event, conversation: unknown) => chat.get(conversation));
+    handleWorkspace(CHAT_DELETE_CHANNEL, (_event, which: unknown) => chat.remove(which));
+    handleWorkspace(CHAT_SEND_CHANNEL, (_event, input: unknown) => chat.send(input));
     ipcMain.handle(CHAT_STOP_CHANNEL, (_event, call: unknown) => chat.stop(call));
     ipcMain.handle(CHAT_STOP_ALL_CHANNEL, () => chat.stopAll());
     app.on('before-quit', chat.close);
     const dashboard = createDashboardHandlers({ env: process.env, platform: process.platform });
-    ipcMain.handle(DASHBOARD_NUMBERS_CHANNEL, (_event, input: unknown) => dashboard.numbers(input));
-    ipcMain.handle(DASHBOARD_SESSIONS_CHANNEL, (_event, input: unknown) =>
+    handleWorkspace(DASHBOARD_NUMBERS_CHANNEL, (_event, input: unknown) =>
+      dashboard.numbers(input),
+    );
+    handleWorkspace(DASHBOARD_SESSIONS_CHANNEL, (_event, input: unknown) =>
       dashboard.sessions(input),
     );
-    ipcMain.handle(DASHBOARD_SUMMARY_CHANNEL, (_event, input: unknown) => dashboard.summary(input));
-    ipcMain.handle(DASHBOARD_DOCUMENT_CHANNEL, () => dashboard.document());
-    ipcMain.handle(DASHBOARD_PROJECT_CHANNEL, (_event, change: unknown) =>
+    handleWorkspace(DASHBOARD_SUMMARY_CHANNEL, (_event, input: unknown) =>
+      dashboard.summary(input),
+    );
+    handleWorkspace(DASHBOARD_DOCUMENT_CHANNEL, () => dashboard.document());
+    handleWorkspace(DASHBOARD_PROJECT_CHANNEL, (_event, change: unknown) =>
       dashboard.project(change),
     );
-    ipcMain.handle(DASHBOARD_FORGET_ACTIVITY_CHANNEL, (_event, activity: unknown) =>
+    handleWorkspace(DASHBOARD_FORGET_ACTIVITY_CHANNEL, (_event, activity: unknown) =>
       dashboard.forgetActivity(activity),
     );
     const recommendations = createRecommendationsHandlers({
       env: process.env,
       platform: process.platform,
     });
-    ipcMain.handle(RECOMMENDATIONS_CHANNEL, (_event, input: unknown) => recommendations.get(input));
+    handleWorkspace(RECOMMENDATIONS_CHANNEL, (_event, input: unknown) =>
+      recommendations.get(input),
+    );
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
-    ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());
-    ipcMain.handle(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
-    ipcMain.handle(MEMORY_VERSION_CHANNEL, () => memory.version());
-    ipcMain.handle(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
-    ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
-    ipcMain.handle(MEMORY_ERASING_CHANNEL, () => memory.erasing());
-    ipcMain.handle(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
+    handleWorkspace(MEMORY_PROFILE_CHANNEL, () => memory.profile());
+    handleWorkspace(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
+    handleWorkspace(MEMORY_VERSION_CHANNEL, () => memory.version());
+    handleWorkspace(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
+    handleWorkspace(MEMORY_ERASE_CHANNEL, () => memory.erase());
+    handleWorkspace(MEMORY_ERASING_CHANNEL, () => memory.erasing());
+    handleWorkspace(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
     const memoryClients = createMemoryClientHandlers({
       env: process.env,
       platform: process.platform,
     });
-    ipcMain.handle(MEMORY_CLIENT_GET_CHANNEL, (_event, target: unknown) =>
+    handleWorkspace(MEMORY_CLIENT_GET_CHANNEL, (_event, target: unknown) =>
       memoryClients.get(target),
     );
-    ipcMain.handle(MEMORY_CLIENT_CONNECT_CHANNEL, (_event, target: unknown) =>
+    handleWorkspace(MEMORY_CLIENT_CONNECT_CHANNEL, (_event, target: unknown) =>
       memoryClients.connect(target),
     );
-    ipcMain.handle(MEMORY_CLIENT_DISCONNECT_CHANNEL, (_event, target: unknown) =>
+    handleWorkspace(MEMORY_CLIENT_DISCONNECT_CHANNEL, (_event, target: unknown) =>
       memoryClients.disconnect(target),
     );
     const suggestions = createSuggestionsHandlers(
@@ -595,60 +637,60 @@ function startApp(): void {
         open: (link) => shell.openExternal(link),
       },
     );
-    ipcMain.handle(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
-    ipcMain.handle(SUGGESTIONS_TIME_CARD_CHANNEL, () => suggestions.timeCard());
-    ipcMain.handle(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));
-    ipcMain.handle(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
-    ipcMain.handle(SUGGESTIONS_CHOOSE_CHANNEL, (_event, id: unknown, option: unknown) =>
+    handleWorkspace(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
+    handleWorkspace(SUGGESTIONS_TIME_CARD_CHANNEL, () => suggestions.timeCard());
+    handleWorkspace(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));
+    handleWorkspace(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
+    handleWorkspace(SUGGESTIONS_CHOOSE_CHANNEL, (_event, id: unknown, option: unknown) =>
       suggestions.choose(id, option),
     );
-    ipcMain.handle(SUGGESTIONS_INSTRUCT_CHANNEL, (_event, id: unknown, instruction: unknown) =>
+    handleWorkspace(SUGGESTIONS_INSTRUCT_CHANNEL, (_event, id: unknown, instruction: unknown) =>
       suggestions.instruct(id, instruction),
     );
-    ipcMain.handle(
+    handleWorkspace(
       SUGGESTIONS_PREVIEW_CHANNEL,
       (_event, id: unknown, option: unknown, instruction: unknown) =>
         suggestions.preview(id, option, instruction),
     );
-    ipcMain.handle(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
+    handleWorkspace(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
       suggestions.reply(id, reply),
     );
-    ipcMain.handle(SUGGESTIONS_PROGRESS_CHANNEL, (_event, id: unknown, after: unknown) =>
+    handleWorkspace(SUGGESTIONS_PROGRESS_CHANNEL, (_event, id: unknown, after: unknown) =>
       suggestions.progress(id, after),
     );
-    ipcMain.handle(SUGGESTIONS_CAN_CONTINUE_CHANNEL, (_event, id: unknown) =>
+    handleWorkspace(SUGGESTIONS_CAN_CONTINUE_CHANNEL, (_event, id: unknown) =>
       suggestions.canContinue(id),
     );
-    ipcMain.handle(SUGGESTIONS_CONTINUE_CHANNEL, (_event, id: unknown) =>
+    handleWorkspace(SUGGESTIONS_CONTINUE_CHANNEL, (_event, id: unknown) =>
       suggestions.continueIn(id),
     );
-    ipcMain.handle(SETUP_START_CHANNEL, () => setup.start());
-    ipcMain.handle(SETUP_STATUS_CHANNEL, () => setup.status());
-    ipcMain.handle(SETUP_CANCEL_CHANNEL, () => setup.cancel());
+    handleWorkspace(SETUP_START_CHANNEL, () => setup.start());
+    handleWorkspace(SETUP_STATUS_CHANNEL, () => setup.status());
+    handleWorkspace(SETUP_CANCEL_CHANNEL, () => setup.cancel());
     // The window never opens a page itself: a link of an answer comes here, and only a web address
     // goes on to the system browser.
     const openLink = createLinkHandler((address) => shell.openExternal(address));
-    ipcMain.handle(OPEN_LINK_CHANNEL, (_event, url: unknown) => openLink(url));
+    handleWorkspace(OPEN_LINK_CHANNEL, (_event, url: unknown) => openLink(url));
     // A pane of System Settings is asked for by name; the address is made here, from a fixed list.
     const openPane = createPaneHandler((address) => shell.openExternal(address));
-    ipcMain.handle(OPEN_PANE_CHANNEL, (_event, pane: unknown) => openPane(pane));
+    handleWorkspace(OPEN_PANE_CHANNEL, (_event, pane: unknown) => openPane(pane));
     // The window never touches the clipboard itself: the main process writes plain text for it.
     const copyText = createCopyHandler((text) => {
       clipboard.writeText(text);
     });
-    ipcMain.handle(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
-    ipcMain.handle(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
+    handleWorkspace(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
+    handleWorkspace(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
       settings.saveHarness(harness),
     );
-    ipcMain.handle(SETTINGS_FLOW_MODEL_CHANNEL, (_event, input: unknown) =>
+    handleWorkspace(SETTINGS_FLOW_MODEL_CHANNEL, (_event, input: unknown) =>
       settings.saveFlowModel(input),
     );
-    ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
-    ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
+    handleWorkspace(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
+    handleWorkspace(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
     );
-    ipcMain.handle(SETTINGS_READS_CHANNEL, (_event, input: unknown) => settings.saveReads(input));
-    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
+    handleWorkspace(SETTINGS_READS_CHANNEL, (_event, input: unknown) => settings.saveReads(input));
+    handleWorkspace(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
       settings.answerCollection(answer),
     );
     // The web page of the Glasshouse page is made when the page is first opened, and stays.
@@ -661,7 +703,7 @@ function startApp(): void {
           systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
         ),
     );
-    ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => {
+    handleWorkspace(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => {
       const state = glasshouse.show(bounds);
       setGlasshouseShown(true);
       return state;
@@ -670,31 +712,31 @@ function startApp(): void {
       glasshouse.hide();
       setGlasshouseShown(false);
     });
-    ipcMain.handle(GLASSHOUSE_GO_CHANNEL, (_event, address: unknown) => glasshouse.go(address));
-    ipcMain.handle(GLASSHOUSE_STEP_CHANNEL, (_event, step: unknown) => {
+    handleWorkspace(GLASSHOUSE_GO_CHANNEL, (_event, address: unknown) => glasshouse.go(address));
+    handleWorkspace(GLASSHOUSE_STEP_CHANNEL, (_event, step: unknown) => {
       glasshouse.step(step);
     });
-    ipcMain.handle(GLASSHOUSE_SELECT_TAB_CHANNEL, (_event, id: unknown) => {
+    handleWorkspace(GLASSHOUSE_SELECT_TAB_CHANNEL, (_event, id: unknown) => {
       glasshouse.selectTab(id);
     });
-    ipcMain.handle(GLASSHOUSE_CLOSE_TAB_CHANNEL, (_event, id: unknown) => {
+    handleWorkspace(GLASSHOUSE_CLOSE_TAB_CHANNEL, (_event, id: unknown) => {
       glasshouse.closeTab(id);
     });
     // A link of a chat answer opens beside the chat; the page is made by the first link, and goes
     // when the person closes the panel.
     const linkPanel = new LinkPanel(() => mainWindow);
-    ipcMain.handle(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
-    ipcMain.handle(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
+    handleWorkspace(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
+    handleWorkspace(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
     ipcMain.handle(LINK_PANEL_HIDE_CHANNEL, () => {
       linkPanel.hide();
     });
-    ipcMain.handle(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
+    handleWorkspace(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
       linkPanel.step(step);
     });
     ipcMain.handle(LINK_PANEL_CLOSE_CHANNEL, () => {
       linkPanel.close();
     });
-    ipcMain.handle(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
+    handleWorkspace(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
     // The Browser page is the app's own browser: its pages are made when an address first opens in a
     // tab, and they keep running while another page of the app is open. Its first tab opens the
     // start address when the page is first shown; a tab added after that has no page.
@@ -704,30 +746,43 @@ function startApp(): void {
       browserStartAddress(process.env),
       browserChatPort,
     );
-    ipcMain.handle(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
+    ipcMain.on(WEB_BROWSER_LISTENING_CHANNEL, (event) => {
+      const window = mainWindow;
+      if (
+        !workspaceOpen() ||
+        !window ||
+        event.sender !== window.webContents ||
+        event.senderFrame !== event.sender.mainFrame
+      )
+        return;
+      webLinks.ready((address) => {
+        if (webBrowser.open(address)) window.webContents.send(WEB_BROWSER_OPENED_CHANNEL);
+      });
+    });
+    handleWorkspace(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
     ipcMain.handle(WEB_BROWSER_HIDE_CHANNEL, () => {
       webBrowser.hide();
     });
-    ipcMain.handle(WEB_BROWSER_GO_CHANNEL, (_event, address: unknown) => webBrowser.go(address));
-    ipcMain.handle(WEB_BROWSER_OPEN_CHANNEL, (_event, address: unknown) =>
+    handleWorkspace(WEB_BROWSER_GO_CHANNEL, (_event, address: unknown) => webBrowser.go(address));
+    handleWorkspace(WEB_BROWSER_OPEN_CHANNEL, (_event, address: unknown) =>
       webBrowser.open(address),
     );
-    ipcMain.handle(WEB_BROWSER_BOOKMARK_CHANNEL, (_event, address: unknown) => {
+    handleWorkspace(WEB_BROWSER_BOOKMARK_CHANNEL, (_event, address: unknown) => {
       webBrowser.toggleBookmark(address);
     });
-    ipcMain.handle(WEB_BROWSER_STEP_CHANNEL, (_event, step: unknown) => {
+    handleWorkspace(WEB_BROWSER_STEP_CHANNEL, (_event, step: unknown) => {
       webBrowser.step(step);
     });
-    ipcMain.handle(WEB_BROWSER_NEW_TAB_CHANNEL, () => {
+    handleWorkspace(WEB_BROWSER_NEW_TAB_CHANNEL, () => {
       webBrowser.newTab();
     });
-    ipcMain.handle(WEB_BROWSER_SELECT_TAB_CHANNEL, (_event, id: unknown) => {
+    handleWorkspace(WEB_BROWSER_SELECT_TAB_CHANNEL, (_event, id: unknown) => {
       webBrowser.selectTab(id);
     });
-    ipcMain.handle(WEB_BROWSER_CLOSE_TAB_CHANNEL, (_event, id: unknown) => {
+    handleWorkspace(WEB_BROWSER_CLOSE_TAB_CHANNEL, (_event, id: unknown) => {
       webBrowser.closeTab(id);
     });
-    ipcMain.handle(WEB_BROWSER_GET_CHANNEL, () => webBrowser.state());
+    handleWorkspace(WEB_BROWSER_GET_CHANNEL, () => webBrowser.state());
     // The chat reaches the tabs through the debugging port; the agent finds it in a file that follows the active tab.
     const endpoint = startBrowserEndpoint({
       browser: webBrowser,
@@ -735,14 +790,18 @@ function startApp(): void {
       userData: app.getPath('userData'),
       opened: browserChatPort,
     });
-    browserChatSwitch.listen((enabled) => endpoint?.setPaused(!enabled));
+    const updateEndpoint = (): void => {
+      endpoint?.setPaused(!workspaceOpen() || !browserChatSwitch.enabled());
+    };
+    updateEndpoint();
+    browserChatSwitch.listen(updateEndpoint);
     app.once('will-quit', () => endpoint?.remove());
-    ipcMain.handle(BROWSER_CHAT_GET_CHANNEL, () => browserChatSwitch.enabled());
-    ipcMain.handle(BROWSER_CHAT_SET_CHANNEL, (_event, enabled: unknown) =>
+    handleWorkspace(BROWSER_CHAT_GET_CHANNEL, () => browserChatSwitch.enabled());
+    handleWorkspace(BROWSER_CHAT_SET_CHANNEL, (_event, enabled: unknown) =>
       browserChatSwitch.set(enabled),
     );
     // The chat runs its browser tool with `npx`, found where the agent looks for it.
-    ipcMain.handle(
+    handleWorkspace(
       BROWSER_CHAT_NPX_CHANNEL,
       () => findNpx(process.env, process.platform, app.getPath('home')) !== null,
     );
@@ -810,13 +869,21 @@ function startApp(): void {
         if (previous.state === 'unlocked' && next.state !== 'unlocked') {
           // The auxiliary windows and native web views outlive a React tree.
           memoryGeneration += 1;
+          webLinks.pause();
+          traysShow.reset();
+          settings.cancelMemoryCheck();
           chat.close();
           retirePhoneRenderer();
           mainWindow?.getChildWindows().forEach((child) => child.destroy());
           linkPanel.close();
+          webBrowser.hide();
           webBrowser.closeAll();
           glasshouse.clearTabs();
           setGlasshouseShown(false);
+        }
+        if ((previous.state === 'unlocked') !== (next.state === 'unlocked')) {
+          refreshMenu();
+          updateEndpoint();
         }
         collectionTray?.setState(next.state);
       });
@@ -884,13 +951,6 @@ function startApp(): void {
     createWindow();
     startTray();
     startupDone = true;
-    // An address of the system opens in the Browser page, with its window up front; the page is
-    // shown by the window, which is told so when it is on another page.
-    webLinks.ready((address) => {
-      showWindow((window) => {
-        if (webBrowser.open(address)) window.webContents.send(WEB_BROWSER_OPENED_CHANNEL);
-      });
-    });
 
     app.on('activate', () => {
       if (closing || BrowserWindow.getAllWindows().length === 0) showWindow();

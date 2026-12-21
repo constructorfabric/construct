@@ -96,8 +96,12 @@ export function App(): ReactNode {
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   // Choose the first page before mounting it. If the first read fails, let
   // the workspace open while the normal background retries continue.
-  if (vault && (status === null || (status.state === 'running' && consent.pending)))
-    return <StartingConstruct />;
+  const [started, setStarted] = useState(false);
+  const waiting = status === null || (status.state === 'running' && consent.pending);
+  useEffect(() => {
+    if (!waiting) setStarted(true);
+  }, [waiting]);
+  if (vault && !started && waiting) return <StartingConstruct />;
   return <Workspace agent={agent} consent={consent} />;
 }
 
@@ -157,7 +161,10 @@ function Workspace({
   // A ticket of the tracker is open in the browser window beside the page, which keeps its day, its
   // view and its tabs.
   const [ticketOnPage, setTicketOnPage] = useState(false);
+  // A late first-run response must respect navigation since launch.
+  const navigated = useRef(false);
   const openPage = (target: Page): void => {
+    navigated.current = true;
     setMemoryThing(null);
     setTicketOnPage(false);
     if ((target === 'glasshouse' || target === 'browser') && (page !== target || chatIsPage)) {
@@ -186,6 +193,7 @@ function Workspace({
     [],
   );
   const showChat = (mode: ChatMode): void => {
+    navigated.current = true;
     // As the page the chat has the window beside it itself.
     if (mode === 'page') {
       setTicketOnPage(false);
@@ -284,7 +292,7 @@ function Workspace({
   // The first-run walk-through is the chat's, and wants the room of a page.
   const onboardingUp = consent.sources !== null;
   useEffect(() => {
-    if (onboardingUp && !vault) {
+    if (onboardingUp && (!vault || !navigated.current)) {
       setChatMode('page');
     }
   }, [onboardingUp, vault]);

@@ -92,7 +92,7 @@ export function SettingsPage({
     // An erasure switches collection off: the settings are read again after each answer of the agent.
   }, [erasing.answers, trayChanges]);
 
-  const panels: Record<SettingsTab, ReactNode> =
+  const panels: Partial<Record<SettingsTab, ReactNode>> =
     loaded?.ok === true
       ? {
           collection: (
@@ -136,7 +136,6 @@ export function SettingsPage({
               onOpenDashboard={onOpenDashboard}
             />
           ),
-          privacy: <PrivacySection />,
           data: (
             <>
               <Section
@@ -161,8 +160,24 @@ export function SettingsPage({
             </>
           ),
         }
-      : { collection: null, model: null, dashboard: null, data: null, privacy: null };
-  const sections = loaded?.ok === true && (
+      : {};
+  // The lock policy comes from the supervisor. It remains available even
+  // when worker settings or dashboard setup cannot be read.
+  const withSettings = (content: ReactNode): ReactNode =>
+    loaded !== null && !loaded.ok ? (
+      <Alert variant="destructive">{t('SettingsPage.Unavailable', { reason: loaded.error })}</Alert>
+    ) : (
+      <DelayedLoader
+        waiting={loaded === null || setup.view.kind === 'loading'}
+        id="settings-loading"
+        label={t('SettingsPage.Loading')}
+      >
+        {content}
+      </DelayedLoader>
+    );
+  const panel =
+    tab === 'privacy' ? <PrivacySection /> : vault ? withSettings(panels[tab]) : panels[tab];
+  const sections = (vault || loaded?.ok) && (
     <Tabs
       value={tab}
       onValueChange={(value) => {
@@ -177,14 +192,10 @@ export function SettingsPage({
         ))}
       </TabsList>
       <div role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className={styles.settingsPanel}>
-        {panels[tab]}
+        {panel}
       </div>
     </Tabs>
   );
-  // A failed read of the setup state is a failure like a failed read of the settings: the page
-  // shows it at once, with its sections, and no loader is held for it.
-  const setupFailed = setup.view.kind === 'unavailable';
-
   if (pairing) {
     return <PhonePairingPage onBack={() => setPairing(false)} onClosed={onPairingClosed} />;
   }
@@ -194,21 +205,7 @@ export function SettingsPage({
       <Heading typography="display" render={<h1 />}>
         {t('SettingsPage.Title')}
       </Heading>
-      {loaded !== null && !loaded.ok ? (
-        <Alert variant="destructive">
-          {t('SettingsPage.Unavailable', { reason: loaded.error })}
-        </Alert>
-      ) : setupFailed && loaded?.ok === true ? (
-        sections
-      ) : (
-        <DelayedLoader
-          waiting={loaded === null || setup.view.kind === 'loading'}
-          id="settings-loading"
-          label={t('SettingsPage.Loading')}
-        >
-          {sections}
-        </DelayedLoader>
-      )}
+      {vault ? sections : withSettings(sections)}
     </>
   );
 }

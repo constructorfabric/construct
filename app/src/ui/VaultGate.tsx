@@ -73,16 +73,6 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
       >
         {t(protectedMemory ? 'Vault.Unlock' : 'Vault.Open')}
       </Button>
-      {protectedMemory && (
-        <button
-          type="button"
-          disabled={busy}
-          className={styles.link}
-          onClick={() => void ask('unlock')}
-        >
-          {t('Vault.Password')}
-        </button>
-      )}
     </>
   );
 }

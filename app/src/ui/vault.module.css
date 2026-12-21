@@ -30,25 +30,9 @@
   margin-bottom: var(--space-2);
 }
 
-.link {
-  font: inherit;
-  font-size: var(--text-meta-size);
-  color: var(--muted-foreground);
-  cursor: pointer;
-  border: 0;
-  padding: var(--space-1);
-  background: none;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .unlock {
   margin-top: var(--space-3);
   min-width: 15rem;
-}
-
-.link:hover {
-  color: var(--foreground);
 }
 
 .foot {

@@ -89,6 +89,7 @@ export const WEB_BROWSER_NEW_TAB_CHANNEL = 'web-browser:new-tab';
 export const WEB_BROWSER_SELECT_TAB_CHANNEL = 'web-browser:select-tab';
 export const WEB_BROWSER_CLOSE_TAB_CHANNEL = 'web-browser:close-tab';
 export const WEB_BROWSER_GET_CHANNEL = 'web-browser:get';
+export const WEB_BROWSER_LISTENING_CHANNEL = 'web-browser:listening';
 export const WEB_BROWSER_STATE_CHANNEL = 'web-browser:state';
 /** Sent to the window when the system handed the app an address that now opens in the Browser page. */
 export const WEB_BROWSER_OPENED_CHANNEL = 'web-browser:opened';

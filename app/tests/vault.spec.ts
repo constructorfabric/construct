@@ -1,9 +1,11 @@
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { _electron as electron, expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { appDir, gate, recordPolicyViolations, runningReply, stringEnv } from './fixtures';
 import { settingsReply } from './dashboard-shared';
 import { fillOnboarding, newHost, openMemory } from './memory-host';
@@ -34,8 +36,74 @@ test('quit during close shares one lock and waits for phone pairing in the backg
   exerciseClose('quit'));
 test('quit hides immediately and a failed eject brings back a safe retry screen', () =>
   exerciseClose('failure'));
+test('locked workspaces refuse private calls, close feedback and defer system links', () =>
+  exerciseClose('links'));
 
-async function exerciseClose(mode: 'reopen' | 'quit' | 'failure'): Promise<void> {
+async function exerciseLinks(app: ElectronApplication, page: Page): Promise<void> {
+  const requests: string[] = [];
+  const site = createServer((request, response) => {
+    requests.push(request.url ?? '');
+    response.end('local browser test');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  try {
+    const address = site.address();
+    if (!address || typeof address === 'string') throw new Error('missing test port');
+    const origin = 'http://127.0.0.1:' + address.port;
+    const unlock = page.locator('#unlock-construct');
+    for (const path of ['/first', '/second']) {
+      await expect(unlock).toBeVisible();
+      const url = origin + path;
+      const visible = await app.evaluate(({ app, BrowserWindow, Menu }, url) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById('send-feedback');
+        app.emit('open-url', { preventDefault: () => undefined }, url);
+        return {
+          menu: item?.enabled,
+          windows: BrowserWindow.getAllWindows().length,
+          views: BrowserWindow.getAllWindows()[0]?.contentView.children.length,
+        };
+      }, url);
+      expect(visible).toEqual({ menu: false, windows: 1, views: 0 });
+      const denied = await page.evaluate(async (url) => {
+        const api = window.constructAgent;
+        await api.openFeedback();
+        const box = { x: 0, y: 0, width: 200, height: 100 };
+        const results = await Promise.allSettled([
+          api.getMemoryProfile(),
+          api.getSettings(),
+          api.showBrowser(box),
+          api.openInBrowser(url),
+          api.openInPanel(url),
+          api.showGlasshouse(box),
+        ]);
+        return results.every((result) => result.status === 'rejected');
+      }, url);
+      expect(denied).toBe(true);
+      expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(
+        1,
+      );
+      expect(requests).not.toContain(path);
+      await unlock.click();
+      await expect(page.locator('#browser-address')).toHaveValue(url);
+      await expect.poll(() => requests.filter((request) => request === path)).toHaveLength(1);
+      await expect(page.locator('#browser-tabs > li:not(:last-child)')).toHaveCount(1);
+      if (path === '/first') {
+        await page.evaluate(() => window.constructAgent.openFeedback());
+        const count = await app.evaluate(({ BrowserWindow, powerMonitor }) => {
+          const count = BrowserWindow.getAllWindows().length;
+          powerMonitor.emit('lock-screen');
+          return count;
+        });
+        expect(count).toBe(2);
+      }
+    }
+  } finally {
+    site.close();
+  }
+}
+
+async function exerciseClose(mode: 'reopen' | 'quit' | 'failure' | 'links'): Promise<void> {
   const root = mkdtempSync(path.join(tmpdir(), 'cb-vault-'));
   const sockets = path.join(root, 'construct');
   mkdirSync(sockets);
@@ -89,6 +157,11 @@ async function exerciseClose(mode: 'reopen' | 'quit' | 'failure'): Promise<void>
     });
     try {
       const page = await app.firstWindow();
+      if (mode === 'links') {
+        lock.release();
+        await exerciseLinks(app, page);
+        return;
+      }
       await page.locator('#unlock-construct').click();
       await expect(page.locator('#memory-lock')).toBeVisible();
       if (mode === 'quit') {
@@ -203,6 +276,8 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
   const worker = await listen(path.join(sockets, 'agent.sock'), async (line) => {
     reads.push(line);
     if (mode === 'fresh' && line === 'settings-get') await settings.promise;
+    if (mode === 'upgrade' && line === 'settings-get' && reads.filter((r) => r === line).length > 1)
+      return JSON.stringify({ error: 'settings unavailable' });
     if (line === 'status') return runningReply(mode === 'fresh' ? { model: 'not set' } : {});
     if (line.startsWith('settings-set')) answered = true;
     if (line.startsWith('settings-'))
@@ -280,6 +355,12 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
       await expect(page.getByText(/Unlocking memory/)).toHaveCount(0);
       opening.release();
       if (mode === 'upgrade') {
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        await expect(page.getByRole('tabpanel').getByRole('alert')).toContainText(
+          'settings unavailable',
+        );
+        await page.getByRole('tab', { name: 'Privacy' }).click();
+        await expect(page.getByRole('switch', { name: 'Require Touch ID' })).toBeChecked();
         await page.locator('#memory-lock').click();
         await expect(page.getByRole('heading', { name: 'Construct is locked' })).toBeVisible();
         expect(calls.filter((line) => line !== 'memory-lock-status')).toEqual([
@@ -326,11 +407,13 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
       locking.release();
       await expect(page.getByRole('heading', { name: 'Construct is locked' })).toBeVisible();
       await expect(page.locator('#sidebar')).toHaveCount(0);
-      await expect(page.getByText('Use Touch ID or your Mac password to continue.')).toBeVisible();
+      await expect(
+        page.getByText('Use Touch ID or choose your Mac password in the next prompt.'),
+      ).toBeVisible();
       await expect(work).toHaveCount(0);
       await expect(personal).toHaveCount(0);
       await expect(page.getByText(/earlier memory/i)).toHaveCount(0);
-      await page.getByRole('button', { name: 'Use password instead' }).click();
+      await page.getByRole('button', { name: 'Unlock with Touch ID' }).click();
       await page.locator('#memory-lock').click();
       await page.locator('#unlock-construct').click();
       await expect(page.locator('#memory-lock')).toBeVisible();

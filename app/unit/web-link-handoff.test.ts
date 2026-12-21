@@ -42,6 +42,22 @@ describe('what the system hands to the app', () => {
     }
     expect(opened).toEqual([]);
   });
+
+  it('focuses the lock screen but waits for a new workspace to receive links', () => {
+    const opened: string[] = [];
+    let focused = 0;
+    const handoff = createWebLinkHandoff(() => focused++);
+    handoff.ready(() => {
+      throw new Error('the previous workspace is gone');
+    });
+    handoff.pause();
+    handoff.receive('file:///etc/hosts');
+    handoff.receive('https://example.com/first');
+    handoff.receive('https://example.com/second');
+    expect(focused).toBe(2);
+    handoff.ready((address) => opened.push(address));
+    expect(opened).toEqual(['https://example.com/first', 'https://example.com/second']);
+  });
 });
 
 describe('the address in the arguments of a launch', () => {
