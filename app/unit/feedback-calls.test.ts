@@ -102,6 +102,17 @@ describe('createFeedbackHandler', () => {
     ]);
   });
 
+  it('posts a like or a dislike without a text, as an empty text', async () => {
+    const { address, bodies } = await serve(201);
+    const send = createFeedbackHandler({ address, readName: () => '', context: () => null });
+    expect(await send({ text: '  ', liked: false, screenshot: null, email: null })).toEqual({
+      ok: true,
+    });
+    expect(bodies).toEqual([
+      { url: '/feedback/v1/feedback', body: { text: '', liked: false, source: 'computer' } },
+    ]);
+  });
+
   it('posts the email when the person may be contacted, and the app, the system and the page', async () => {
     const { address, bodies } = await serve(201);
     await createFeedbackHandler({
@@ -134,7 +145,10 @@ describe('createFeedbackHandler', () => {
   ])('refuses %s without posting', async (_name, input) => {
     const { address, bodies } = await serve(201);
     const send = createFeedbackHandler({ address, readName: () => '', context: () => null });
-    expect(await send(input)).toEqual({ ok: false, error: 'Write a few words first.' });
+    expect(await send(input)).toEqual({
+      ok: false,
+      error: 'Write a few words, or pick Like or Dislike, first.',
+    });
     expect(bodies).toEqual([]);
   });
 

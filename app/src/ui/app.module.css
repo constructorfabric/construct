@@ -2928,20 +2928,39 @@
   margin: 0 auto 0 0;
 }
 
+/* The picture scrolls when zoomed past the box; `margin: auto` centres it only while it fits. */
 .feedbackEditorCanvas {
   display: flex;
-  justify-content: center;
-  align-items: center;
   flex: 1;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .feedbackEditorCanvas canvas {
-  max-width: 100%;
-  max-height: 100%;
+  flex: none;
+  margin: auto;
+  box-sizing: border-box;
   border: var(--border-width) solid var(--border);
   cursor: crosshair;
   touch-action: none;
+}
+
+.feedbackZoom {
+  display: inline-flex;
+  align-items: center;
+}
+
+.feedbackZoomLabel {
+  min-width: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.feedbackEditorSeparator {
+  width: var(--border-width);
+  height: 1.25rem;
+  background: var(--border);
+  margin-inline: var(--space-1);
 }
 
 .feedbackEditorCanvas[data-tool='crop'] canvas {

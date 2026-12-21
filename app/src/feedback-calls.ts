@@ -66,13 +66,14 @@ export function createFeedbackHandler(options: {
   readonly context: () => FeedbackContext | null;
 }): (input: unknown) => Promise<FeedbackResult> {
   return async (input) => {
-    if (!isInput(input) || input.text.trim() === '') {
+    // A like or a dislike is feedback on its own; without one, the text is all there is.
+    if (!isInput(input) || (input.text.trim() === '' && input.liked === null)) {
       return { ok: false, error: t('Feedback.Empty') };
     }
     const name = options.readName();
     const context = options.context();
     const body = {
-      text: input.text,
+      text: input.text.trim() === '' ? '' : input.text,
       ...(input.liked === null ? {} : { liked: input.liked }),
       ...(name === '' ? {} : { name }),
       ...(input.screenshot === null ? {} : { screenshot: input.screenshot }),

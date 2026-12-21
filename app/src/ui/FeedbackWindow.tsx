@@ -121,7 +121,12 @@ export function FeedbackWindow(): ReactNode {
     setDraft((now) => (now === null ? now : { ...now, ...next }));
   };
   const emailBad = draft.contact && !isEmail(draft.email);
-  const ready = draft.text.trim() !== '' && !emailBad && !locked && picture !== 'pending';
+  // A like or a dislike is enough to send, as a text is.
+  const ready =
+    (draft.text.trim() !== '' || draft.liked !== null) &&
+    !emailBad &&
+    !locked &&
+    picture !== 'pending';
 
   const send = (): void => {
     if (!ready) {
@@ -244,11 +249,11 @@ export function FeedbackWindow(): ReactNode {
               variant={draft.liked === value ? 'default' : 'outline'}
               aria-pressed={draft.liked === value}
               disabled={locked}
+              icon={value ? <ThumbsUp /> : <ThumbsDown />}
               onClick={() => {
                 change({ liked: draft.liked === value ? null : value });
               }}
             >
-              {value ? <ThumbsUp aria-hidden="true" /> : <ThumbsDown aria-hidden="true" />}
               {value ? t('Feedback.Like') : t('Feedback.Dislike')}
             </Button>
           ))}
@@ -291,9 +296,8 @@ export function FeedbackWindow(): ReactNode {
                 title={t('Feedback.EditScreenshot')}
                 disabled={locked}
                 onClick={edit}
-              >
-                <Pencil aria-hidden="true" />
-              </Button>
+                icon={<Pencil />}
+              />
               <Button
                 variant="ghost"
                 size="sm"
@@ -303,9 +307,8 @@ export function FeedbackWindow(): ReactNode {
                 onClick={() => {
                   change({ shot: false, marks: [] });
                 }}
-              >
-                <Trash2 aria-hidden="true" />
-              </Button>
+                icon={<Trash2 />}
+              />
             </div>
           </figure>
         ) : (
@@ -386,8 +389,8 @@ export function FeedbackWindow(): ReactNode {
           disabled={!ready}
           title={t('Feedback.SendHint', { keys: onMac() ? '⌘Enter' : 'Ctrl+Enter' })}
           onClick={send}
+          icon={<Send />}
         >
-          <Send aria-hidden="true" />
           {outcome.kind === 'sending' ? t('Feedback.Sending') : t('Feedback.Send')}
         </Button>
       </ButtonRow>

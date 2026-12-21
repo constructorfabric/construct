@@ -197,6 +197,20 @@ async function dragOnPicture(
   await window.mouse.up();
 }
 
+/**
+ * True when a pixel of the highlight's red is within three pixels across the edge at (`x`, `y`):
+ * the drag starts between pixels, so the edge may fall a pixel either way.
+ */
+const redEdgeNear = async (window: Page, x: number, y: number): Promise<boolean> => {
+  for (let dx = -3; dx <= 3; dx += 1) {
+    const pixel = await pixelAt(window, x + dx, y);
+    if (pixel[0] === 229 && pixel[1] === 72 && pixel[2] === 77) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const contentSize = (app: ElectronApplication): Promise<number[]> =>
   app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find((w) => w.isModal());
@@ -417,8 +431,9 @@ test.describe('send feedback', () => {
       ).toBeVisible();
       await screenshotBothThemes(window, 'feedback-marked');
       // The highlight's red edge at its corner, and the marker's dark under its stroke.
-      const corner = await pixelAt(window, Math.round(width * 0.1), Math.round(height * 0.2));
-      expect(corner.slice(0, 3)).toEqual([229, 72, 77]);
+      expect(await redEdgeNear(window, Math.round(width * 0.1), Math.round(height * 0.2))).toBe(
+        true,
+      );
       const painted = await pixelAt(window, Math.round(width * 0.65), Math.round(height * 0.6));
       expect(painted.slice(0, 3)).toEqual([15, 23, 42]);
 
@@ -426,6 +441,69 @@ test.describe('send feedback', () => {
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toBeVisible();
       expect(postedSize(service.posted)).toEqual([width, height]);
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('the editor zooms with − and +, with Command or Control and a scroll, and back to fit with the percentage', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      const window = await openFeedback(app);
+      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
+      await window.getByRole('button', { name: 'Edit the screenshot' }).first().click();
+      const picture = window.getByRole('img', { name: 'The screenshot, to draw on' });
+      const widthOf = async (): Promise<number> => (await picture.boundingBox())?.width ?? 0;
+      const scrolled = (): Promise<number[]> =>
+        window.evaluate(() => {
+          const box = document.querySelector('canvas')?.parentElement;
+          return [box?.scrollLeft ?? 0, box?.scrollTop ?? 0];
+        });
+      await expect(window.getByRole('button', { name: '100%' })).toBeVisible();
+      await expect(window.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+      const fit = await widthOf();
+      expect(fit).toBeGreaterThan(300);
+
+      await window.getByRole('button', { name: 'Zoom in' }).click();
+      await expect(window.getByRole('button', { name: '150%' })).toBeVisible();
+      await expect.poll(widthOf).toBeCloseTo(fit * 1.5, 0);
+      await window.getByRole('button', { name: 'Zoom in' }).click();
+      await expect(window.getByRole('button', { name: '200%' })).toBeVisible();
+      // The middle of the picture stays in the middle of the box, so the picture is scrolled.
+      const [left, top] = await scrolled();
+      expect(left).toBeGreaterThan(0);
+      expect(top).toBeGreaterThan(0);
+      await screenshotBothThemes(window, 'feedback-editor-zoom');
+
+      // A mark drawn on the zoomed picture lands where the pointer was.
+      await dragOnPicture(window, [45, 45], [55, 55]);
+      await window.getByRole('button', { name: '200%' }).click();
+      await expect(window.getByRole('button', { name: '100%' })).toBeVisible();
+      await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+      const box = await picture.boundingBox();
+      if (box === null) {
+        throw new Error('no picture');
+      }
+      await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await window.keyboard.down('Control');
+      await window.mouse.wheel(0, -60);
+      await window.keyboard.up('Control');
+      await expect.poll(widthOf).toBeGreaterThan(fit * 1.2);
+
+      await window.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect(
+        window.getByText('1 mark added. Hide anything private before sending.'),
+      ).toBeVisible();
+      const [width, height] = await window.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
+      });
+      expect(await redEdgeNear(window, Math.round(width * 0.45), Math.round(height * 0.5))).toBe(
+        true,
+      );
     } finally {
       await app.close();
       await service.close();
@@ -508,6 +586,28 @@ test.describe('send feedback', () => {
         'They may write to you at ada@example.com.',
       );
       expect(postedBody(service.posted).email).toBe('ada@example.com');
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('a like or a dislike alone is enough to send', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      const window = await openFeedback(app);
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      await expect(send).toBeDisabled();
+      await window.getByRole('button', { name: 'Dislike', exact: true }).click();
+      await expect(send).toBeEnabled();
+      // Taking the dislike back leaves nothing to send.
+      await window.getByRole('button', { name: 'Dislike', exact: true }).click();
+      await expect(send).toBeDisabled();
+      await window.getByRole('button', { name: 'Like', exact: true }).click();
+      await send.click();
+      await expect(window.getByRole('status')).toBeVisible();
+      expect(postedBody(service.posted)).toMatchObject({ text: '', liked: true });
     } finally {
       await app.close();
       await service.close();
