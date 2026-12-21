@@ -98,32 +98,61 @@ private func credentialURL(_ root: URL, _ id: String) -> URL {
     root.appendingPathComponent("memory-\(id).key")
 }
 
-private func credential(_ root: URL, _ id: String) throws -> Credential {
-    let url = credentialURL(root, id)
+private func privateData(at url: URL) throws -> Data? {
     let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    if fd < 0 && errno == ENOENT { return nil }
     guard fd >= 0 else { throw VaultError.credentials }
     let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-          info.st_uid == getuid(), info.st_mode & 0o077 == 0,
+          info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1,
           info.st_size > 0, info.st_size <= 16384,
           let data = try file.read(upToCount: Int(info.st_size)),
           data.count == info.st_size else { throw VaultError.credentials }
+    return data
+}
+
+private func credential(_ root: URL, _ id: String) throws -> Credential {
+    guard let data = try privateData(at: credentialURL(root, id)) else { throw VaultError.credentials }
     return try JSONDecoder().decode(Credential.self, from: data)
 }
 
+// The login Keychain outlives an uninstall. Only an existing markerless v2
+// image can use the old path-based account. A fresh profile must never read
+// that account, even when installed at exactly the same path.
+private func policyAccount(_ root: URL, prepare: Bool) throws -> String? {
+    let url = root.appendingPathComponent("profile-id")
+    if let bytes = try privateData(at: url) {
+        guard let value = String(data: bytes, encoding: .utf8),
+              let id = UUID(uuidString: value), id.uuidString == value,
+              id.uuid.6 >> 4 == 4, id.uuid.8 >> 6 == 2
+        else { throw VaultError.credentials }
+        return "profile/\(value)"
+    }
+    if FileManager.default.fileExists(atPath: root.appendingPathComponent(imageName).path) {
+        return Data(SHA256.hash(data: Data(root.path.utf8))).base64EncodedString()
+    }
+    guard prepare else { return nil }
+    // Only called under the policy lock and umask 077. Persist and validate
+    // the identity before publishing an image or saving a preference.
+    let value = UUID().uuidString
+    let bytes = Data(value.utf8)
+    try bytes.write(to: url, options: .withoutOverwriting)
+    guard try privateData(at: url) == bytes else { throw VaultError.credentials }
+    return "profile/\(value)"
+}
+
 private struct Policy {
-    let account: String
+    private let account: String?
     let status: String
     private let exists: Bool
     private var automatic: Automatic?
 
-    init(root: URL) throws {
-        let id = Data(SHA256.hash(data: Data(root.path.utf8))).base64EncodedString()
-        account = id
+    init(root: URL, prepare: Bool = false) throws {
+        account = try policyAccount(root, prepare: prepare)
         let data: Data?
         do {
-            data = try Keychain.read(id: id)
+            data = try account.flatMap { try Keychain.read(id: $0) }
         } catch VaultError.policyUnavailable {
             // An unreadable opt-out can never authorize automatic access.
             // Do not overwrite it or offer to skip authentication.
@@ -132,8 +161,8 @@ private struct Policy {
             return
         }
         exists = data != nil
-        if let data, data != protectedRecord {
-            automatic = try Automatic.read(data, account: id)
+        if let data, let account, data != protectedRecord {
+            automatic = try Automatic.read(data, account: account)
             status = "disabled"
         } else {
             // Protection is the default for any existing installation. Never
@@ -146,6 +175,7 @@ private struct Policy {
     }
 
     func set(enabled: Bool, root: URL) throws {
+        guard let account else { throw VaultError.credentials }
         let prompt = Authorization(enabled ? "turn on memory protection" : "turn off memory protection")
         var next = enabled ? nil : try Automatic()
         let image = root.appendingPathComponent(imageName)
@@ -173,7 +203,7 @@ private struct Policy {
     }
 
     func password(root: URL, id: String) throws -> Data {
-        if let automatic {
+        if let automatic, let account {
             return try automatic.password(id: id, account: account)
         }
         return try credential(root, id).password()
@@ -181,6 +211,7 @@ private struct Policy {
 
     func provision(_ password: Data, id: String) throws {
         guard automatic != nil else { return }
+        guard let account else { throw VaultError.credentials }
         // A new profile gets a fresh wrapping key. Never carry passwords
         // from previous independent volumes into its automatic policy.
         var next = try Automatic()
@@ -204,7 +235,7 @@ private func unlock(root: URL) throws {
     let fm = FileManager.default
     let image = root.appendingPathComponent(imageName)
     let mount = root.appendingPathComponent("memory")
-    let policy = try Policy(root: root)
+    let policy = try Policy(root: root, prepare: true)
     var password = Data()
     defer { password.resetBytes(in: 0..<password.count) }
     let id: String
@@ -316,7 +347,7 @@ struct Memory {
                 case "status": print(try Policy(root: root).status)
                 case "enable", "disable":
                     try exclusive(root) {
-                        let policy = try Policy(root: root)
+                        let policy = try Policy(root: root, prepare: true)
                         try policy.set(enabled: args[3] == "enable", root: root)
                         print(try Policy(root: root).status)
                     }

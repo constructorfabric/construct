@@ -34,6 +34,11 @@ back on replaces this record. It cannot revoke earlier copies in backups. Login 
 run without dialogs. If macOS requires permission to read the automatic policy, Construct requires
 authentication. An unavailable Keychain can also prevent changing the setting.
 
+Each new profile gets a private `profile-id` file before its first key or preference is saved.
+The ID selects the profile’s Keychain entry. A clean installation at the same path cannot inherit
+a previous “Not now” choice. Keep this file with the disk when backing up the profile. Existing
+disks created before profile IDs continue to use their original path-based preference.
+
 ## Session lifetime
 
 The supervisor starts a worker only after confirming the mount. The worker runs PostgreSQL and all
@@ -45,6 +50,10 @@ The sidebar lock button, ⌘⇧L and **Settings → Privacy → Lock now** close
 lock, sleep, window close and quit close it too. With protection on, the default inactivity limit is
 10 minutes. Privacy settings allow 1, 5, 10, 30 or 60 minutes. Only the interval is saved in a regular
 preferences file.
+
+Closing the window or quitting hides the app immediately. The app stays alive to finish closing
+phone pairing and locking memory. Reopening waits for that work to finish. If the app cannot
+confirm the lock after opening memory, it shows a retry screen.
 
 On a clean lock, the supervisor retains a public key, the consented line-based sources and hashed file
 offsets in memory. It can seal incoming records for later processing. The worker decrypts and replays

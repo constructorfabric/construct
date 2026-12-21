@@ -31,15 +31,20 @@ struct Authorization {
     init(_ reason: String) {}
 }
 enum Keychain {
-    static let file = URL(fileURLWithPath: "test-policy")
+    static func file(_ id: String) -> URL {
+        let name = id.replacingOccurrences(of: "/", with: "_")
+        return URL(fileURLWithPath: "test-policy-" + name)
+    }
     static func read(id: String) throws -> Data? {
         if FileManager.default.fileExists(atPath: "policy-blocked") {
             throw VaultError.policyUnavailable
         }
+        let file = file(id)
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         return try Data(contentsOf: file)
     }
     static func write(_ data: Data, id: String, replace: Bool) throws {
+        let file = file(id)
         guard FileManager.default.fileExists(atPath: file.path) == replace
         else { throw VaultError.credentials }
         try data.write(to: file, options: .atomic)
@@ -116,7 +121,14 @@ def change_privacy(control, enabled, minutes=10):
     return request(control, "memory-privacy " + body)
 
 
-def first_choice(temp, agent):
+def policy(helper, cwd, root, action="status", refused=False):
+    result = subprocess.run([helper, root, "policy", action], cwd=cwd,
+                            stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+    assert result.returncode == (77 if refused else 0), result
+    return result.stdout.strip()
+
+
+def first_choice(temp, agent, helper):
     # "Not now" can be chosen on an empty installation without a fingerprint.
     for name in ("home", "run", "data"):
         (temp / name).mkdir(parents=True)
@@ -138,6 +150,49 @@ def first_choice(temp, agent):
     finally:
         proc.terminate()
         proc.wait(timeout=45)
+    root = temp / "data/construct-vaults/profile"
+    identity = root / "profile-id"
+    first = uuid.UUID(identity.read_text())
+    assert first.version == 4 and identity.stat().st_mode & 0o777 == 0o600
+    assert policy(helper, temp, root) == "disabled"
+    # Simulate a reinstall without removing the login Keychain.
+    root.rename(temp / "previous")
+    root.mkdir(mode=0o700)
+    assert policy(helper, temp, root) == "unset"
+    assert not identity.exists()
+    assert policy(helper, temp, root, "disable") == "disabled"
+    assert uuid.UUID(identity.read_text()) != first
+    assert len(list(temp.glob("test-policy-*"))) == 2
+    identity.chmod(0o644)
+    policy(helper, temp, root, refused=True)
+    identity.chmod(0o600)
+    identity.write_text("invalid")
+    policy(helper, temp, root, "disable", refused=True)
+    identity.unlink()
+    identity.symlink_to(temp / "previous/profile-id")
+    policy(helper, temp, root, refused=True)
+    print("Fresh profiles ignore previous choices and reject unsafe IDs", flush=True)
+
+
+def legacy_policy(temp, helper):
+    # Reuse the detached disposable disk as a markerless v2 installation.
+    root = temp / "legacy"
+    root.mkdir(mode=0o700)
+    vaults = temp / "data/construct-vaults/profile"
+    key, = vaults.glob("memory-*.key")
+    key.rename(root / key.name)
+    (vaults / "memory.sparsebundle").rename(root / "memory.sparsebundle")
+    assert policy(helper, temp, root, "disable") == "disabled"
+    assert policy(helper, temp, root) == "disabled"
+    assert not (root / "profile-id").exists()
+    root.rename(temp / "legacy-backup")
+    root.mkdir(mode=0o700)
+    assert policy(helper, temp, root) == "unset"
+    assert policy(helper, temp, root, "enable") == "enabled"
+    root.rename(temp / "new")
+    (temp / "legacy-backup").rename(root)
+    assert policy(helper, temp, root) == "disabled"
+    print("Legacy profile keeps its choice without affecting reinstalls", flush=True)
 
 
 def exercise(temp, agent):
@@ -213,7 +268,7 @@ def exercise(temp, agent):
         assert not request(public, "settings-get")["answered"]
         (profile / "sample").write_bytes(marker)
         lock()
-        assert not (temp / "test-policy").exists(), "Protected setup wrote to the Keychain"
+        assert not any(temp.glob("test-policy-*")), "Protected setup wrote to the Keychain"
         key, = vaults.glob("memory-*.key")
         assert key.stat().st_mode & 0o777 == 0o600
         assert b"DISPOSABLE-KEY" not in key.read_bytes()
@@ -228,12 +283,12 @@ def exercise(temp, agent):
         assert existing["privacy"]["enabled"] and existing["privacy"]["asked"], existing
         denied = request(control, "memory-unlock")
         assert denied.get("error") and denied["state"] == "locked" and detached(), denied
-        assert not (temp / "test-policy").exists()
+        assert not any(temp.glob("test-policy-*"))
         (temp / "deny").unlink()
         assert not public.exists()
         unlock()
         (temp / "policy-blocked").unlink()
-        assert not (temp / "test-policy").exists()
+        assert not any(temp.glob("test-policy-*"))
         print("Protected unlock works with a blocked login Keychain", flush=True)
         old_socket = public.resolve(strict=True)
         (temp / "deny").touch()
@@ -266,7 +321,8 @@ def exercise(temp, agent):
         (temp / "deny").unlink()
         enabled = change_privacy(control, True, 30)
         assert enabled["privacy"] == {"enabled": True, "asked": True, "minutes": 30}, enabled
-        assert (temp / "test-policy").read_bytes() == b"enabled"
+        stored, = temp.glob("test-policy-*")
+        assert stored.read_bytes() == b"enabled"
         assert request(control, "memory-lock-status")["privacy"] == enabled["privacy"]
         print("Privacy changes, denied changes and cleanup of automatic access passed", flush=True)
         lock()
@@ -317,8 +373,9 @@ def main():
             for operation in ("open", "close"):
                 result = subprocess.run([helper, temp, name, operation], cwd=temp, stdin=subprocess.DEVNULL)
                 assert result.returncode == 64, "The helper accepted a removed volume command"
-        first_choice(temp / "fresh", agent)
+        first_choice(temp / "fresh", agent, helper)
         exercise(temp, agent)
+        legacy_policy(temp, helper)
     finally:
         if any((temp / "data/construct-vaults/profile" / name).is_mount() for name in ("memory", *OLD_VOLUMES)):
             print(f"Refusing to delete mounted test tree {temp}", file=sys.stderr)
