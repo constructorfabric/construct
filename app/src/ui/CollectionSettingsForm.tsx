@@ -20,8 +20,7 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import { Code, Monitor, Search, Sparkles } from 'lucide-react';
-import { ActiveVault } from './VaultSettings';
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import type {
@@ -198,8 +197,6 @@ export function CollectionSettingsForm({
   const [open, setOpen] = useState<readonly string[]>([]);
   const sample = sampleDataOn();
   const off = !settings.enabled;
-  const vault = useContext(ActiveVault);
-  const assigned = (tool: ToolKey): boolean => !vault || vault.routes[tool] === vault.space;
 
   // A tool's name, the note under it, and its own switch. Under a master switch that is off a tool
   // shows off and cannot be changed; its own saved value stays.
@@ -254,18 +251,7 @@ export function CollectionSettingsForm({
 
   // What Construct reads is true of the tool; what it may not do is sample text until the agent says it.
   const card = (tool: ToolKey): ReactNode => {
-    const current = toolModel(tool);
-    const owner = vault?.owners?.[tool] ?? vault?.routes[tool];
-    const model = assigned(tool)
-      ? current
-      : {
-          ...current,
-          checked: false,
-          note:
-            owner && vault?.space !== owner
-              ? t('Vault.Owned', { space: t(`MemoryPage.Space.${owner}`) })
-              : t('Vault.AssignFirst'),
-        };
+    const model = toolModel(tool);
     const id = `collection-${tool}`;
     return (
       <div id={`${id}-tool`}>
@@ -292,7 +278,7 @@ export function CollectionSettingsForm({
             <Switch
               id={id}
               checked={model.checked}
-              disabled={off || !assigned(tool)}
+              disabled={off}
               aria-labelledby={`${id}-label`}
               aria-describedby={model.note === undefined ? undefined : `${id}-hint`}
               onCheckedChange={model.onChange}
@@ -325,7 +311,7 @@ export function CollectionSettingsForm({
             </dl>
           </ItemFooter>
         </Item>
-        {tool === 'screen' && assigned(tool) && (
+        {tool === 'screen' && (
           <ScreenDetails
             settings={settings}
             status={status}
@@ -357,7 +343,7 @@ export function CollectionSettingsForm({
     }))
     .filter((group) => group.tools.length > 0);
   const countOn = (tools: readonly ToolKey[]): number =>
-    tools.filter((tool) => assigned(tool) && toolModel(tool).checked).length;
+    tools.filter((tool) => toolModel(tool).checked).length;
 
   const resume = resumeText(settings, resumeRefused);
 

@@ -6,7 +6,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -17,7 +16,6 @@ import {
 } from '@gears-frontx/ui-kit';
 import {
   Activity,
-  ArrowLeftRight,
   Brain,
   ChartColumn,
   Compass,
@@ -90,14 +88,9 @@ const pages = [
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
 export function App(): ReactNode {
-  // A page is a piece of state: the app has no addresses to navigate to. The app starts on the
-  // Browser page, with the chat in a column on its right, as it is on every page; the chat becomes
-  // the page itself when New chat or a chat of Recents is chosen, and goes back to a column when
-  // another page is chosen. Whether the column is open, and how wide, is the person's: it is kept
-  // between runs. A narrow window has no room for a column beside a page, so there the open chat is
-  // the page, and a page that is chosen closes it.
+  // Unlock opens Memory with the sidebar expanded. Other platforms start on the
+  // Browser page with the saved chat preference. Choosing a chat opens it as a page.
   const vault = useContext(ActiveVault);
-  const other = vault?.space === 'work' ? 'personal' : 'work';
   const [page, setPage] = useState<Page>(vault ? 'memory' : 'browser');
   const narrow = useNarrow();
   const [dockPrefs, setDockPrefs] = useState<DockPrefs>(readDockPrefs);
@@ -479,24 +472,6 @@ export function App(): ReactNode {
           )}
         </SidebarContent>
         <SidebarFooter>
-          {vault && !compact && (
-            <SidebarGroupLabel id="memory-space">
-              {t(`MemoryPage.Space.${vault.space}`)}
-            </SidebarGroupLabel>
-          )}
-          {vault && (
-            <SidebarMenu>
-              <MenuItem
-                id="memory-switch"
-                icon={<ArrowLeftRight aria-hidden />}
-                label={t('Vault.Switch', { space: t(`MemoryPage.Space.${other}`) })}
-                compact={compact}
-                onSelect={() =>
-                  void window.constructAgent.memoryVault({ action: 'unlock', space: other })
-                }
-              />
-            </SidebarMenu>
-          )}
           {userName === '' ? null : (
             <div id="sidebar-user" className={styles.user} title={userName}>
               <span className={styles.avatar} aria-hidden>

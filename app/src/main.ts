@@ -774,7 +774,7 @@ function startApp(): void {
       const control = new Vault(callVault, (next, previous) => {
         if (mainWindow && !mainWindow.isDestroyed())
           mainWindow.webContents.send(VAULT_CHANGED, next);
-        if (previous.state === 'unlocked' && previous.space !== next.space) {
+        if (previous.state === 'unlocked' && next.state !== 'unlocked') {
           // The auxiliary windows and native web views outlive a React tree.
           memoryGeneration += 1;
           chat.close();
@@ -787,7 +787,7 @@ function startApp(): void {
           collectionTray?.stop();
           collectionTray = null;
         }
-        if (next.state === 'unlocked' && next.space !== 'review' && !quitting) startTray();
+        if (next.state === 'unlocked' && previous.state !== 'unlocked' && !quitting) startTray();
       });
       vault = control;
       const lock = (): void => {

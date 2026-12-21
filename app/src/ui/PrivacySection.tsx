@@ -16,7 +16,7 @@ import {
   Switch,
   Text,
 } from '@gears-frontx/ui-kit';
-import { Archive, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
@@ -128,19 +128,6 @@ export function PrivacySection(): ReactNode {
             </Button>
           </Row>
         </ItemGroup>
-        {vault.archive === true && (
-          <div>
-            <Button
-              id="privacy-review"
-              variant="outline"
-              icon={<Archive />}
-              onClick={() => void window.constructAgent.memoryVault({ action: 'review' })}
-              disabled={saving}
-            >
-              {t('Vault.Review')}
-            </Button>
-          </div>
-        )}
         {failed && (
           <Alert variant="destructive" role="alert">
             {t('Privacy.Failed')}

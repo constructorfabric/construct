@@ -81,7 +81,7 @@ export function day(days: number): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-export function newHost(session: Session): Host {
+export function newHost(session: Pick<Session, 'env'>): Host {
   const file = path.join(
     path.dirname(agentSocketPath(session.env, process.platform)),
     'connection.json',

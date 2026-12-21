@@ -106,7 +106,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  width: min(100%, 21rem);
+  width: min(100%, 24rem);
   text-align: center;
 }
 
@@ -114,17 +114,6 @@
   margin-bottom: var(--space-2);
 }
 
-.choices {
-  display: flex;
-  gap: 2px;
-  background: var(--muted);
-  border-radius: var(--radius-lg);
-  padding: 3px;
-  width: 15rem;
-  box-sizing: border-box;
-}
-
-.choices button,
 .link {
   font: inherit;
   font-size: var(--text-meta-size);
@@ -133,30 +122,16 @@
   border: 0;
   padding: var(--space-1);
   background: none;
-}
-
-.choices button {
-  flex: 1;
-  border-radius: var(--radius-md);
-}
-
-.choices button[aria-pressed='true'] {
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 14%, transparent);
-}
-
-.unlock {
-  min-width: 15rem;
-}
-
-.link {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.link:hover,
-.choices button:hover {
+.unlock {
+  margin-top: var(--space-3);
+  min-width: 15rem;
+}
+
+.link:hover {
   color: var(--foreground);
 }
 
@@ -165,16 +140,4 @@
   justify-content: center;
   padding-top: var(--space-3);
   font-size: var(--text-meta-size);
-}
-
-.path {
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 10rem;
-  align-items: center;
-  gap: var(--space-2);
 }

@@ -1,26 +1,13 @@
 import path from 'node:path';
 import { isRecord, parseLine } from './agent-json';
 import { agentSocketPath, callSocket } from './agent-socket';
-import { autoLockMinutes, vaultSources } from './vault-protocol';
-import type { Routes, VaultStatus } from './vault-protocol';
+import { autoLockMinutes } from './vault-protocol';
+import type { VaultStatus } from './vault-protocol';
 
-const closed: VaultStatus = { state: 'locked', space: null, migration: false, routes: {} };
-const unavailable: VaultStatus = { ...closed, state: 'error' };
+const unavailable: VaultStatus = { state: 'error' };
 
 function validMinutes(value: unknown): value is number {
   return autoLockMinutes.some((minutes) => value === minutes);
-}
-
-function validRoutes(value: unknown): value is Routes {
-  return (
-    isRecord(value) &&
-    !Array.isArray(value) &&
-    Object.entries(value).every(
-      ([source, space]) =>
-        vaultSources.some((known) => source === known) &&
-        (space === 'work' || space === 'personal'),
-    )
-  );
 }
 
 export function vaultCommand(input: unknown): string | null {
@@ -30,20 +17,12 @@ export function vaultCommand(input: unknown): string | null {
       return 'memory-lock-status';
     case 'lock':
       return 'memory-lock';
-    case 'migrate':
-      return 'memory-migrate';
-    case 'review':
-      return 'memory-review';
+    case 'unlock':
+      return Object.keys(input).length === 1 ? 'memory-unlock' : null;
     case 'privacy':
       return typeof input.enabled === 'boolean' && validMinutes(input.minutes)
         ? 'memory-privacy ' + JSON.stringify({ enabled: input.enabled, minutes: input.minutes })
         : null;
-    case 'unlock':
-      return input.space === 'work' || input.space === 'personal'
-        ? 'memory-unlock ' + JSON.stringify({ space: input.space })
-        : null;
-    case 'routes':
-      return validRoutes(input.routes) ? 'memory-routes ' + JSON.stringify(input.routes) : null;
     default:
       return null;
   }
@@ -63,44 +42,20 @@ function parsePrivacy(privacy: unknown): VaultStatus['privacy'] {
 }
 
 export function parseVault(line: string): VaultStatus {
-  const {
-    state,
-    space,
-    migration,
-    routes,
-    owners,
-    archive,
-    archivePath,
-    error,
-    privacy,
-    existing,
-  } = parseLine(line);
+  const { state, error, privacy, existing } = parseLine(line);
   if (
     (state !== 'locked' &&
       state !== 'unlocked' &&
       state !== 'locking' &&
       state !== 'unlocking' &&
       state !== 'error') ||
-    (space !== 'work' && space !== 'personal' && space !== 'review' && space !== null) ||
-    (state === 'unlocked' && (space === null || migration)) ||
-    (space === 'review' && (typeof archivePath !== 'string' || !path.isAbsolute(archivePath))) ||
-    typeof migration !== 'boolean' ||
-    (existing !== undefined && typeof existing !== 'boolean') ||
-    !validRoutes(routes) ||
-    (owners !== undefined && !validRoutes(owners)) ||
-    (archive !== undefined && typeof archive !== 'boolean')
+    (existing !== undefined && typeof existing !== 'boolean')
   )
     throw new Error('invalid vault status');
   return {
     state,
-    space: state === 'unlocked' ? space : null,
-    migration,
     privacy: parsePrivacy(privacy),
     existing,
-    routes,
-    owners,
-    archive,
-    archivePath: space === 'review' && typeof archivePath === 'string' ? archivePath : undefined,
     error: typeof error === 'string' ? error : undefined,
   };
 }
@@ -111,13 +66,7 @@ export async function callVault(command: string): Promise<VaultStatus> {
     'vault.sock',
   );
   const deadlineMs =
-    command === 'memory-lock-status'
-      ? 3_000
-      : command === 'memory-lock'
-        ? 30_000
-        : command === 'memory-migrate'
-          ? 3_600_000
-          : 180_000;
+    command === 'memory-lock-status' ? 3_000 : command === 'memory-lock' ? 30_000 : 180_000;
   return parseVault(await callSocket(socket, command, { deadlineMs, maxReplyChars: 8192 }));
 }
 
@@ -148,7 +97,7 @@ export class Vault {
       const next = await this.call('memory-lock-status');
       if (version !== this.version) return;
       // Startup, agent replacement or an unlock from another client must never restore our UI.
-      if (next.state === 'unlocked' && next.space !== this.current.space) {
+      if (next.state === 'unlocked' && this.current.state !== 'unlocked') {
         await this.run({ action: 'lock' });
       } else {
         this.publish(next);
@@ -166,35 +115,20 @@ export class Vault {
       return this.current;
     const wasOpen = this.current.state === 'unlocked';
     const privacy = line.startsWith('memory-privacy ');
-    const saving = privacy || line.startsWith('memory-routes ');
     const initial =
       privacy && this.current.state === 'locked' && this.current.privacy?.asked === false;
-    if (saving && !wasOpen && !initial) return this.current;
+    if (privacy && !wasOpen && !initial) return this.current;
+    if (line === 'memory-unlock' && wasOpen) return this.current;
     const version = ++this.version;
     this.pending = true;
-    if (!saving) {
-      this.publish({
-        ...closed,
-        state: line === 'memory-lock' ? 'locking' : 'unlocking',
-        migration: this.current.migration,
-      });
+    if (!privacy) {
+      this.publish({ state: line === 'memory-lock' ? 'locking' : 'unlocking' });
     }
     try {
-      if (wasOpen && !saving && line !== 'memory-lock') {
-        const result = await this.call('memory-lock');
-        if (version !== this.version) return this.current;
-        if (result.state !== 'locked') throw new Error('memory still open');
-      }
       const next = await this.call(line);
       if (version === this.version) {
-        if (
-          next.state === 'unlocked' &&
-          (saving
-            ? next.space !== this.current.space
-            : !isRecord(input) ||
-              next.space !== (input.action === 'review' ? 'review' : input.space))
-        )
-          throw new Error('wrong memory space');
+        if (next.state === 'unlocked' && line !== 'memory-unlock' && !(privacy && wasOpen))
+          throw new Error('unexpected unlock');
         this.publish(next);
       }
     } catch {

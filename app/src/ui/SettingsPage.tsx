@@ -16,7 +16,7 @@ import { MemoryClientSection } from './MemoryClientSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
 import { PrivacySection } from './PrivacySection';
-import { ActiveVault, VaultSettings } from './VaultSettings';
+import { ActiveVault } from './VaultSettings';
 import { YourDataSection } from './YourDataSection';
 import type { Chat } from './useChat';
 import { useDashboardSetup } from './useDashboardSetup';
@@ -96,18 +96,15 @@ export function SettingsPage({
     loaded?.ok === true
       ? {
           collection: (
-            <>
-              <VaultSettings />
-              <CollectionSettingsForm
-                settings={loaded.collection}
-                reads={loaded.reads}
-                supportsScreen={loaded.supportsScreen}
-                status={status}
-                notice={loaded.notice}
-                resumeRefused={loaded.resumeRefused}
-                onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
-              />
-            </>
+            <CollectionSettingsForm
+              settings={loaded.collection}
+              reads={loaded.reads}
+              supportsScreen={loaded.supportsScreen}
+              status={status}
+              notice={loaded.notice}
+              resumeRefused={loaded.resumeRefused}
+              onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
+            />
           ),
           model: (
             <>

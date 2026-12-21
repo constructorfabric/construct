@@ -2,22 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { Vault, parseVault, vaultCommand } from '../src/vault';
 import type { VaultStatus } from '../src/vault-protocol';
 
-const locked: VaultStatus = { state: 'locked', migration: false, space: null, routes: {} };
-const work: VaultStatus = { ...locked, state: 'unlocked', space: 'work' };
+const locked: VaultStatus = { state: 'locked' };
+const unlocked: VaultStatus = { state: 'unlocked' };
 
-describe('memory space controls', () => {
-  it('accepts only known actions, spaces and sources from the renderer', () => {
-    expect(vaultCommand({ action: 'unlock', space: 'personal' })).toBe(
-      'memory-unlock {"space":"personal"}',
-    );
-    expect(vaultCommand({ action: 'unlock', space: 'work\nmemory-lock' })).toBeNull();
-    expect(vaultCommand({ action: 'unlock', space: 'review' })).toBeNull();
-    expect(vaultCommand({ action: 'review' })).toBe('memory-review');
-    expect(vaultCommand({ action: 'routes', routes: { codex: 'work' } })).toBe(
-      'memory-routes {"codex":"work"}',
-    );
-    expect(vaultCommand({ action: 'routes', routes: { fake: 'work' } })).toBeNull();
-    expect(vaultCommand({ action: 'routes', routes: { codex: 'review' } })).toBeNull();
+describe('memory lock controls', () => {
+  it('accepts one unlock and rejects legacy commands and selectors', () => {
+    expect(vaultCommand({ action: 'unlock' })).toBe('memory-unlock');
+    expect(vaultCommand({ action: 'unlock', space: 'work' })).toBeNull();
+    for (const action of ['routes', 'review', 'migrate'])
+      expect(vaultCommand({ action })).toBeNull();
     expect(vaultCommand(null)).toBeNull();
   });
 
@@ -35,7 +28,7 @@ describe('memory space controls', () => {
     ]) {
       expect(vaultCommand({ action: 'privacy', ...invalid })).toBeNull();
       expect(() =>
-        parseVault(JSON.stringify({ ...work, privacy: { asked: true, ...invalid } })),
+        parseVault(JSON.stringify({ ...unlocked, privacy: { asked: true, ...invalid } })),
       ).toThrow();
     }
     const privacy = { enabled: true, minutes: 10, asked: false };
@@ -65,35 +58,25 @@ describe('memory space controls', () => {
   });
 
   it('rejects malformed replies and strips unrecognised fields', () => {
-    expect(parseVault(JSON.stringify({ ...work, key: 'secret' }))).toEqual(work);
-    expect(() => parseVault(JSON.stringify({ ...locked, state: 'unlocked' }))).toThrow();
-    expect(() => parseVault(JSON.stringify({ ...work, space: 'review' }))).toThrow();
-    expect(() => parseVault(JSON.stringify({ ...work, migration: true }))).toThrow();
+    expect(parseVault(JSON.stringify({ ...unlocked, key: 'secret' }))).toEqual(unlocked);
+    expect(() => parseVault(JSON.stringify({ ...locked, state: 'other' }))).toThrow();
+    expect(() => parseVault(JSON.stringify({ ...locked, existing: 1 }))).toThrow();
     expect(() => parseVault('{"error":"failed"}')).toThrow();
   });
 
-  it('immediately retires the old view before switching spaces', async () => {
+  it('keeps the active session when unlock is requested again', async () => {
     const lines: string[] = [];
     const vault = new Vault(
       async (line) => {
         lines.push(line);
-        if (line === 'memory-lock') return locked;
-        if (line.includes('personal')) return { ...work, space: 'personal' };
-        return work;
+        return unlocked;
       },
       () => {},
     );
-    await vault.run({ action: 'unlock', space: 'work' });
-    expect(vault.current).toEqual(work);
-    const switching = vault.run({ action: 'unlock', space: 'personal' });
-    expect(vault.current.space).toBeNull();
-    await switching;
-    expect(lines).toEqual([
-      'memory-unlock {"space":"work"}',
-      'memory-lock',
-      'memory-unlock {"space":"personal"}',
-    ]);
-    expect(vault.current.space).toBe('personal');
+    await vault.run({ action: 'unlock' });
+    await vault.run({ action: 'unlock' });
+    expect(vault.current).toEqual(unlocked);
+    expect(lines).toEqual(['memory-unlock']);
   });
 
   it('discards an old unlock response arriving after a screen lock', async () => {
@@ -105,9 +88,9 @@ describe('memory space controls', () => {
       async (line) => (line === 'memory-lock' ? locked : pending),
       () => {},
     );
-    const unlock = vault.run({ action: 'unlock', space: 'work' });
+    const unlock = vault.run({ action: 'unlock' });
     await vault.run({ action: 'lock' });
-    finish(work);
+    finish(unlocked);
     await unlock;
     expect(vault.current).toEqual(locked);
   });
@@ -117,14 +100,14 @@ describe('memory space controls', () => {
     const vault = new Vault(
       async (line) => {
         if (!connected) throw new Error('offline');
-        return line === 'memory-lock' ? locked : work;
+        return line === 'memory-lock' ? locked : unlocked;
       },
       () => {},
     );
-    await vault.run({ action: 'unlock', space: 'work' });
+    await vault.run({ action: 'unlock' });
     connected = false;
     await vault.poll();
-    expect(vault.current.space).toBeNull();
+    expect(vault.current.state).toBe('error');
     connected = true;
     await vault.poll();
     expect(vault.current).toEqual(locked);

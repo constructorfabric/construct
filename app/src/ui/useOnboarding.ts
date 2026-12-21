@@ -1,7 +1,4 @@
-import { ActiveVault } from './VaultSettings';
-import { vaultSources } from '../vault-protocol';
-import { t } from '../translation';
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 import type { AgentStatus } from '../agent-status';
 
 /**
@@ -19,7 +16,6 @@ export interface OnboardingState {
   readonly sources: readonly string[];
   /** The sources switched on in the question; none is saved until the answer. */
   readonly chosen: Readonly<Record<string, boolean>>;
-  readonly blocked: (source: string) => boolean;
   readonly choose: (source: string, on: boolean) => void;
   readonly saving: boolean;
   readonly error: string | null;
@@ -46,20 +42,10 @@ export function useOnboarding(
   status: AgentStatus | null,
 ): OnboardingState {
   const asked = sources ?? [];
-  const vault = useContext(ActiveVault);
-  const blocked = (source: string): boolean => {
-    if (!vault) return false;
-    const key = vaultSources.find((one) => one === source.replaceAll('_', '-'));
-    if (!key) return true;
-    const owner = vault.owners?.[key] ?? vault.routes[key];
-    return owner !== undefined && owner !== vault.space;
-  };
   const [stage, setStage] = useState<OnboardingStage>('start');
   // Every source starts off, as in the design; only the ones the person ticked are kept here.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
-  const chosen = Object.fromEntries(
-    asked.map((source) => [source, !blocked(source) && switched[source] === true]),
-  );
+  const chosen = Object.fromEntries(asked.map((source) => [source, switched[source] ?? false]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // An Allow that turns the saved switch from off to on needs the agent's Construct host, and the
@@ -76,27 +62,6 @@ export function useOnboarding(
       allow,
       chosen: allow ? chosen : {},
     });
-    // A failed consent write must never bind a source permanently. Unassigned sources
-    // stay blocked at the agent until the second write succeeds.
-    if (result.ok && vault && allow) {
-      const routes = { ...vault.routes };
-      for (const key of vaultSources) {
-        if (chosen[key.replaceAll('-', '_')]) routes[key] = vault.space;
-      }
-      const saved = await window.constructAgent
-        .memoryVault({ action: 'routes', routes })
-        .catch(() => null);
-      if (
-        !saved ||
-        saved.space !== vault.space ||
-        saved.error ||
-        vaultSources.some((key) => routes[key] !== saved.routes[key])
-      ) {
-        setSaving(false);
-        setError(t('Vault.SaveFailed'));
-        return;
-      }
-    }
     setSaving(false);
     if (result.ok) {
       const collecting = allow && Object.values(chosen).some(Boolean);
@@ -111,7 +76,6 @@ export function useOnboarding(
     stage,
     sources: asked,
     chosen,
-    blocked,
     choose: (source, on) => setSwitched((current) => ({ ...current, [source]: on })),
     saving,
     error,
