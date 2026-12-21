@@ -1,7 +1,5 @@
-// The command-line agent cannot rely on entitlement-based Data Protection
-// Keychain access when signed ad hoc (Apple TN3137). Bind private operations
-// to Secure Enclave access controls. The login Keychain holds only opaque
-// device-bound key representations, public peers and encrypted data.
+// Secure Enclave enforces user presence for the protected disk credential.
+// The login Keychain is used only for the optional automatic unlock policy.
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -87,15 +85,6 @@ struct Credential: Codable {
         }
     }
 
-    func store(id: String) throws {
-        try Keychain.write(JSONEncoder().encode(self), id: id, scope: "memory")
-    }
-
-    static func read(id: String) throws -> Self {
-        guard let data = try Keychain.read(id: id, scope: "memory") else { throw VaultError.credentials }
-        return try JSONDecoder().decode(Self.self, from: data)
-    }
-
     // An explicit change before any image exists still needs user presence.
     static func confirm(_ prompt: Authorization) throws {
         let key = try generate(protected: true)
@@ -106,37 +95,54 @@ struct Credential: Codable {
 }
 
 enum Keychain {
-    private static func query(id: String, scope: String) -> [String: Any] {
+    private static func query(id: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "cf.construct.memory.v1.\(scope)",
+            kSecAttrService as String: "cf.construct.memory.v2.policy",
             kSecAttrAccount as String: id,
             kSecAttrSynchronizable as String: false
         ]
     }
 
-    static func write(_ data: Data, id: String, scope: String, replace: Bool = false) throws {
-        var item = query(id: id, scope: scope)
-        let value = [kSecValueData as String: data]
-        let status: OSStatus
-        if replace {
-            status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
-        } else {
-            item[kSecValueData as String] = data
-            status = SecItemAdd(item as CFDictionary, nil)
-        }
-        // Verify the round trip before publishing an image or a policy.
-        guard status == errSecSuccess, try read(id: id, scope: scope) == data
+    // An ad hoc build uses the file-based login Keychain (TN3137). Its ACL
+    // dialogs are separate from LAContext. Limit this legacy setting to the
+    // synchronous Security call in this single-threaded helper, restoring it
+    // before any Secure Enclave operation that may present Touch ID.
+    private static func silent(_ operation: () -> OSStatus) throws {
+        var previous = DarwinBoolean(true)
+        guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess
         else { throw VaultError.credentials }
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        switch operation() {
+        case errSecSuccess: return
+        case errSecItemNotFound: throw VaultError.missingPolicy
+        case errSecInteractionNotAllowed, errSecInteractionRequired, errSecAuthFailed:
+            throw VaultError.policyUnavailable
+        default: throw VaultError.credentials
+        }
     }
 
-    static func read(id: String, scope: String) throws -> Data? {
-        var match = query(id: id, scope: scope)
+    static func write(_ data: Data, id: String, replace: Bool) throws {
+        var item = query(id: id)
+        let value = [kSecValueData as String: data]
+        if replace {
+            try silent { SecItemUpdate(item as CFDictionary, value as CFDictionary) }
+        } else {
+            item[kSecValueData as String] = data
+            try silent { SecItemAdd(item as CFDictionary, nil) }
+        }
+        guard try read(id: id) == data else { throw VaultError.credentials }
+    }
+
+    static func read(id: String) throws -> Data? {
+        var match = query(id: id)
         match[kSecReturnData as String] = true
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(match as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw VaultError.credentials }
+        do {
+            try silent { SecItemCopyMatching(match as CFDictionary, &result) }
+        } catch VaultError.missingPolicy { return nil }
+        guard let data = result as? Data else { throw VaultError.credentials }
         return data
     }
 }

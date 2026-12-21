@@ -3,6 +3,8 @@ import Foundation
 
 enum VaultError: Error {
     case credentials
+    case missingPolicy
+    case policyUnavailable
     case image
 }
 
@@ -40,8 +42,6 @@ private func encryptedID(_ image: URL) throws -> String {
 // The user-presence credential remains available when protection resumes.
 private struct Automatic: Codable {
     let wrapper: Credential
-    // Keep the old manifest format to authenticate the saved preference.
-    // Only the current memory image may be read or added.
     private var entries: [String: Data] = [:]
     private var seal = Data()
 
@@ -90,6 +90,28 @@ private struct Automatic: Codable {
 private let imageName = "memory.sparsebundle"
 private let protectedRecord = Data("enabled".utf8)
 
+// Only the device-bound, encrypted Secure Enclave representation and a
+// public peer go beside the disk. Never put the disk password or an
+// automatic wrapping credential here. Use the disk UUID so a failed create
+// cannot overwrite another image's credential.
+private func credentialURL(_ root: URL, _ id: String) -> URL {
+    root.appendingPathComponent("memory-\(id).key")
+}
+
+private func credential(_ root: URL, _ id: String) throws -> Credential {
+    let url = credentialURL(root, id)
+    let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    guard fd >= 0 else { throw VaultError.credentials }
+    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == getuid(), info.st_mode & 0o077 == 0,
+          info.st_size > 0, info.st_size <= 16384,
+          let data = try file.read(upToCount: Int(info.st_size)),
+          data.count == info.st_size else { throw VaultError.credentials }
+    return try JSONDecoder().decode(Credential.self, from: data)
+}
+
 private struct Policy {
     let account: String
     let status: String
@@ -99,15 +121,27 @@ private struct Policy {
     init(root: URL) throws {
         let id = Data(SHA256.hash(data: Data(root.path.utf8))).base64EncodedString()
         account = id
-        let data = try Keychain.read(id: id, scope: "policy")
+        let data: Data?
+        do {
+            data = try Keychain.read(id: id)
+        } catch VaultError.policyUnavailable {
+            // An unreadable opt-out can never authorize automatic access.
+            // Do not overwrite it or offer to skip authentication.
+            exists = true
+            status = "enabled"
+            return
+        }
         exists = data != nil
         if let data, data != protectedRecord {
             automatic = try Automatic.read(data, account: id)
             status = "disabled"
         } else {
-            // Existing volumes from before the Privacy screen still require
-            // user presence. Offer the choice once, even on an upgrade.
-            status = exists ? "enabled" : "unset"
+            // Protection is the default for any existing installation. Never
+            // read the previous image or its login Keychain credentials.
+            let hasImage = [root, root.deletingLastPathComponent()].contains {
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent(imageName).path)
+            }
+            status = exists || hasImage ? "enabled" : "unset"
         }
     }
 
@@ -126,7 +160,7 @@ private struct Policy {
             } else {
                 id = try encryptedID(image)
             }
-            var password = try Credential.read(id: id).password(authorization: prompt)
+            var password = try credential(root, id).password(authorization: prompt)
             defer { password.resetBytes(in: 0..<password.count) }
             try next?.save(password, id: id, account: account)
         } else if enabled || status != "unset" {
@@ -135,14 +169,14 @@ private struct Policy {
         }
         let record = try next?.encode(account: account) ?? protectedRecord
         guard getppid() == supervisor else { throw VaultError.credentials }
-        try Keychain.write(record, id: account, scope: "policy", replace: exists)
+        try Keychain.write(record, id: account, replace: exists)
     }
 
-    func password(id: String) throws -> Data {
+    func password(root: URL, id: String) throws -> Data {
         if let automatic {
             return try automatic.password(id: id, account: account)
         }
-        return try Credential.read(id: id).password()
+        return try credential(root, id).password()
     }
 
     func provision(_ password: Data, id: String) throws {
@@ -151,7 +185,7 @@ private struct Policy {
         // from previous independent volumes into its automatic policy.
         var next = try Automatic()
         try next.save(password, id: id, account: account)
-        try Keychain.write(next.encode(account: account), id: account, scope: "policy", replace: true)
+        try Keychain.write(next.encode(account: account), id: account, replace: true)
     }
 }
 
@@ -176,7 +210,7 @@ private func unlock(root: URL) throws {
     let id: String
     if fm.fileExists(atPath: image.path) {
         id = try encryptedID(image)
-        password = try policy.password(id: id)
+        password = try policy.password(root: root, id: id)
     } else {
         let credential: Credential
         (credential, password) = try Credential.create(automatic: policy.status == "disabled")
@@ -187,7 +221,10 @@ private func unlock(root: URL) throws {
                       "-fs", "APFS", "-volname", "Construct Memory", "-encryption",
                       "AES-256", "-stdinpass", staging.path], password: password)
         id = try encryptedID(staging)
-        try credential.store(id: id)
+        let url = credentialURL(root, id)
+        let record = try JSONEncoder().encode(credential)
+        try record.write(to: url, options: .withoutOverwriting)
+        guard try Data(contentsOf: url) == record else { throw VaultError.credentials }
         try policy.provision(password, id: id)
         try fm.moveItem(at: staging, to: image)
     }
@@ -197,10 +234,6 @@ private func unlock(root: URL) throws {
     _ = try disk(["attach", "-quiet", "-stdinpass", "-owners", "on", "-nobrowse",
                   "-noautoopen", "-mountpoint", mount.path, image.path], password: password)
     try Data(id.utf8).write(to: mount.appendingPathComponent(".image-id"), options: .atomic)
-    // The authenticated first open is also the user's opt-in.
-    if policy.status == "unset" {
-        try Keychain.write(protectedRecord, id: policy.account, scope: "policy", replace: false)
-    }
 }
 
 // An unmounted APFS volume may still have an attached, unlocked backing

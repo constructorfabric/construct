@@ -299,6 +299,13 @@ pub fn run<S: Storage + 'static>(
         .truncate(false)
         .open(root.join("service.lock"))?;
     guard.try_lock().map_err(|_| io::ErrorKind::AddrInUse)?;
+    // Keep the disk, inbox and credentials together. Earlier development
+    // images under the parent directory have a different key format.
+    let root = root.join("profile");
+    if root.is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    ipc::create_private_dir(&root)?;
     let socket = runtime.join("vault.sock");
     let listener = listen(&socket)?;
     let public = ipc::socket_path()?;

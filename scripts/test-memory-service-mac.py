@@ -32,11 +32,14 @@ struct Authorization {
 }
 enum Keychain {
     static let file = URL(fileURLWithPath: "test-policy")
-    static func read(id: String, scope: String) throws -> Data? {
+    static func read(id: String) throws -> Data? {
+        if FileManager.default.fileExists(atPath: "policy-blocked") {
+            throw VaultError.policyUnavailable
+        }
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         return try Data(contentsOf: file)
     }
-    static func write(_ data: Data, id: String, scope: String, replace: Bool) throws {
+    static func write(_ data: Data, id: String, replace: Bool) throws {
         guard FileManager.default.fileExists(atPath: file.path) == replace
         else { throw VaultError.credentials }
         try data.write(to: file, options: .atomic)
@@ -54,8 +57,6 @@ struct Credential: Codable {
         if !automatic { try confirm(Authorization("open")) }
         return (Self(), Data("DISPOSABLE-KEY-memory".utf8))
     }
-    static func read(id: String) throws -> Self { Self() }
-    func store(id: String) throws {}
     func password(authorization: Authorization? = nil) throws -> Data {
         try Self.confirm(authorization ?? Authorization("open"))
         return Data("DISPOSABLE-KEY-memory".utf8)
@@ -147,17 +148,18 @@ def exercise(temp, agent):
         directory.mkdir(mode=0o700)
     env = dict(HOME=str(home), TMPDIR=str(run), XDG_DATA_HOME=str(data),
                PATH="/usr/bin:/bin:/usr/sbin:/sbin", LANG="en_US.UTF-8")
-    vaults = data / "construct-vaults"
+    previous = data / "construct-vaults"
+    vaults = previous / "profile"
     control = run / "construct/vault.sock"
     public = run / "construct/agent.sock"
     marker = secrets.token_hex(32).encode()
     mount = vaults / "memory"
     profile = mount / "data/construct"
-    vaults.mkdir(mode=0o700)
+    previous.mkdir(mode=0o700)
     # Simulate previous installations. The single-profile agent must leave
     # these paths alone and create an independent memory.sparsebundle.
     old = [data / "construct", home / "Library/Application Support/construct"]
-    old += [vaults / f"{name}.sparsebundle" for name in OLD_VOLUMES]
+    old += [previous / f"{name}.sparsebundle" for name in (*OLD_VOLUMES, "memory")]
     for path in old:
         path.mkdir(parents=True)
         (path / "old-sample").write_bytes(b"do not import")
@@ -200,6 +202,7 @@ def exercise(temp, agent):
         wait_for(control.exists, "No control socket")
         initial = request(control, "memory-lock-status")
         assert initial["state"] == "locked" and not initial.get("existing"), initial
+        assert initial["privacy"]["asked"] and initial["privacy"]["enabled"], initial
         assert not public.exists()
         (temp / "deny").touch()
         denied = request(control, "memory-unlock")
@@ -210,21 +213,28 @@ def exercise(temp, agent):
         assert not request(public, "settings-get")["answered"]
         (profile / "sample").write_bytes(marker)
         lock()
-        # Simulate an encrypted install from before the first-run preference.
+        assert not (temp / "test-policy").exists(), "Protected setup wrote to the Keychain"
+        key, = vaults.glob("memory-*.key")
+        assert key.stat().st_mode & 0o777 == 0o600
+        assert b"DISPOSABLE-KEY" not in key.read_bytes()
+        # An unavailable login Keychain must still permit a protected open.
         proc.terminate()
         proc.wait(timeout=45)
-        (temp / "test-policy").unlink()
+        (temp / "policy-blocked").touch()
         (temp / "deny").touch()
         proc = subprocess.Popen([agent, "run"], env=env, cwd=temp)
         wait_for(control.exists, "No control socket after upgrade")
         existing = request(control, "memory-lock-status")
-        assert existing["existing"] and not existing["privacy"]["asked"], existing
-        denied = change_privacy(control, False)
-        assert denied.get("error") and denied["privacy"]["enabled"], denied
+        assert existing["privacy"]["enabled"] and existing["privacy"]["asked"], existing
+        denied = request(control, "memory-unlock")
+        assert denied.get("error") and denied["state"] == "locked" and detached(), denied
         assert not (temp / "test-policy").exists()
         (temp / "deny").unlink()
         assert not public.exists()
         unlock()
+        (temp / "policy-blocked").unlink()
+        assert not (temp / "test-policy").exists()
+        print("Protected unlock works with a blocked login Keychain", flush=True)
         old_socket = public.resolve(strict=True)
         (temp / "deny").touch()
         denied = change_privacy(control, False)
@@ -264,6 +274,10 @@ def exercise(temp, agent):
         denied = request(control, "memory-unlock")
         assert denied["state"] == "locked" and denied.get("error") and detached(), denied
         (temp / "deny").unlink()
+        key.chmod(0o644)
+        rejected = request(control, "memory-unlock")
+        assert rejected["state"] == "locked" and rejected.get("error") and detached(), rejected
+        key.chmod(0o600)
         unlock()
         assert (profile / "sample").read_bytes() == marker
         wait_for(lambda: any((profile / "records/codex").glob("*.jsonl")),
@@ -306,7 +320,7 @@ def main():
         first_choice(temp / "fresh", agent)
         exercise(temp, agent)
     finally:
-        if any((temp / "data/construct-vaults" / name).is_mount() for name in ("memory", *OLD_VOLUMES)):
+        if any((temp / "data/construct-vaults/profile" / name).is_mount() for name in ("memory", *OLD_VOLUMES)):
             print(f"Refusing to delete mounted test tree {temp}", file=sys.stderr)
         else:
             shutil.rmtree(temp)
