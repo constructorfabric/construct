@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { isRecord, parseLine } from './agent-json';
 import { agentSocketPath, callSocket } from './agent-socket';
-import { autoLockMinutes } from './vault-protocol';
+import { autoLockMinutes, isFreshProfile } from './vault-protocol';
 import type { VaultStatus } from './vault-protocol';
 
 const unavailable: VaultStatus = { state: 'error' };
 
 function validMinutes(value: unknown): value is number {
   return autoLockMinutes.some((minutes) => value === minutes);
+}
+
+function privacyCommand(enabled: boolean, minutes: number): string {
+  return 'memory-privacy ' + JSON.stringify({ enabled, minutes });
 }
 
 export function vaultCommand(input: unknown): string | null {
@@ -21,7 +25,7 @@ export function vaultCommand(input: unknown): string | null {
       return Object.keys(input).length === 1 ? 'memory-unlock' : null;
     case 'privacy':
       return typeof input.enabled === 'boolean' && validMinutes(input.minutes)
-        ? 'memory-privacy ' + JSON.stringify({ enabled: input.enabled, minutes: input.minutes })
+        ? privacyCommand(input.enabled, input.minutes)
         : null;
     default:
       return null;
@@ -129,9 +133,8 @@ export class Vault {
       return this.current;
     const wasOpen = this.current.state === 'unlocked';
     const privacy = line.startsWith('memory-privacy ');
-    const initial =
-      privacy && this.current.state === 'locked' && this.current.privacy?.asked === false;
-    if (privacy && !wasOpen && !initial) return this.current;
+    if (privacy && !wasOpen) return this.current;
+    const initialize = line === 'memory-unlock' && isFreshProfile(this.current);
     if (line === 'memory-unlock' && wasOpen) return this.current;
     const version = ++this.version;
     this.pending = true;
@@ -142,6 +145,16 @@ export class Vault {
       });
     }
     try {
+      if (initialize) {
+        // Keep initial setup and opening in one transition. A lock can interrupt either step.
+        const saved = await this.call(privacyCommand(false, 10));
+        if (version !== this.version) return this.current;
+        if (saved.state !== 'locked') throw new Error('unexpected initial privacy state');
+        if (saved.error || !saved.privacy?.asked || saved.privacy.enabled) {
+          this.publish({ ...saved, error: saved.error ?? 'Could not initialize privacy' });
+          return this.current;
+        }
+      }
       const next = await this.call(line);
       if (version === this.version) {
         if (next.state === 'unlocked' && line !== 'memory-unlock' && !(privacy && wasOpen))

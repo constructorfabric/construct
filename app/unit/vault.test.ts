@@ -38,23 +38,94 @@ describe('memory lock controls', () => {
     ).toThrow();
   });
 
-  it('accepts first-run consent once and refuses subsequent locked changes', async () => {
-    const privacy = { enabled: true, minutes: 10, asked: false };
+  const fresh: VaultStatus = {
+    ...locked,
+    existing: false,
+    privacy: { enabled: true, asked: false, minutes: 10 },
+  };
+  const automatic: VaultStatus = {
+    ...locked,
+    privacy: { enabled: false, asked: true, minutes: 10 },
+  };
+
+  it('initializes automatic opening only as part of opening a fresh profile', async () => {
     const calls: string[] = [];
+    const states: string[] = [];
     const vault = new Vault(
       async (line) => {
         calls.push(line);
-        return {
-          ...locked,
-          privacy: line === 'memory-lock-status' ? privacy : { ...privacy, asked: true },
-        };
+        if (line === 'memory-lock-status') return fresh;
+        return line === 'memory-unlock' ? unlocked : automatic;
       },
-      () => {},
+      ({ state }) => states.push(state),
     );
     await vault.poll();
     await vault.run({ action: 'privacy', enabled: true, minutes: 10 });
     await vault.run({ action: 'privacy', enabled: false, minutes: 10 });
-    expect(calls).toEqual(['memory-lock-status', 'memory-privacy {"enabled":true,"minutes":10}']);
+    expect(calls).toEqual(['memory-lock-status']);
+    await vault.run({ action: 'unlock' });
+    expect(calls).toEqual([
+      'memory-lock-status',
+      'memory-privacy {"enabled":false,"minutes":10}',
+      'memory-unlock',
+    ]);
+    expect(states).toEqual(['locked', 'unlocking', 'unlocked']);
+  });
+
+  it.each([
+    { ...fresh, existing: true },
+    { ...fresh, existing: undefined },
+    { ...fresh, privacy: { enabled: true, asked: true, minutes: 10 } },
+    locked,
+    automatic,
+  ])('preserves the existing policy on unlock (%#)', async (status) => {
+    const calls: string[] = [];
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        return line === 'memory-lock-status' ? status : unlocked;
+      },
+      () => {},
+    );
+    await vault.poll();
+    await vault.run({ action: 'unlock' });
+    expect(calls).toEqual(['memory-lock-status', 'memory-unlock']);
+  });
+
+  it('stays locked when the initial policy cannot be saved', async () => {
+    const calls: string[] = [];
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        return line === 'memory-lock-status' ? fresh : { ...fresh, error: 'failed' };
+      },
+      () => {},
+    );
+    await vault.poll();
+    expect(await vault.run({ action: 'unlock' })).toEqual({ ...fresh, error: 'failed' });
+    expect(calls).not.toContain('memory-unlock');
+  });
+
+  it('does not open a new profile if the screen locks during initialization', async () => {
+    const calls: string[] = [];
+    let finish!: (value: VaultStatus) => void;
+    const save = new Promise<VaultStatus>((resolve) => {
+      finish = resolve;
+    });
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        return line.startsWith('memory-privacy ') ? save : fresh;
+      },
+      () => {},
+    );
+    await vault.poll();
+    const opening = vault.run({ action: 'unlock' });
+    await vault.run({ action: 'lock' });
+    finish(automatic);
+    await opening;
+    expect(vault.current).toEqual(fresh);
+    expect(calls).not.toContain('memory-unlock');
   });
 
   it('rejects malformed replies and strips unrecognised fields', () => {

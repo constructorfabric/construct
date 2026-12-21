@@ -1,22 +1,21 @@
-import { Alert, Button, Heading, Spinner, StatusDot, Text } from '@gears-frontx/ui-kit';
+import { Alert, Button, Heading, StatusDot, Text } from '@gears-frontx/ui-kit';
 import { Fingerprint } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
-import type { VaultAction, VaultStatus } from '../vault-protocol';
+import { requiresAuthentication, type VaultStatus } from '../vault-protocol';
 import { App } from './App';
 import { StartingConstruct } from './StartingConstruct';
 import symbol from './components/construct-symbol.png';
 import { ActiveVault } from './VaultSettings';
-import { VaultBackdrop, VaultWelcome } from './VaultWelcome';
+import { VaultBackdrop } from './VaultBackdrop';
 import styles from './vault.module.css';
 
 function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
   const [needsMove, setNeedsMove] = useState(false);
-  const [failure, setFailure] = useState('');
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [password, setPassword] = useState(false);
-  const protectedMemory = status.privacy?.enabled !== false;
+  const protectedMemory = requiresAuthentication(status);
   const unlock = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     void window.constructAgent.getNeedsMove().then(setNeedsMove);
@@ -24,28 +23,13 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
   useEffect(() => {
     if (status.state === 'locked') unlock.current?.focus();
   }, [status.state]);
-  const ask = async (input: VaultAction): Promise<void> => {
+  const ask = async (action: 'unlock' | 'lock'): Promise<void> => {
     setBusy(true);
-    setFailure('');
-    const result = await window.constructAgent.memoryVault(input).catch(() => null);
+    setFailed(false);
+    const result = await window.constructAgent.memoryVault({ action }).catch(() => null);
     setBusy(false);
-    setPassword(false);
-    if (
-      !result ||
-      result.error ||
-      (input.action === 'unlock' && result.state !== 'unlocked') ||
-      (input.action === 'privacy' &&
-        (!result.privacy?.asked || result.privacy.enabled !== input.enabled))
-    ) {
-      setFailure(
-        t(
-          input.action === 'privacy'
-            ? 'Privacy.Failed'
-            : protectedMemory
-              ? 'Vault.UnlockFailed'
-              : 'Vault.OpenFailed',
-        ),
-      );
+    if (!result || result.error || (action === 'unlock' && result.state !== 'unlocked')) {
+      setFailed(true);
     }
   };
   if (status.state === 'error')
@@ -63,38 +47,12 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
                 : 'Vault.UnavailableHint',
           )}
         </Alert>
-        <Button onClick={() => void ask({ action: 'lock' })}>{t('Vault.Retry')}</Button>
+        <Button onClick={() => void ask('lock')}>{t('Vault.Retry')}</Button>
       </>
     );
-  if (status.state === 'unlocking' || status.state === 'locking')
-    return (
-      <>
-        <Spinner label={t(status.state === 'locking' ? 'Vault.Locking' : 'Vault.Unlocking')} />
-        {password && status.state === 'unlocking' && (
-          <Text role="status" tone="muted">
-            {t('Vault.PasswordHint')}
-          </Text>
-        )}
-      </>
-    );
-  if (status.privacy?.asked === false) {
-    return (
-      <VaultWelcome
-        existing={status.existing === true}
-        busy={busy}
-        failure={failure}
-        choose={(enabled) => {
-          // The first protected unlock already requires user presence.
-          // A separate policy confirmation here would ask for two fingerprints.
-          void ask(enabled ? { action: 'unlock' } : { action: 'privacy', enabled, minutes: 10 });
-        }}
-      />
-    );
-  }
-  const message = failure || (!protectedMemory && status.error && t('Vault.OpenFailed'));
-  const alert = message && (
+  const alert = (failed || status.error) && (
     <Alert variant="destructive" role="alert">
-      {message}
+      {t(protectedMemory ? 'Vault.UnlockFailed' : 'Vault.OpenFailed')}
     </Alert>
   );
   return (
@@ -112,7 +70,7 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
         className={styles.unlock}
         icon={protectedMemory ? <Fingerprint /> : undefined}
         disabled={busy}
-        onClick={() => void ask({ action: 'unlock' })}
+        onClick={() => void ask('unlock')}
       >
         {t(protectedMemory ? 'Vault.Unlock' : 'Vault.Open')}
       </Button>
@@ -121,10 +79,7 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
           type="button"
           disabled={busy}
           className={styles.link}
-          onClick={() => {
-            setPassword(true);
-            void ask({ action: 'unlock' });
-          }}
+          onClick={() => void ask('unlock')}
         >
           {t('Vault.Password')}
         </button>
@@ -142,13 +97,7 @@ export function VaultGate(): ReactNode {
       if (next?.state === 'unlocked' || next?.state === 'locking') canAutoOpen = false;
       // Consume the automatic open before rendering a manual Open button.
       // An explicit lock or a failed attempt must never trigger another try.
-      if (
-        canAutoOpen &&
-        next?.state === 'locked' &&
-        next.privacy?.asked &&
-        !next.privacy.enabled &&
-        !next.error
-      ) {
+      if (canAutoOpen && next?.state === 'locked' && !requiresAuthentication(next) && !next.error) {
         canAutoOpen = false;
         setStatus({ state: 'starting' });
         void window.constructAgent
@@ -178,7 +127,8 @@ export function VaultGate(): ReactNode {
   if (
     status === undefined ||
     status?.state === 'starting' ||
-    (status?.state === 'unlocking' && status.privacy?.enabled === false)
+    status?.state === 'unlocking' ||
+    status?.state === 'locking'
   )
     return <StartingConstruct />;
   if (status === null) return <App />;
@@ -189,15 +139,14 @@ export function VaultGate(): ReactNode {
       </ActiveVault.Provider>
     );
   }
-  const welcome = status.state === 'locked' && status.privacy?.asked === false;
   return (
     <main className={styles.shell}>
       <VaultBackdrop />
-      <div className={welcome ? undefined : styles.center}>
+      <div className={styles.center}>
         <section className={styles.prompt}>
           <GateContent status={status} />
         </section>
-        {status.state === 'locked' && !welcome && status.privacy?.enabled !== false && (
+        {status.state === 'locked' && requiresAuthentication(status) && (
           <div className={styles.foot}>
             <StatusDot tone="success" label={t('Vault.AgentRunning')} />
           </div>

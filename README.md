@@ -85,8 +85,8 @@ The window follows the light or dark theme of your system.
 
 ## Encrypted memory on Apple Silicon Macs
 
-On first launch, **Keep your memory private** offers to turn on Touch ID. Choose **Turn on Touch ID**
-to require a fingerprint or your Mac password. Choose **Not now** to open memory without a prompt.
+New installations open without an authentication prompt. To require a fingerprint or your Mac
+password, turn on **Require Touch ID** in **Settings → Privacy**.
 If your memory is already protected, macOS asks you to confirm before turning off the lock.
 **Anyone using your signed-in Mac account can open your memory when the lock is off.** Disk encryption
 stays on in either case.

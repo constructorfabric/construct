@@ -25,9 +25,10 @@ The owner-only `memory-<disk UUID>.key` file beside the disk contains the encryp
 Secure Enclave representation and a public key. Protected unlocks require a fresh user-presence
 check even with a copy of this file. Keep the file and disk together.
 
-**Turn on Touch ID** asks for user presence through macOS. A fresh authentication opens the whole
-profile. The user can choose the Mac password option in the same system dialog. Choosing **Not now**
-on first use allows automatic opening. Anyone using that signed-in account can then open the profile.
+On first launch, Construct enables automatic opening only when the agent confirms there is no
+profile and no saved preference. Anyone using that signed-in account can then open the profile.
+Turn on **Settings → Privacy → Require Touch ID** to require authentication. A fingerprint or the
+Mac password in the system dialog opens the whole profile.
 Changing protection on an existing profile requires authentication. The login Keychain stores a
 device-bound wrapping credential and sealed disk password for automatic opening. Turning protection
 back on replaces this record. It cannot revoke earlier copies in backups. Login Keychain operations
@@ -36,8 +37,8 @@ authentication. An unavailable Keychain can also prevent changing the setting.
 
 Each new profile gets a private `profile-id` file before its first key or preference is saved.
 The ID selects the profile’s Keychain entry. A clean installation at the same path cannot inherit
-a previous “Not now” choice. Keep this file with the disk when backing up the profile. Existing
-disks created before profile IDs continue to use their original path-based preference.
+a previous profile’s automatic opening policy. Back up this file with the disk. Existing disks
+created before profile IDs continue to use their original path-based preference.
 
 ## Session lifetime
 

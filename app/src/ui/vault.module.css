@@ -50,43 +50,8 @@
   margin-top: 23vh;
 }
 
-.welcome.welcome {
-  width: min(26rem, 100vw - 2rem);
-  max-width: 26rem;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-4);
-  text-align: center;
-}
-
-.welcome.welcome > * {
-  padding: 0;
-}
-
-.welcome :is(h2, p),
 .prompt :is(h1, p) {
   margin: 0;
-}
-
-.fingerprint {
-  display: grid;
-  place-items: center;
-  width: 3.5rem;
-  height: 3.5rem;
-  margin-bottom: var(--space-2);
-  border-radius: 50%;
-  background: color-mix(in oklab, #ff375f 10%, var(--card));
-  color: #ff375f;
-}
-
-.actions {
-  display: flex;
-  align-self: stretch;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
 }
 
 .center {

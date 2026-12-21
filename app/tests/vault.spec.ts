@@ -149,8 +149,9 @@ async function exerciseClose(mode: 'reopen' | 'quit' | 'failure'): Promise<void>
 
 test('one unlock opens both groups and switching in Memory never reauthenticates', () =>
   exercise('protected'));
-test('Not now opens an empty install without the lock controls', () => exercise('fresh'));
-test('an existing encrypted profile keeps protection when opt-out is cancelled', () =>
+test('a new profile goes straight to onboarding and can enable Touch ID in Settings', () =>
+  exercise('fresh'));
+test('an existing encrypted profile without a saved preference requires authentication', () =>
   exercise('upgrade'));
 
 async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> {
@@ -160,17 +161,19 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
   const calls: string[] = [];
   let state: VaultStatus = {
     state: 'locked',
-    existing: mode === 'upgrade',
-    privacy: { enabled: true, asked: false, minutes: 10 },
+    existing: mode !== 'fresh',
+    privacy: { enabled: true, asked: mode === 'protected', minutes: 10 },
   };
-  let deny = mode !== 'fresh';
+  let deny = mode === 'protected';
+  const locking = gate();
   const startup = gate();
   const opening = gate();
   const settings = gate();
   const control = await listen(path.join(sockets, 'vault.sock'), async (line) => {
     if (mode === 'fresh' && line === 'memory-lock-status') await startup.promise;
-    if (mode === 'fresh' && line === 'memory-unlock') await opening.promise;
     calls.push(line);
+    if (line === 'memory-unlock') await opening.promise;
+    if (mode === 'protected' && line === 'memory-lock') await locking.promise;
     if (deny && (line === 'memory-unlock' || line.startsWith('memory-privacy '))) {
       deny = false;
       return JSON.stringify({ ...state, error: 'Cancelled' });
@@ -224,21 +227,18 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     try {
       const violations = await recordPolicyViolations(app);
       const page = await app.firstWindow();
-      const welcome = page.getByRole('dialog', { name: 'Keep your memory private' });
       const starting = page.getByRole('status', { name: 'Starting Construct…' });
+      const unlock = page.locator('#unlock-construct');
+      host.announce();
       if (mode === 'fresh') {
         await expect(starting).toBeVisible();
         await expect(page.getByRole('alert')).toHaveCount(0);
         startup.release();
-      }
-      await expect(welcome).toBeVisible();
-      host.announce();
-      expect(reads).toEqual([]);
-      if (mode === 'fresh') {
-        await welcome.getByRole('button', { name: 'Not now' }).click();
+        await expect.poll(() => calls.includes('memory-unlock')).toBe(true);
         await expect(starting).toBeVisible();
-        await expect(page.getByText('Unlocking memory…')).toHaveCount(0);
-        await expect(page.locator('#unlock-construct')).toHaveCount(0);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(unlock).toHaveCount(0);
+        expect(reads).toEqual([]);
         opening.release();
         await expect.poll(() => reads.includes('settings-get')).toBe(true);
         await expect(starting).toBeVisible();
@@ -259,22 +259,37 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
           'memory-privacy {"enabled":false,"minutes":10}',
           'memory-unlock',
         ]);
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        await page.getByRole('tab', { name: 'Privacy' }).click();
+        const toggle = page.getByRole('switch', { name: 'Require Touch ID' });
+        await expect(toggle).not.toBeChecked();
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await expect(page.locator('#memory-lock')).toBeVisible();
+        expect(calls.filter((line) => line.startsWith('memory-privacy '))).toEqual([
+          'memory-privacy {"enabled":false,"minutes":10}',
+          'memory-privacy {"enabled":true,"minutes":10}',
+        ]);
         return;
       }
+      await expect(page.getByRole('heading', { name: 'Construct is locked' })).toBeVisible();
+      expect(calls.filter((line) => line !== 'memory-lock-status')).toEqual([]);
+      expect(reads).toEqual([]);
+      await unlock.click();
+      await expect(starting).toBeVisible();
+      await expect(page.getByText(/Unlocking memory/)).toHaveCount(0);
+      opening.release();
       if (mode === 'upgrade') {
-        await expect(welcome.getByText(/already locks your memory/)).toBeVisible();
-        await welcome.getByRole('button', { name: 'Not now' }).click();
-        await expect(welcome.getByRole('alert')).toBeVisible();
-        expect(reads).toEqual([]);
-        await welcome.getByRole('button', { name: 'Turn on Touch ID' }).click();
         await page.locator('#memory-lock').click();
         await expect(page.getByRole('heading', { name: 'Construct is locked' })).toBeVisible();
-        await expect(welcome).toHaveCount(0);
+        expect(calls.filter((line) => line !== 'memory-lock-status')).toEqual([
+          'memory-unlock',
+          'memory-lock',
+        ]);
         return;
       }
-      await welcome.getByRole('button', { name: 'Turn on Touch ID' }).click();
-      await expect(welcome.getByRole('alert')).toBeVisible();
-      await welcome.getByRole('button', { name: 'Turn on Touch ID' }).click();
+      await expect(page.getByRole('alert')).toContainText('Couldn’t unlock Construct');
+      await unlock.click();
       await page.locator('label#onboarding-start-yes').click();
       await page.locator('#onboarding-start-continue').click();
       await page.locator('label#consent-codex').click();
@@ -306,6 +321,9 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
       await idle.selectOption('5');
       await expect.poll(() => state.privacy?.minutes).toBe(5);
       await page.locator('#privacy-now').click();
+      await expect(starting).toBeVisible();
+      await expect(page.getByText(/Locking memory/)).toHaveCount(0);
+      locking.release();
       await expect(page.getByRole('heading', { name: 'Construct is locked' })).toBeVisible();
       await expect(page.locator('#sidebar')).toHaveCount(0);
       await expect(page.getByText('Use Touch ID or your Mac password to continue.')).toBeVisible();
@@ -368,13 +386,14 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
       await expect(page.locator('#memory-lock')).toBeVisible();
       expect(violations()).toEqual([]);
     } finally {
+      startup.release();
+      opening.release();
+      locking.release();
+      settings.release();
       await app.close();
     }
     expect(state.state).toBe('locked');
   } finally {
-    startup.release();
-    opening.release();
-    settings.release();
     await host.stop();
     control.close();
     worker.close();

@@ -129,7 +129,7 @@ def policy(helper, cwd, root, action="status", refused=False):
 
 
 def first_choice(temp, agent, helper):
-    # "Not now" can be chosen on an empty installation without a fingerprint.
+    # An empty installation can enable automatic opening without a fingerprint.
     for name in ("home", "run", "data"):
         (temp / name).mkdir(parents=True)
     env = dict(HOME=str(temp / "home"), TMPDIR=str(temp / "run"), XDG_DATA_HOME=str(temp / "data"),
@@ -140,13 +140,14 @@ def first_choice(temp, agent, helper):
     try:
         wait_for(control.exists, "No first-run socket")
         initial = request(control, "memory-lock-status")
+        assert initial["state"] == "locked" and initial["existing"] is False, initial
         assert initial["privacy"] == {"enabled": True, "asked": False, "minutes": 10}, initial
         denied = change_privacy(control, True)
         assert denied.get("error") and not denied["privacy"]["asked"], denied
         off = change_privacy(control, False)
         assert off["privacy"] == {"enabled": False, "asked": True, "minutes": 10}, off
         assert request(control, "memory-lock-status")["privacy"] == off["privacy"]
-        print("First-run authorization cancellation and Not now passed", flush=True)
+        print("First-run authorization cancellation and automatic opening passed", flush=True)
     finally:
         proc.terminate()
         proc.wait(timeout=45)

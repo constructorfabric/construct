@@ -13,6 +13,16 @@ export interface VaultStatus {
   readonly existing?: boolean;
   readonly error?: string;
 }
+
+// An unset preference alone doesn't prove the profile is new.
+export function isFreshProfile(status: VaultStatus): boolean {
+  return status.state === 'locked' && status.privacy?.asked === false && status.existing === false;
+}
+
+export function requiresAuthentication(status: VaultStatus): boolean {
+  return status.privacy?.enabled !== false && !isFreshProfile(status);
+}
+
 export type VaultAction =
   | { action: 'status' | 'lock' | 'unlock' }
   | { action: 'privacy'; enabled: boolean; minutes: number };
