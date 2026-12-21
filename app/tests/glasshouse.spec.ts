@@ -120,7 +120,7 @@ test('an address typed with or without a scheme opens, and the bar follows redir
   await go(page, `${site.url}/redirect`);
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
 
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(addressBar(page)).toHaveValue(`${site.url}/third`);
   await page.getByRole('button', { name: 'Forward' }).click();
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
@@ -379,13 +379,13 @@ test('Back and Forward after a failed load clear the error and show the page', a
 
   await go(page, `https://127.0.0.1:${await closedPort()}/`);
   await expect(problem).toBeVisible();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(problem).toBeHidden();
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
 
   await page.getByRole('button', { name: 'Forward' }).click();
   await expect(problem).toBeVisible();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(problem).toBeHidden();
 });
 
