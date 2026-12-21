@@ -23,7 +23,8 @@ final class DesignShotsTests: XCTestCase {
         tour("dark")
     }
 
-    /// The Settings list and the pages below it, in both themes: the list, Model, Status and Appearance.
+    /// The Settings list and the pages below it, in both themes: the list, Model, Status, Appearance, and the feedback
+    /// sheet Send feedback opens.
     func testSettingsForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
             throw XCTSkip("Only the screenshot run.")
@@ -39,6 +40,13 @@ final class DesignShotsTests: XCTestCase {
             back()
             XCTAssertTrue(app.descendants(matching: .any)["settings-footer"].waitForExistence(timeout: 20))
             shot(theme, "5-settings")
+            app.swipeUp()
+            shot(theme, "5-settings-help")
+            open("open-feedback")
+            XCTAssertTrue(app.textFields["feedback-text"].waitForExistence(timeout: 20))
+            shot(theme, "5-settings-feedback")
+            open("feedback-close")
+            app.swipeDown()
             open("open-model")
             shot(theme, "5-settings-model")
             back()

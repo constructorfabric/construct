@@ -4,6 +4,9 @@ import UIKit
 extension Notification.Name {
     /// Posted when the person shakes the phone, by whichever window the shake reached.
     static let constructShaken = Notification.Name("ConstructShaken")
+    /// Posted when the person asks for the feedback sheet from Settings; it opens as a shake would, over the window
+    /// the post names, or the active one.
+    static let constructFeedbackAsked = Notification.Name("ConstructFeedbackAsked")
 }
 
 /// A shake reaches the window when nothing before it in the responder chain takes it, so the window reports it once
@@ -37,6 +40,9 @@ struct FeedbackOnShake: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .constructShaken)) { shake in
                 openFeedback(from: shake.object as? UIWindow)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .constructFeedbackAsked)) { asked in
+                openFeedback(from: asked.object as? UIWindow)
+            }
             #if DEBUG && targetEnvironment(simulator)
             .task {
                 // The screenshot run cannot shake a Simulator, so it asks for the shake at launch.
@@ -65,7 +71,7 @@ extension FeedbackOnShake {
 }
 
 extension View {
-    /// A shake opens the feedback sheet, on every page but Glasshouse.
+    /// A shake, or Send feedback in Settings, opens the feedback sheet, on every page but Glasshouse.
     func feedbackOnShake(page: Page, sender: @escaping () -> FeedbackSender) -> some View {
         modifier(FeedbackOnShake(page: page, sender: sender))
     }

@@ -143,6 +143,7 @@ import {
   FEEDBACK_MARKED_UP_CHANNEL,
   FEEDBACK_MARKUP_CHANNEL,
   FEEDBACK_MARKUP_END_CHANNEL,
+  FEEDBACK_OPEN_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
 } from './feedback-protocol';
@@ -180,6 +181,7 @@ const api: ConstructAgentApi = {
   listPhones: (after: string | null) =>
     ipcRenderer.invoke(PHONE_LIST_CHANNEL, after) as Promise<PhonesResult>,
   unpairPhone: (id) => ipcRenderer.invoke(PHONE_UNPAIR_CHANNEL, id) as Promise<PhoneActionResult>,
+  openFeedback: () => ipcRenderer.invoke(FEEDBACK_OPEN_CHANNEL) as Promise<void>,
   sendFeedback: (input) =>
     ipcRenderer.invoke(FEEDBACK_SEND_CHANNEL, input) as Promise<FeedbackResult>,
   getFeedbackPicture: () =>

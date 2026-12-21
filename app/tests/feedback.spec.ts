@@ -151,8 +151,17 @@ const canvasSize = (window: Page): Promise<(number | undefined)[]> =>
 const itemEnabled = (app: ElectronApplication): Promise<boolean | undefined> =>
   app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.enabled);
 
-/** Opens the feedback window from the menu. A web view is a page to Playwright too, so the window is the page with the form. */
-async function openFeedback(app: ElectronApplication): Promise<Page> {
+/**
+ * Opens the feedback window, from the menu unless `ask` opens it another way. A web view is a page
+ * to Playwright too, so the window is the page with the form.
+ */
+async function openFeedback(
+  app: ElectronApplication,
+  ask: () => Promise<void> = () =>
+    app.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.click();
+    }),
+): Promise<Page> {
   const heading = (page: Page) => page.getByRole('heading', { name: 'Send Feedback' });
   const opened = new Promise<Page>((resolve) => {
     app.on('window', (page) => {
@@ -164,9 +173,7 @@ async function openFeedback(app: ElectronApplication): Promise<Page> {
         .catch(() => undefined);
     });
   });
-  await app.evaluate(({ Menu }) => {
-    Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.click();
-  });
+  await ask();
   return opened;
 }
 
@@ -649,6 +656,28 @@ test.describe('send feedback from the menu bar', () => {
       await expect(window.getByLabel('Your feedback')).toHaveValue('It is slow.');
     } finally {
       await app.close();
+    }
+  });
+
+  test('Send feedback at the bottom of the sidebar opens the same window, and is not there on the Glasshouse page', async () => {
+    const service = await fakeService();
+    const { app, page } = await launch(service.address, cleanup);
+    try {
+      const item = page.locator('#sidebar-feedback');
+      await expect(item).toHaveAccessibleName('Send feedback');
+      await screenshotBothThemes(page, 'sidebar-send-feedback');
+      const window = await openFeedback(app, () => item.click());
+      await window.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect.poll(() => app.windows().length).toBe(1);
+
+      await page.getByRole('button', { name: 'Glasshouse', exact: true }).click();
+      await expect(item).toHaveCount(0);
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await expect(item).toHaveText('Send feedback');
+      await screenshotBothThemes(page, 'sidebar-send-feedback-open');
+    } finally {
+      await app.close();
+      await service.close();
     }
   });
 

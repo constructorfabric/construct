@@ -153,7 +153,7 @@ test('opens any site by its address, with Back, Forward and Reload, and names ne
   await expect(addressBar(page)).toHaveValue(`${site.url}/third`);
   await expect.poll(() => paths(site)).toContain('/third');
 
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(addressBar(page)).toHaveValue(`${site.url}/`);
   await page.getByRole('button', { name: 'Forward' }).click();
   await expect(addressBar(page)).toHaveValue(`${site.url}/third`);
