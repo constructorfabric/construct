@@ -60,7 +60,8 @@ class Feedback(
  * lifetime, never closing it, because [http] holds the engine and its connection pools. [create] is the way in from
  * Swift too, which cannot build a Ktor client.
  *
- * Limits, counted as the service counts them, in Unicode characters and bytes: the text is not blank, has no null
+ * Limits, counted as the service counts them, in Unicode characters and bytes: the text is not blank unless the
+ * feedback is a like or a dislike (then an empty text is sent as it is), has no null
  * character and is at most 10000 characters; a screenshot is a PNG of at most 10 MiB; an email looks like an address.
  * A feedback that breaks one comes back as [Outcome.Failed] and nothing is sent. The name, the app's version, the
  * system and the page are cut to 200 characters without splitting one; a blank one is left out.
@@ -107,7 +108,7 @@ class FeedbackClient(
 
     private fun refusal(feedback: Feedback): String? =
         when {
-            feedback.text.isBlank() -> "the text is empty"
+            feedback.text.isBlank() && feedback.liked == null -> "the text is empty"
             feedback.text.countCharacters() > MAX_TEXT_CHARS -> "the text is too long"
             feedback.text.contains('\u0000') -> "the text has a null character"
             feedback.email != null && !looksLikeEmail(feedback.email) -> "the email is not an address"

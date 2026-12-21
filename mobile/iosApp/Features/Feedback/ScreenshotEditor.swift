@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The screenshot editor of the feedback window, as the desktop one: drag to draw a red box (Highlight), paint over a
-/// detail to hide it (Marker), or drag the frame's edges and corners in to keep part of the screenshot (Crop). Undo
-/// takes the last mark back and Clear all of them; Cancel leaves the marks as they were, Done keeps the new ones.
+/// detail to hide it (Marker), or drag the frame's edges and corners in to keep part of the screenshot (Crop). Two
+/// fingers pinch to zoom up to 400% and move the zoomed screenshot; the zoom button goes back to 100%. Undo takes the
+/// last mark back and Clear all of them; Cancel leaves the marks as they were, Done keeps the new ones.
 struct ScreenshotEditor: View {
     enum Tool: String, CaseIterable {
         case highlight, marker, crop
@@ -30,7 +31,9 @@ struct ScreenshotEditor: View {
     @State private var marks: [ScreenshotMark]
     @State private var tool = Tool.highlight
     @State private var drawing = false
+    @State private var start = CGPoint.zero
     @State private var cropDrag: CropDrag?
+    @State private var zoom = ScreenshotZoom()
 
     init(screenshot: UIImage, marks: [ScreenshotMark], finish: @escaping ([ScreenshotMark]?) -> Void) {
         self.screenshot = screenshot
@@ -46,6 +49,11 @@ struct ScreenshotEditor: View {
                     .foregroundColor(ConstructTheme.color(.foreground))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                Button(zoom.percent) { zoom = ScreenshotZoom() }
+                    .buttonStyle(FeedbackButtonStyle(kind: .ghost))
+                    .disabled(!zoom.zoomed)
+                    .accessibilityLabel("Zoom \(zoom.percent), fit the screenshot")
+                    .accessibilityIdentifier("editor-zoom")
                 Button {
                     _ = marks.popLast()
                 } label: {
@@ -73,20 +81,28 @@ struct ScreenshotEditor: View {
         }
     }
 
-    /// The screenshot at `size`, the marks over it, and the surface that takes the drags.
+    /// The screenshot at `size`, zoomed and moved, the marks over it, and the surface that takes the touches.
     private func sheet(_ size: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            Image(uiImage: screenshot)
-                .resizable()
-                .frame(width: size.width, height: size.height)
-            Canvas(renderer: paint)
-                .frame(width: size.width, height: size.height)
-                .allowsHitTesting(false)
-            Color.clear
-                .frame(width: size.width, height: size.height)
-                .contentShape(Rectangle())
-                .gesture(drag(in: size))
+            ZStack(alignment: .topLeading) {
+                Image(uiImage: screenshot)
+                    .resizable()
+                    .frame(width: size.width, height: size.height)
+                Canvas(renderer: paint)
+                    .frame(width: size.width, height: size.height)
+            }
+            .scaleEffect(zoom.scale)
+            .offset(zoom.offset)
+            .allowsHitTesting(false)
+            EditorTouchSurface(
+                stroke: { touch(touch: $0, size: size) },
+                pinch: { factor, anchor in zoom = zoom.pinched(by: factor, at: anchor, in: size) },
+                pan: { moved in zoom = zoom.panned(by: moved, in: size) }
+            )
+            .frame(width: size.width, height: size.height)
         }
+        .frame(width: size.width, height: size.height)
+        .clipped()
         .overlay(Rectangle().stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke))
         .frame(width: size.width, height: size.height)
         .accessibilityElement()
@@ -138,31 +154,42 @@ struct ScreenshotEditor: View {
         }
     }
 
-    private func drag(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                let point = Self.unit(value.location, in: size)
-                if tool == .crop {
-                    moveCrop(start: Self.unit(value.startLocation, in: size), to: point, size: size)
-                } else if drawing, let last = marks.indices.last {
-                    marks[last] = Self.grow(marks[last], start: Self.unit(value.startLocation, in: size), to: point)
-                } else {
-                    drawing = true
-                    marks.append(tool == .marker ? .marker([point]) : .highlight(CGRect(origin: point, size: .zero)))
-                }
+    /// Draws with one finger, or moves the crop's frame; a pinch or a pan that cancels the touch takes back the mark
+    /// it started.
+    private func touch(touch: EditorStroke, size: CGSize) {
+        switch touch {
+        case let .began(location):
+            start = zoom.unit(of: location, in: size)
+            if tool == .crop {
+                moveCrop(start: start, to: start, size: size)
+            } else {
+                drawing = true
+                marks.append(tool == .marker ? .marker([start]) : .highlight(CGRect(origin: start, size: .zero)))
             }
-            .onEnded { _ in
-                if drawing, let last = marks.last, last.tooSmall { marks.removeLast() }
-                drawing = false
-                cropDrag = nil
+        case let .moved(location):
+            let point = zoom.unit(of: location, in: size)
+            if tool == .crop {
+                moveCrop(start: start, to: point, size: size)
+            } else if drawing, let last = marks.indices.last {
+                marks[last] = Self.grow(marks[last], start: start, to: point)
             }
+        case .ended:
+            if drawing, let last = marks.last, last.tooSmall { marks.removeLast() }
+            drawing = false
+            cropDrag = nil
+        case .cancelled:
+            if drawing { marks.removeLast() }
+            drawing = false
+            cropDrag = nil
+        }
     }
 
-    /// Moves the crop's edge or corner the drag started on, each side stopping 5% before the opposite one.
+    /// Moves the crop's edge or corner the touch started on, each side stopping 5% before the opposite one.
     private func moveCrop(start: CGPoint, to point: CGPoint, size: CGSize) {
         guard let index = marks.lastIndex(where: \.isCrop), case let .crop(box) = marks[index] else { return }
         if cropDrag == nil {
-            guard let side = CropDrag.side(near: start, of: box, in: size) else { return }
+            let seen = CGSize(width: size.width * zoom.scale, height: size.height * zoom.scale)
+            guard let side = CropDrag.side(near: start, of: box, in: seen) else { return }
             cropDrag = CropDrag(side: side, box: box)
         }
         guard let drag = cropDrag else { return }
@@ -180,11 +207,6 @@ struct ScreenshotEditor: View {
         case .crop:
             mark
         }
-    }
-
-    /// A point of the view as a point of the screenshot, 0 to 1 across and down.
-    static func unit(_ point: CGPoint, in size: CGSize) -> CGPoint {
-        CGPoint(x: min(1, max(0, point.x / max(size.width, 1))), y: min(1, max(0, point.y / max(size.height, 1))))
     }
 
     /// The size the screenshot takes in `space`, whole and with its own proportions.

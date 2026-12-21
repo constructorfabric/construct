@@ -88,8 +88,8 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
-    /// The editor of the feedback screenshot, in both themes: a highlight box and a marker stroke drawn, a crop being
-    /// made, and the window after Done with the marked screenshot in its row.
+    /// The editor of the feedback screenshot, in both themes: a highlight box and a marker stroke drawn, a stroke drawn
+    /// while zoomed in, a crop being made, and the window after Done with the marked screenshot in its row.
     func testFeedbackEditorForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
             throw XCTSkip("Only the screenshot run.")
@@ -110,13 +110,18 @@ final class DesignShotsTests: XCTestCase {
             app.buttons["editor-marker"].tap()
             spot(0.2, 0.5).press(forDuration: 0.1, thenDragTo: spot(0.8, 0.52))
             shot(theme, "6-feedback-editor")
+            canvas.pinch(withScale: 2, velocity: 1)
+            XCTAssertNotEqual(app.buttons["editor-zoom"].label, "Zoom 100%, fit the screenshot")
+            spot(0.4, 0.7).press(forDuration: 0.1, thenDragTo: spot(0.6, 0.75))
+            shot(theme, "6-feedback-editor-zoomed")
+            app.buttons["editor-zoom"].tap()
             app.buttons["editor-crop"].tap()
-            spot(1, 1).press(forDuration: 0.1, thenDragTo: spot(0.9, 0.75))
+            spot(0.98, 0.99).press(forDuration: 0.1, thenDragTo: spot(0.9, 0.75))
             shot(theme, "6-feedback-editor-crop")
             app.buttons["editor-done"].tap()
             let summary = app.staticTexts["feedback-screenshot-summary"]
             XCTAssertTrue(summary.waitForExistence(timeout: 10))
-            XCTAssertTrue(summary.label.hasPrefix("2 marks added, cropped."), summary.label)
+            XCTAssertTrue(summary.label.hasPrefix("3 marks added, cropped."), summary.label)
             shot(theme, "6-feedback-marked")
             app.terminate()
         }

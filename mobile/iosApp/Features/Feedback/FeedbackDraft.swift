@@ -186,10 +186,10 @@ final class FeedbackDraft: ObservableObject {
     /// Whether the email field holds an address, as the shared client checks it.
     var emailIsAddress: Bool { FeedbackClientKt.looksLikeEmail(email: email) }
 
-    /// The service takes no feedback without a text, so a like or dislike goes with one; a person who may be
-    /// contacted gives an address.
+    /// A text, a like or a dislike is enough to send; a person who may be contacted gives an address.
     var canSend: Bool {
-        !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!contact || emailIsAddress)
+        let said = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || liked != nil
+        return !sending && said && (!contact || emailIsAddress)
     }
 
     /// Leaves the screenshot out, and its marks with it.

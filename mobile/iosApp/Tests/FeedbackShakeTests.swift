@@ -179,17 +179,25 @@ final class FeedbackDraftTests: XCTestCase {
         XCTAssertEqual(FeedbackIosKt.screenshotBytes(data: Data()).size, 0)
     }
 
-    func testNothingIsSentWithoutATextAndALikeIsNotEnough() {
-        let model = FeedbackDraft(sender: Recorder(), screenshot: nil, context: context, keeper: keeper)
+    func testATextOrALikeOrADislikeIsEnoughToSend() async {
+        let recorder = Recorder()
+        let model = FeedbackDraft(sender: recorder, screenshot: nil, context: context, keeper: keeper)
         XCTAssertFalse(model.canSend)
         model.text = "  \n "
         XCTAssertFalse(model.canSend)
         model.choose(false)
+        XCTAssertTrue(model.canSend, "a dislike alone is enough")
+        model.choose(false)
+        XCTAssertNil(model.liked)
         XCTAssertFalse(model.canSend)
         model.text = "Too dim"
         XCTAssertTrue(model.canSend)
-        model.choose(false)
-        XCTAssertNil(model.liked)
+
+        let liked = FeedbackDraft(sender: recorder, screenshot: nil, context: context, keeper: keeper)
+        liked.choose(true)
+        await liked.send()
+        XCTAssertEqual(recorder.sent?.text, "")
+        XCTAssertEqual(recorder.sent?.liked, true)
     }
 
     func testTheReasonTheSheetShowsIsOneLineThePersonCanActOn() {
@@ -364,9 +372,28 @@ final class FeedbackDraftTests: XCTestCase {
             ScreenshotEditor.grow(.marker([start]), start: start, to: CGPoint(x: 0.7, y: 0.6)),
             .marker([start, CGPoint(x: 0.7, y: 0.6)])
         )
-        XCTAssertEqual(ScreenshotEditor.unit(CGPoint(x: -5, y: 150), in: CGSize(width: 100, height: 100)),
+        XCTAssertEqual(ScreenshotZoom().unit(of: CGPoint(x: -5, y: 150), in: CGSize(width: 100, height: 100)),
                        CGPoint(x: 0, y: 1))
         let fitted = ScreenshotEditor.fit(CGSize(width: 1206, height: 2622), in: CGSize(width: 300, height: 300))
         XCTAssertEqual(fitted.height, 300, accuracy: 0.001)
+    }
+
+    func testAPinchZoomsAboutTheFingersFrom100To400PercentAndKeepsTheScreenshotInView() {
+        let size = CGSize(width: 200, height: 400)
+        let corner = CGPoint(x: 50, y: 100)
+        let zoom = ScreenshotZoom().pinched(by: 2, at: corner, in: size)
+        XCTAssertEqual(zoom.scale, 2)
+        XCTAssertEqual(zoom.percent, "200%")
+        let under = zoom.unit(of: corner, in: size)
+        XCTAssertEqual(under.x, 0.25, accuracy: 0.0001, "the point under the fingers stays under them")
+        XCTAssertEqual(under.y, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(zoom.pinched(by: 10, at: corner, in: size).scale, ScreenshotZoom.most)
+        XCTAssertEqual(zoom.pinched(by: 0.1, at: corner, in: size), ScreenshotZoom())
+
+        let far = zoom.panned(by: CGSize(width: 1_000, height: -1_000), in: size)
+        XCTAssertEqual(far.offset, CGSize(width: 100, height: -200), "it stops where the screenshot's edge is")
+        XCTAssertEqual(far.unit(of: .zero, in: size), CGPoint(x: 0, y: 0.5))
+        XCTAssertEqual(ScreenshotZoom().panned(by: CGSize(width: 30, height: 30), in: size).offset, .zero,
+                       "at 100% there is nothing to move")
     }
 }

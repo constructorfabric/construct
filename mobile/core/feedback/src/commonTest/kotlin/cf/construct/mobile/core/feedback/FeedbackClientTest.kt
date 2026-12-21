@@ -75,6 +75,21 @@ class FeedbackClientTest {
         }
 
     @Test
+    fun aLikeOrADislikeIsSentWithAnEmptyTextAndNothingIsSentWithNeither() =
+        runTest {
+            val (liked, sentLike) = sendWith(Feedback("", liked = true))
+            assertEquals(Outcome.Ok(Unit), liked)
+            assertEquals("", sentLike!!.body["text"]!!.jsonPrimitive.content)
+            assertTrue(sentLike.body["liked"]!!.jsonPrimitive.boolean)
+            val (disliked, sentDislike) = sendWith(Feedback(" ", liked = false))
+            assertEquals(Outcome.Ok(Unit), disliked)
+            assertFalse(sentDislike!!.body["liked"]!!.jsonPrimitive.boolean)
+            val (neither, sentNeither) = sendWith(Feedback(" "))
+            assertEquals(Outcome.Failed("the text is empty"), neither)
+            assertNull(sentNeither)
+        }
+
+    @Test
     fun postsTheContactAndWhereTheFeedbackWasWritten() =
         runTest {
             val (outcome, sent) =
