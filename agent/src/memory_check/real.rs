@@ -13,7 +13,6 @@
 //! of a case, of the memory or of a model answer is logged.
 
 use std::ffi::OsString;
-use std::io::Write as _;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,11 +22,9 @@ use std::time::{Duration, Instant};
 
 use chat_core::model::{ANSWER_LIMIT, Target, read_capped};
 use serde_json::{Value, json};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use super::judge::{self, Held};
-use super::{Case, Fact, Judging, Session, Sessions, Tokens};
+use super::{Case, Fact, Judging, Session, Sessions, Step, Tokens, log};
 use crate::activity::label;
 use crate::claude_code::{CHECK_CONFIG_DIR_VAR, CHECK_TOKEN_VAR};
 use crate::claude_model::ClaudeModel;
@@ -248,6 +245,8 @@ struct Live {
     root: PathBuf,
     child: Child,
     sent: u64,
+    /// The log of the session, started with its first step.
+    log: Option<log::Log>,
 }
 
 /// A fixed text for a run that cannot go on.
@@ -295,6 +294,7 @@ impl Live {
             root,
             child,
             sent: 0,
+            log: None,
         };
         live.wait("the socket", Duration::from_secs(60), |_| true)?;
         // Nothing is collected before the person answers the first-start question.
@@ -350,8 +350,36 @@ impl Live {
         Err(format!("timed out waiting for {what}"))
     }
 
-    fn log(&self) -> PathBuf {
-        self.root.join("home/.claude/projects/p/check.jsonl")
+    /// Writes `turns` to the log of the session, one turn at a time, and waits until the host
+    /// has taken the prompts among them.
+    fn play(
+        &mut self,
+        format: log::Format,
+        folder: &str,
+        turns: &[log::Turn],
+    ) -> Result<(), String> {
+        let io = |e: std::io::Error| e.kind().to_string();
+        let home = self.root.join("home");
+        let session = self
+            .log
+            .get_or_insert_with(|| log::Log::new(format, folder, "check"));
+        for turn in turns {
+            session
+                .append(&home, std::slice::from_ref(turn))
+                .map_err(io)?;
+            if matches!(turn, log::Turn::User { .. }) {
+                // The prompts of one session that wait together go to the host in one call; one
+                // message at a time keeps the unit of extraction as the app has it.
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        self.sent += log::prompts(turns).len() as u64;
+        let total = self.sent;
+        self.wait("the prompts", Duration::from_mins(15), |s| {
+            let live = &s["facts"]["live"];
+            let taken = live["sent"].as_u64().unwrap_or(0) + live["failed"].as_u64().unwrap_or(0);
+            live["queued"] == 0 && taken >= total
+        })
     }
 
     fn postmaster_pid(&self) -> Option<u32> {
@@ -406,34 +434,13 @@ impl Session for Live {
     }
 
     fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String> {
-        let path = self.log();
-        let io = |e: std::io::Error| e.kind().to_string();
-        std::fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(io)?;
-        let mut log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(io)?;
-        for message in messages {
-            let now = OffsetDateTime::now_utc()
-                .format(&Rfc3339)
-                .map_err(|_| "no time".to_owned())?;
-            let line = json!({
-                "type": "user", "timestamp": now, "sessionId": "check", "cwd": folder,
-                "message": { "role": "user", "content": message },
-            });
-            writeln!(log, "{line}").map_err(io)?;
-            // The prompts of one session that wait together go to the host in one call; one
-            // message at a time keeps the unit of extraction as the app has it.
-            thread::sleep(Duration::from_millis(50));
-        }
-        self.sent += messages.len() as u64;
-        let total = self.sent;
-        self.wait("the prompts", Duration::from_mins(15), |s| {
-            let live = &s["facts"]["live"];
-            let taken = live["sent"].as_u64().unwrap_or(0) + live["failed"].as_u64().unwrap_or(0);
-            live["queued"] == 0 && taken >= total
-        })
+        let turns = log::turns_of(messages, &[]);
+        self.play(log::Format::ClaudeCode, folder, &turns)
+    }
+
+    fn say_step(&mut self, case: &Case, step: &Step) -> Result<(), String> {
+        let turns = log::turns_of(&step.messages, &step.turns);
+        self.play(case.format, &case.folder, &turns)
     }
 
     fn memory(&mut self) -> Result<Vec<Held>, String> {
@@ -587,7 +594,7 @@ pub fn sweep_old_scratch(prefix: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read as _;
+    use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
 
     fn os(s: &str) -> OsString {

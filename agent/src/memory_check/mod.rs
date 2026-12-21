@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub mod judge;
+pub mod log;
 pub mod real;
 
 use judge::{Count, Held, Wanted};
@@ -49,6 +50,11 @@ pub struct Fact {
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub messages: Vec<String>,
+    /// The turns of the step as a real log has them, in order: the prompts of `messages` with the
+    /// replies of the model and the calls of tools around them. A step without `turns` is its
+    /// prompts alone.
+    #[serde(default)]
+    pub turns: Vec<log::Turn>,
     /// What the memory must not hold yet once the step is over.
     #[serde(default)]
     pub absent: Vec<Entity>,
@@ -65,6 +71,9 @@ pub struct Case {
     #[serde(default)]
     pub profile: Vec<Fact>,
     pub steps: Vec<Step>,
+    /// The format of the log the case is written in; Claude Code when it says nothing.
+    #[serde(default)]
+    pub format: log::Format,
     /// What the memory must hold at the end.
     pub expect: Vec<Entity>,
     /// What it must not hold at the end.
@@ -74,6 +83,17 @@ pub struct Case {
     /// still scores the type `project`, so a project the memory holds counts against it.
     #[serde(default)]
     pub kinds: Vec<String>,
+}
+
+impl Step {
+    /// Whether the prompts among `turns` are `messages`, as they are said, in the same order.
+    #[must_use]
+    pub fn turns_match(&self) -> bool {
+        self.turns.is_empty()
+            || log::prompts(&self.turns)
+                .into_iter()
+                .eq(self.messages.iter().map(String::as_str))
+    }
 }
 
 impl Case {
@@ -177,6 +197,15 @@ pub trait Session {
     /// # Errors
     /// A fixed text for a run that cannot go on.
     fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String>;
+
+    /// Plays a step of `case`: its turns in the log format of the case, and waits until the host
+    /// has taken the prompts among them. A session that only knows prompts types the messages.
+    ///
+    /// # Errors
+    /// A fixed text for a run that cannot go on.
+    fn say_step(&mut self, case: &Case, step: &Step) -> Result<(), String> {
+        self.say(&case.folder, &step.messages)
+    }
 
     /// Puts `facts` into the memory before the first message.
     ///
@@ -325,7 +354,7 @@ fn run_case(
         session.seed(&case.profile)?;
     }
     for step in &case.steps {
-        session.say(&case.folder, &step.messages)?;
+        session.say_step(case, step)?;
         if !step.absent.is_empty() {
             // What the memory must not hold yet: a held one counts against the precision.
             let held = held_now(session)?;
