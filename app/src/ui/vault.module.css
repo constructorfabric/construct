@@ -1,68 +1,19 @@
-.shell {
-  position: relative;
+.shell,
+.starting {
   height: 100dvh;
-  isolation: isolate;
-  overflow: hidden;
   background: var(--background);
 }
 
-.backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  display: grid;
-  grid-template-columns: 15rem 1fr;
-  background: var(--muted);
-}
-
-.backdrop > div {
-  padding: var(--space-3);
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
-}
-
-.backdrop strong,
-.backdrop span {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  font-size: var(--text-body-size);
-}
-
-.backdrop strong svg {
-  margin-left: auto;
-}
-
-.backdrop span svg {
-  width: 1rem;
-  height: 1rem;
-}
-
-.backdrop span:first-of-type {
-  background: var(--muted);
-  border-radius: var(--radius-md);
-  margin-block: var(--space-2);
-}
-
-.backdrop > img {
-  justify-self: center;
-  margin-top: 23vh;
-}
-
-.prompt :is(h1, p) {
-  margin: 0;
-}
-
-.center {
-  height: 100%;
+.shell {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
   box-sizing: border-box;
   padding: var(--space-6);
-  background: color-mix(in oklab, var(--background) 55%, transparent);
-  backdrop-filter: blur(28px) saturate(1.1);
+}
+
+.prompt :is(h1, p) {
+  margin: 0;
 }
 
 .prompt {
@@ -108,10 +59,8 @@
 }
 
 .starting {
-  height: 100dvh;
   display: grid;
   place-items: center;
-  background: var(--background);
 }
 
 @media (prefers-reduced-motion: no-preference) {

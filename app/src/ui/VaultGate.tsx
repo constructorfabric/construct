@@ -8,7 +8,6 @@ import { App } from './App';
 import { StartingConstruct } from './StartingConstruct';
 import symbol from './components/construct-symbol.png';
 import { ActiveVault } from './VaultSettings';
-import { VaultBackdrop } from './VaultBackdrop';
 import styles from './vault.module.css';
 
 function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
@@ -141,17 +140,14 @@ export function VaultGate(): ReactNode {
   }
   return (
     <main className={styles.shell}>
-      <VaultBackdrop />
-      <div className={styles.center}>
-        <section className={styles.prompt}>
-          <GateContent status={status} />
-        </section>
-        {status.state === 'locked' && requiresAuthentication(status) && (
-          <div className={styles.foot}>
-            <StatusDot tone="success" label={t('Vault.AgentRunning')} />
-          </div>
-        )}
-      </div>
+      <section className={styles.prompt}>
+        <GateContent status={status} />
+      </section>
+      {status.state === 'locked' && requiresAuthentication(status) && (
+        <div className={styles.foot}>
+          <StatusDot tone="success" label={t('Vault.AgentRunning')} />
+        </div>
+      )}
     </main>
   );
 }
