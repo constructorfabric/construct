@@ -360,7 +360,7 @@ impl Stand {
             claude.push_str(&claude_line(
                 "user",
                 &at(i * 2),
-                &format!("claude prompt {i:02}"),
+                &format!("claude history prompt {i:02}"),
             ));
             claude.push_str(&claude_line("assistant", &at(i * 2 + 1), "done"));
         }
@@ -377,7 +377,7 @@ impl Stand {
             codex.push_str(&codex_line(
                 "user",
                 &at(100 + i * 2),
-                &format!("codex prompt {i:02}"),
+                &format!("codex history prompt {i:02}"),
             ));
             codex.push_str(&codex_line("assistant", &at(101 + i * 2), "done"));
         }
