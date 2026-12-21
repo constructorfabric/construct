@@ -48,7 +48,7 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::memory_check::real::{
-    add_fact, apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
+    add_facts, apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
 };
 use construct_agent::memory_check::{Case, log};
 use construct_agent::model::{ClaudeModelName, Flow};
@@ -1110,9 +1110,7 @@ fn run_case(
     let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
     let _agent = stand.start(eval, relay_url);
-    for fact in &case.profile {
-        add_fact(&stand.root, fact).expect("a fact of the starting profile");
-    }
+    add_facts(&stand.root, &case.profile).expect("the facts of the starting profile");
     let mut sent = 0;
     if let Some(records) = &case.records {
         let text = std::fs::read_to_string(&records.file).unwrap();

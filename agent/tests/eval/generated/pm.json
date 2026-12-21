@@ -287,9 +287,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Vextrixtra",
-          "summary": "Its issues are in the tracker project VMM."
+          "name": "Vextrixtra"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "VMM-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -516,9 +527,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Golskumper",
-          "summary": "Its issues are in the tracker project VZD."
+          "name": "Golskumper"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "VZD-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -620,9 +642,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Konskuxfur",
-          "summary": "Its umbrella ticket is QRQ-2212."
+          "name": "Konskuxfur"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "QRQ-2212"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -671,9 +704,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Trukdrulrir",
-          "summary": "Its issues are in the tracker project KTK."
+          "name": "Trukdrulrir"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "KTK-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1023,9 +1067,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Trelskemskim relaunch",
-          "summary": "Its umbrella ticket is XJH-3692."
+          "name": "Trelskemskim relaunch"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "XJH-3692"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1311,9 +1366,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Salvlumska study",
-          "summary": "Its umbrella ticket is FMV-7129."
+          "name": "Salvlumska study"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "FMV-7129"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1557,9 +1623,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Mekskonkram",
-          "summary": "Its issues are in the tracker project WZN."
+          "name": "Mekskonkram"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "WZN-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1827,9 +1904,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Rinskumskor",
-          "summary": "Its issues are in the tracker project PMK."
+          "name": "Rinskumskor"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "PMK-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -2191,9 +2279,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Tilkramkri pilot",
-          "summary": "Its umbrella ticket is WBZ-8700."
+          "name": "Tilkramkri pilot"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "WBZ-8700"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },

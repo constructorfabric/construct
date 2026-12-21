@@ -44,9 +44,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Drenkrirgak",
-          "summary": "Its issues are in the tracker project CFD."
+          "name": "Drenkrirgak"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "CFD-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -211,9 +222,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Krolzhexnol",
-          "summary": "Its issues are in the tracker project ZNF."
+          "name": "Krolzhexnol"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "ZNF-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -437,9 +459,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Trarzhimvo",
-          "summary": "Its issues are in the tracker project GFM."
+          "name": "Trarzhimvo"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "GFM-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -622,9 +655,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Vlalvlirdruk",
-          "summary": "Its umbrella ticket is GFM-1437."
+          "name": "Vlalvlirdruk"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "GFM-1437"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -799,9 +843,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Giktrelpek",
-          "summary": "Its issues are in the tracker project VKC."
+          "name": "Giktrelpek"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "VKC-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1190,9 +1245,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Mamtroxgik",
-          "summary": "Its umbrella ticket is RSD-4015."
+          "name": "Mamtroxgik"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "RSD-4015"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1325,9 +1391,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Kamvlomven",
-          "summary": "Its issues are in the tracker project QMP."
+          "name": "Kamvlomven"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "QMP-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1486,9 +1563,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Skurvlamvu refresh",
-          "summary": "Its umbrella ticket is CFM-6302."
+          "name": "Skurvlamvu refresh"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "CFM-6302"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1537,9 +1625,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Lexdrorpa",
-          "summary": "Its issues are in the tracker project NJM."
+          "name": "Lexdrorpa"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "NJM-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1759,9 +1858,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Makdralzhox rollout",
-          "summary": "Its umbrella ticket is TRS-7825."
+          "name": "Makdralzhox rollout"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "TRS-7825"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1810,9 +1920,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Zumkrolkex",
-          "summary": "Its issues are in the tracker project JHV."
+          "name": "Zumkrolkex"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "JHV-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
