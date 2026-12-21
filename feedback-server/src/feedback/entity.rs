@@ -18,6 +18,14 @@ pub struct Model {
     pub created_at: OffsetDateTime,
     /// The PNG of the screenshot sent with the feedback, if any.
     pub screenshot: Option<Vec<u8>>,
+    /// Where the person may be reached about the feedback, if they agreed to it.
+    pub email: Option<String>,
+    /// The version of the app that sent it.
+    pub app_version: Option<String>,
+    /// The system the app ran on.
+    pub system: Option<String>,
+    /// The page of the app the person was on.
+    pub page: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -43,6 +51,10 @@ pub mod summary {
         pub name: Option<String>,
         pub source: String,
         pub created_at: OffsetDateTime,
+        pub email: Option<String>,
+        pub app_version: Option<String>,
+        pub system: Option<String>,
+        pub page: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

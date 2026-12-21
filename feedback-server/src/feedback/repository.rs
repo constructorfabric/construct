@@ -52,6 +52,10 @@ pub struct NewFeedback {
     pub source: Source,
     /// The PNG of the screenshot, already checked.
     pub screenshot: Option<Vec<u8>>,
+    pub email: Option<String>,
+    pub app_version: Option<String>,
+    pub system: Option<String>,
+    pub page: Option<String>,
 }
 
 /// A feedback as a list gives it: everything but the screenshot.
@@ -76,6 +80,10 @@ impl FeedbackRepository {
             source: Set(feedback.source.as_str().to_owned()),
             created_at: Set(OffsetDateTime::now_utc()),
             screenshot: Set(feedback.screenshot),
+            email: Set(feedback.email),
+            app_version: Set(feedback.app_version),
+            system: Set(feedback.system),
+            page: Set(feedback.page),
         };
         let conn = self.db.conn()?;
         // Anyone may send feedback, so no scope applies to the table.

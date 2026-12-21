@@ -6,6 +6,7 @@ use sea_orm_migration::prelude::*;
 
 mod m20261216_000001_create_feedback;
 mod m20261216_000002_add_screenshot;
+mod m20261221_000003_add_context;
 
 pub struct Migrator;
 
@@ -15,6 +16,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261216_000001_create_feedback::Migration),
             Box::new(m20261216_000002_add_screenshot::Migration),
+            Box::new(m20261221_000003_add_context::Migration),
         ]
     }
 }
