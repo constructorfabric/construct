@@ -27,11 +27,19 @@ function start(
   first: SettingsResult,
   hold?: Promise<void>,
   status: AgentStatus = running,
+  initialState: 'locked' | 'unlocked' = 'unlocked',
 ) {
   let current = first;
   const calls: string[] = [];
+  const reads = {
+    read: vi.fn(async () => current),
+    readStatus: vi.fn(async () => status),
+    readSetup: vi.fn(async () => ({ ok: false as const, error: '' })),
+    readToday: vi.fn(async () => null),
+  };
   const started = startCollectionTray(platform, {
-    read: () => Promise.resolve(current),
+    initialState,
+    ...reads,
     save: async ({ enabled, resumeAt }) => {
       calls.push(
         resumeAt === undefined
@@ -42,9 +50,6 @@ function start(
       current = settingsResult(enabled === true);
       return current;
     },
-    readStatus: () => Promise.resolve(status),
-    readSetup: () => Promise.resolve({ ok: false, error: '' }),
-    readToday: () => Promise.resolve(null),
     openPane: (grant) => calls.push(`pane ${grant}`),
     openPage: (page) => calls.push(`page ${page}`),
     now: () => new Date(2026, 11, 15, 14, 0),
@@ -63,14 +68,80 @@ function start(
       expect(tray.tooltip).toBe(tooltip);
     });
   };
-  return { started, tray, calls, item, ready };
+  return { started, tray, calls, item, ready, reads };
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   made.reset();
 });
 
 describe('startCollectionTray', () => {
+  it('starts locked with a working menu and no private reads', async () => {
+    vi.useFakeTimers();
+    const { started, tray, item, calls, reads } = start(
+      'darwin',
+      settingsResult(true),
+      undefined,
+      running,
+      'locked',
+    );
+    await vi.advanceTimersByTimeAsync(65_000);
+    for (const read of Object.values(reads)) expect(read).not.toHaveBeenCalled();
+    expect(tray.tooltip).toBe('Construct is locked');
+    expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
+    expect(tray.menu.map((entry) => entry.label ?? entry.type)).toEqual([
+      'Construct is locked',
+      'Agent running',
+      'separator',
+      'Open Construct Browser',
+      'Quit Construct Browser',
+    ]);
+    item('Open Construct Browser')?.click?.();
+    item('Quit Construct Browser')?.click?.();
+    expect(calls).toEqual(['open', 'quit']);
+    started.setState('error');
+    expect(item('Agent running')).toBeUndefined();
+    expect(tray.image.dataUrls.get(1)).toBe(onMarkTemplate);
+    started.stop();
+  });
+
+  it('keeps one icon while closing the old menu and discarding private polling and actions', async () => {
+    vi.useFakeTimers();
+    const { started, tray, calls, item, reads } = start('darwin', settingsResult(true));
+    await vi.advanceTimersByTimeAsync(0);
+    const pause = item('For 1 hour');
+    expect(pause).toBeDefined();
+    started.setState('locking');
+    expect(tray.menuCloses).toBe(1);
+    expect(item('Pause collection')).toBeUndefined();
+    started.setState('locked');
+    started.seen(settingsResult(false));
+    await vi.advanceTimersByTimeAsync(65_000);
+    for (const read of Object.values(reads)) expect(read).toHaveBeenCalledTimes(1);
+    expect(tray.tooltip).toBe('Construct is locked');
+    expect(tray.destroyed).toBe(false);
+    started.setState('unlocked');
+    started.setState('unlocked');
+    await vi.advanceTimersByTimeAsync(0);
+    for (const read of Object.values(reads)) expect(read).toHaveBeenCalledTimes(2);
+    expect(tray.tooltip).toBe('Construct Browser: Collecting');
+    expect(made.trays).toHaveLength(1);
+    pause?.click?.();
+    expect(calls).toEqual([]);
+    started.stop();
+  });
+
+  it('ignores settings and tracker replies still in flight when locking', async () => {
+    vi.useFakeTimers();
+    const { started, tray } = start('darwin', settingsResult(true), undefined, noAccessibility);
+    started.setState('locked');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tray.tooltip).toBe('Construct is locked');
+    expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
+    started.stop();
+  });
+
   it('pauses and resumes collection from the menu, and the icon follows', async () => {
     const { started, tray, calls, item, ready } = start('darwin', settingsResult(true));
     await ready('Construct Browser: Collecting');
@@ -125,7 +196,7 @@ describe('startCollectionTray', () => {
     const { started, calls, item, ready, tray } = start('darwin', settingsResult(false));
     await ready('Construct Browser: Collection paused');
     const resume = item('Resume collection');
-    started.model.seen(settingsResult(true));
+    started.seen(settingsResult(true));
     expect(tray.tooltip).toBe('Construct Browser: Collecting');
     resume?.click?.();
     await Promise.resolve();

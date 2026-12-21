@@ -502,7 +502,7 @@ function startApp(): void {
       },
       // The menu bar icon shows what the window reads and saves.
       (result) => {
-        collectionTray?.model.seen(result);
+        collectionTray?.seen(result);
       },
     );
     // Only the main window's page shows the target: the feedback window has the same preload.
@@ -743,6 +743,7 @@ function startApp(): void {
         platform: process.platform,
       });
       collectionTray = startCollectionTray(process.platform, {
+        initialState: vault?.current.state ?? 'unlocked',
         read: () => traySettings.get(),
         save: (input) => traySettings.saveCollection(input),
         readStatus: () => readAgentStatus(process.env, process.platform),
@@ -774,6 +775,10 @@ function startApp(): void {
           app.quit();
         },
       });
+      app.once('will-quit', () => {
+        collectionTray?.stop();
+        collectionTray = null;
+      });
     }
     if (useVault) {
       const control = new Vault(callVault, (next, previous) => {
@@ -791,10 +796,8 @@ function startApp(): void {
           webBrowser.closeAll();
           glasshouse.clearTabs();
           setGlasshouseShown(false);
-          collectionTray?.stop();
-          collectionTray = null;
         }
-        if (next.state === 'unlocked' && previous.state !== 'unlocked' && !quitting) startTray();
+        collectionTray?.setState(next.state);
       });
       vault = control;
       const lock = (): void => {
@@ -858,7 +861,7 @@ function startApp(): void {
     });
     void registerAgent().then(() => vault?.poll());
     createWindow();
-    if (vault === null) startTray();
+    startTray();
     startupDone = true;
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.

@@ -939,6 +939,7 @@
   "Tray.Resume": "Resume collection",
   "Tray.Choose": "Choose what to collect…",
   "Tray.Error": "Could not change it: {{error}}",
+  "Tray.AgentRunning": "Agent running",
   "Tray.Open": "Open Construct Browser",
   "Tray.Quit": "Quit Construct Browser",
   "Tray.PauseMenu": "Pause collection",

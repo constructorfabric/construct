@@ -16,6 +16,9 @@ import pausedMarkColour from '../assets/tray/pausedMark.png?inline';
 import pausedMarkColour2x from '../assets/tray/pausedMark@2x.png?inline';
 import pausedColour from '../assets/tray/paused.png?inline';
 import pausedColour2x from '../assets/tray/paused@2x.png?inline';
+import type { LoadedSettings } from './agent-settings';
+import { t } from './translation';
+import type { VaultStatus } from './vault-protocol';
 import { TrayModel } from './collection-tray';
 import { startPoller } from './status-poller';
 import type { TrayAction, TrayItem, TrayModelDeps, TrayView } from './collection-tray';
@@ -33,6 +36,20 @@ function icon(x1: string, x2: string, template: boolean): NativeImage {
   return image;
 }
 
+type TrayDeps = Omit<TrayModelDeps, 'render'> & {
+  /** Opens the window and brings it to the front. */
+  readonly open: () => void;
+  /** Opens the window at the first-start question, where what to collect is chosen. */
+  readonly choose: () => void;
+  /** Opens the system's pane of a permission the person has not given. */
+  readonly openPane: (grant: string) => void;
+  /** Opens the window on a page. */
+  readonly openPage: (page: 'status' | 'settings' | 'tracker') => void;
+  readonly quit: () => void;
+};
+
+type VaultState = VaultStatus['state'];
+
 /**
  * The menu bar icon (the tray on Linux and Windows), with a menu that pauses and resumes all
  * collection. macOS draws the black template icons in the colours of its menu bar; elsewhere the
@@ -40,18 +57,12 @@ function icon(x1: string, x2: string, template: boolean): NativeImage {
  */
 export function startCollectionTray(
   platform: NodeJS.Platform,
-  deps: Omit<TrayModelDeps, 'render'> & {
-    /** Opens the window and brings it to the front. */
-    readonly open: () => void;
-    /** Opens the window at the first-start question, where what to collect is chosen. */
-    readonly choose: () => void;
-    /** Opens the system's pane of a permission the person has not given. */
-    readonly openPane: (grant: string) => void;
-    /** Opens the window on a page. */
-    readonly openPage: (page: 'status' | 'settings' | 'tracker') => void;
-    readonly quit: () => void;
-  },
-): { readonly model: TrayModel; readonly stop: () => void } {
+  deps: TrayDeps & { readonly initialState: VaultState },
+): {
+  readonly seen: (settings: LoadedSettings) => void;
+  readonly setState: (state: VaultState) => void;
+  readonly stop: () => void;
+} {
   const mac = platform === 'darwin';
   const icons = {
     on: mac ? icon(onTemplate, onTemplate2x, true) : icon(onColour, onColour2x, false),
@@ -65,8 +76,64 @@ export function startCollectionTray(
       ? icon(pausedMarkTemplate, pausedMarkTemplate2x, true)
       : icon(pausedMarkColour, pausedMarkColour2x, false),
   };
-  const tray = new Tray(icons.paused);
+  const tray = new Tray(icons.on);
+  let session: ReturnType<typeof startSession> | null = null;
+  let state: VaultState | undefined;
+  const setState = (next: VaultState): void => {
+    if (state === next) return;
+    state = next;
+    if (session) {
+      session.stop();
+      session = null;
+      // Dismiss a menu that was open when the screen locked.
+      if (mac || platform === 'win32') tray.closeContextMenu();
+    }
+    if (next === 'unlocked') {
+      session = startSession(deps, (view, items) => {
+        const key =
+          `${view.paused ? 'paused' : 'on'}${view.attention ? 'Mark' : ''}` as keyof typeof icons;
+        tray.setImage(icons[key]);
+        tray.setToolTip(view.tooltip);
+        tray.setContextMenu(Menu.buildFromTemplate(items));
+      });
+      return;
+    }
+
+    // Only show agent status after the supervisor confirms the lock.
+    const label = t(
+      next === 'locked' ? 'Vault.Title' : next === 'error' ? 'Vault.Unavailable' : 'App.Name',
+    );
+    const items: MenuItemConstructorOptions[] = [{ label, enabled: false }];
+    if (next === 'locked') items.push({ label: t('Tray.AgentRunning'), enabled: false });
+    items.push(
+      { type: 'separator' },
+      { label: t('Tray.Open'), click: deps.open },
+      { label: t('Tray.Quit'), click: deps.quit },
+    );
+    tray.setImage(next === 'error' ? icons.onMark : icons.on);
+    tray.setToolTip(label);
+    tray.setContextMenu(Menu.buildFromTemplate(items));
+  };
+  setState(deps.initialState);
+  return {
+    seen: (settings) => session?.model.seen(settings),
+    setState,
+    stop: () => {
+      session?.stop();
+      session = null;
+      tray.destroy();
+    },
+  };
+}
+
+// Only an open session owns collection details, their menu actions and private reads.
+function startSession(
+  deps: TrayDeps,
+  display: (view: TrayView, items: MenuItemConstructorOptions[]) => void,
+): { readonly model: TrayModel; readonly stop: () => void } {
+  let stopped = false;
   const run = (action: TrayAction): void => {
+    if (stopped) return;
     switch (action) {
       case 'pause-hour':
         void model.pause('hour');
@@ -119,17 +186,15 @@ export function startCollectionTray(
           return { label: item.label, submenu: menu(item.items) };
       }
     });
-  let stopped = false;
-  const render = (view: TrayView): void => {
-    // A vault may lock while a settings read is outstanding.
-    if (stopped) return;
-    const key =
-      `${view.paused ? 'paused' : 'on'}${view.attention ? 'Mark' : ''}` as keyof typeof icons;
-    tray.setImage(icons[key]);
-    tray.setToolTip(view.tooltip);
-    tray.setContextMenu(Menu.buildFromTemplate(menu(view.items)));
-  };
-  const model = new TrayModel({ ...deps, render });
+  const model = new TrayModel({
+    ...deps,
+    render: (view) => {
+      if (!stopped) display(view, menu(view.items));
+    },
+    changed: () => {
+      if (!stopped) deps.changed();
+    },
+  });
   const poller = startPoller(
     () => model.refresh(),
     () => undefined,
@@ -146,7 +211,6 @@ export function startCollectionTray(
       stopped = true;
       poller.stop();
       today.stop();
-      tray.destroy();
     },
   };
 }

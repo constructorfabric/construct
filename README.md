@@ -98,8 +98,10 @@ selection and settings. To use your Mac password, select the password option in 
 Use **Lock Construct** at the top of the expanded sidebar or press **⌘⇧L**. In **Settings → Privacy**,
 change the lock setting, choose **Lock now**, or set **Auto-lock after** to 1, 5, 10, 30 or 60 minutes.
 The default is 10 minutes. Memory also closes when you close the window, quit, lock the screen or put
-your Mac to sleep. The lock screen covers the entire app. The background agent stays running, but chat,
-profile processing, backfill, MCP memory tools and phone sync require unlocked memory. If a file prevents
+your Mac to sleep. The lock screen covers the entire app. While locked, the menu bar icon shows
+the agent’s status and lets you reopen or quit Construct without showing private details. Quitting
+removes the icon. The background agent stays running, but chat, profile processing, backfill,
+MCP memory tools and phone sync require unlocked memory. If a file prevents
 ejection, close that file and retry locking. Wait for the lock to finish before leaving the Mac.
 
 Choose sources on first use or in Settings. After an open session the running agent can encrypt new
