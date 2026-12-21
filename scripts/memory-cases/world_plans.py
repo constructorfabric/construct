@@ -47,7 +47,8 @@ THE PLAN (one JSON object for each sequence of messages; the format `memory-plan
     format      "memory-plan/1"
     id          "s<seed>-<persona>-w<world>-<recipe>-<n>"
     recipe      what the plan tests: plain-<type>, short-form-<type>, ticket-id-project, request-<type>,
-                context-tracker-ticket, context-part, mixed, product_with_project_like_name,
+                context-tracker-ticket, context-part, partial-name-project, passing-name-project,
+                passing-work-project, mixed, product_with_project_like_name,
                 product_and_project, routine_work, one_off_task
     seed, world, persona, role
     tool        {name, text}: the tool and the kind of text the messages are written in
@@ -458,6 +459,61 @@ class Planner:
             profile_entities=[(entity["type"], entity["value"])], links=[link], used=[entity["id"]],
         )
 
+    # The hard shapes of a short request for an artifact: the project is named by one word of its name, by
+    # its full name with nothing said about it, or only by a piece of its work, beside a product it uses.
+    def _artifact(self):
+        return self.rng.choice(self.persona["vocabulary"]["artifacts"])
+
+    def _beside(self, project):
+        """A product of the world, other than the distractors, that the work of `project` can use."""
+        pool = [e for e in self._entities("product") if e["trait"] != "distractor"]
+        return self.rng.choice(pool) if pool else None
+
+    def partial_name_project(self, project):
+        core = project["value"].split()[0]
+        states = [f"teams: {' and '.join(project['facts']['teams'])}"]
+        mention = self._mention(project, "short", core, states, avoid=[project["value"]])
+        artifact = self._artifact()
+        step = self._step((f"asks for {artifact} for the work, calling it by one word only, saying no goal and no date", [mention]))
+        return self._plan(
+            "partial-name-project", [step], [self._expect(project, [])],
+            forbid=[{"type": "product", "value": core}], used=[project["id"]],
+        )
+
+    def passing_name_project(self, project, product):
+        facts = project["facts"]
+        states = [f"teams: {' and '.join(facts['teams'])}"]
+        mentions = [
+            self._mention(project, "plain", project["value"], states),
+            self._mention(product, "plain", product["value"], ["the work uses it, nothing more is said about it"]),
+        ]
+        artifact = self._artifact()
+        step = self._step((f"asks for {artifact} for the work, in one short request, saying no goal and no date", mentions))
+        return self._plan(
+            "passing-name-project", [step], [self._expect(project, []), self._expect(product, [])],
+            forbid=[{"type": "product", "value": project["value"]}],
+            used=[project["id"], product["id"]],
+        )
+
+    def passing_work_project(self, project, product):
+        work = next(w for w in self.world["work"] if w["of"] == project["id"])
+        mentions = [
+            self._mention(project, "request", work["value"], avoid=[project["value"], project["short"]]),
+            self._mention(product, "plain", product["value"], ["the work uses it, nothing more is said about it"]),
+        ]
+        artifact = self._artifact()
+        step = self._step((f"asks for {artifact} for the {work['value']}, in one short request, next to a product it uses", mentions))
+        link = {
+            "from": {"kind": "work", "value": work["value"]},
+            "to": {"type": "project", "value": project["value"]}, "relation": "is a piece of work of",
+        }
+        return self._plan(
+            "passing-work-project", [step], [self._expect(project, [work["value"]]), self._expect(product, [])],
+            forbid=[{"type": "product", "value": work["value"]}, {"type": "project", "value": product["value"]}],
+            profile_entities=[("project", project["value"])], links=[link],
+            used=[project["id"], product["id"]],
+        )
+
     def context_ticket(self, ticket):
         product = self.by_id[ticket["product"]]
         key = ticket["facts"]["tracker"]
@@ -573,6 +629,14 @@ class Planner:
             plans.append(self.mixed(picks[:3]))
         for d in self.world["distractors"]:
             plans.append(self.distractor(d["kind"]))
+        # The hard shapes of a short request for an artifact.
+        worked_projects = [e for e in self._pool("project") if e["id"] in worked]
+        if worked_projects and self._entities("product"):
+            partial = [e for e in self._pool("project") if len(e["value"].split()) > 1]
+            if partial:
+                plans.append(self.partial_name_project(pick(partial)))
+            plans.append(self.passing_name_project(pick(self._pool("project")), self._beside(None)))
+            plans.append(self.passing_work_project(pick(worked_projects), self._beside(None)))
         return plans
 
 
