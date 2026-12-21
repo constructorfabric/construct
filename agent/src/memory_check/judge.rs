@@ -304,6 +304,21 @@ pub fn score(
     }
 }
 
+/// For each type, how many expected entities the memory holds only as a candidate: right on the
+/// whole memory (`all`) and not right on the shown memory alone (`shown`).
+#[must_use]
+pub fn held_only(
+    all: &BTreeMap<String, Count>,
+    shown: &BTreeMap<String, Count>,
+) -> BTreeMap<String, usize> {
+    all.iter()
+        .map(|(kind, count)| {
+            let seen = shown.get(kind).map_or(0, |c| c.right);
+            (kind.clone(), count.right.saturating_sub(seen))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,5 +527,43 @@ mod tests {
             }
             .meets(LEVEL)
         );
+    }
+
+    #[test]
+    fn held_only_counts_what_is_right_on_the_whole_memory_and_not_on_the_shown_one() {
+        let count = |right, said, wanted| Count {
+            right,
+            said,
+            wanted,
+        };
+        let all = BTreeMap::from([
+            ("project".to_owned(), count(4, 4, 4)),
+            ("person".to_owned(), count(2, 3, 2)),
+            ("team".to_owned(), count(1, 1, 1)),
+        ]);
+        let shown = BTreeMap::from([
+            ("project".to_owned(), count(1, 1, 4)),
+            ("person".to_owned(), count(2, 2, 2)),
+        ]);
+        let only = held_only(&all, &shown);
+        assert_eq!(only["project"], 3);
+        assert_eq!(only["person"], 0);
+        assert_eq!(only["team"], 1, "a type the shown memory lacks is all held");
+    }
+
+    #[test]
+    fn a_candidate_is_found_on_the_whole_memory_and_not_on_the_shown_one() {
+        let wanted = [wanted("project", "Portal")];
+        let candidate = [held("project", "Portal")];
+        let mut model = Scripted::new(&[]);
+        let mut all = BTreeMap::new();
+        let outcome = judge(&mut model, &candidate, &wanted);
+        score(&mut all, &outcome, &candidate, &wanted);
+        let mut shown = BTreeMap::new();
+        let outcome = judge(&mut model, &[], &wanted);
+        score(&mut shown, &outcome, &[], &wanted);
+        assert!((all["project"].recall() - 1.0).abs() < f64::EPSILON);
+        assert!(shown["project"].recall().abs() < f64::EPSILON);
+        assert_eq!(held_only(&all, &shown)["project"], 1);
     }
 }

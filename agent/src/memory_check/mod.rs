@@ -83,6 +83,10 @@ pub struct Case {
     /// still scores the type `project`, so a project the memory holds counts against it.
     #[serde(default)]
     pub kinds: Vec<String>,
+    /// Makes the final check read the memory the person sees alone, without the candidates the gear
+    /// still holds back. The in-app check always reads the shown memory, so it ignores this.
+    #[serde(default)]
+    pub shown_only: bool,
 }
 
 impl Step {
@@ -386,4 +390,29 @@ fn run_case(
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
     Ok(no_verdict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_promotion_case_reads_the_shown_memory_alone() {
+        let all = cases().expect("the committed cases");
+        let shown: Vec<&str> = all
+            .iter()
+            .filter(|c| c.shown_only)
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(shown, ["candidate-is-promoted-by-a-later-message"]);
+    }
+
+    #[test]
+    fn shown_only_is_optional() {
+        let case: Case = serde_json::from_str(
+            r#"{"name":"n","folder":"/f","steps":[{"messages":["m"]}],"expect":[]}"#,
+        )
+        .expect("a case without the field");
+        assert!(!case.shown_only);
+    }
 }

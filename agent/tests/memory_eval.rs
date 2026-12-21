@@ -1027,13 +1027,14 @@ struct CaseResult {
 }
 
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn run_case(
     case: &Case,
     eval: &Eval,
     relay_url: &str,
     judge: &mut Judge,
     counts: &mut BTreeMap<String, Count>,
+    shown_counts: &mut BTreeMap<String, Count>,
     report: &mut String,
     planner_tokens: &Tokens,
 ) -> CaseResult {
@@ -1084,15 +1085,30 @@ fn run_case(
             }
         }
     }
-    let held: Vec<Held> = stand
-        .memory_and_candidates()
-        .into_iter()
-        .filter(|h| scored.contains(&h.kind))
-        .collect();
+    let in_scope = |held: Vec<Held>| -> Vec<Held> {
+        held.into_iter()
+            .filter(|h| scored.contains(&h.kind))
+            .collect()
+    };
+    let shown = in_scope(stand.memory());
+    let held = if case.shown_only {
+        // The case checks that a candidate reaches the person: what is held back does not count.
+        shown.clone()
+    } else {
+        in_scope(stand.memory_and_candidates())
+    };
     let wanted = case.wanted();
     let outcome = judge::judge(judge, &held, &wanted);
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
+    // The same memory as the person sees it, with no candidate: a second pass of the judge.
+    if case.shown_only || shown == held {
+        judge::score(shown_counts, &outcome, &shown, &wanted);
+    } else {
+        let shown_outcome = judge::judge(judge, &shown, &wanted);
+        no_verdict += shown_outcome.no_verdict;
+        judge::score(shown_counts, &shown_outcome, &shown, &wanted);
+    }
     for h in &held {
         writeln!(report, "HELD {}: {} {:?}", case.name, h.kind, h.value).unwrap();
     }
@@ -1148,6 +1164,89 @@ fn quality_table(title: &str, rows: &BTreeMap<String, Count>) -> String {
     out
 }
 
+/// The memory the person sees next to the whole memory (shown and held back), for each type: the
+/// entities wanted, the recall and precision on each, and how many are right only as candidates.
+/// The level is compared with the whole memory, not with this.
+fn shown_table(whole: &BTreeMap<String, Count>, shown: &BTreeMap<String, Count>) -> String {
+    let only = judge::held_only(whole, shown);
+    let mut out = format!(
+        "\nShown to the person alone, next to shown and held (the level reads shown and held)\n{:<20} {:>7} {:>13} {:>13} {:>13} {:>13} {:>9}\n",
+        "type", "wanted", "recall all", "recall shown", "precis. all", "precis. shown", "held only"
+    );
+    let mut sum = (Count::default(), Count::default(), 0);
+    for (kind, count) in whole {
+        let seen = shown.get(kind).copied().unwrap_or_default();
+        let held_only = only.get(kind).copied().unwrap_or(0);
+        let _ = writeln!(
+            out,
+            "{kind:<20} {:>7} {:>13.2} {:>13.2} {:>13.2} {:>13.2} {held_only:>9}",
+            count.wanted,
+            count.recall(),
+            seen.recall(),
+            count.precision(),
+            seen.precision()
+        );
+        sum.0.right += count.right;
+        sum.0.said += count.said;
+        sum.0.wanted += count.wanted;
+        sum.1.right += seen.right;
+        sum.1.said += seen.said;
+        sum.1.wanted += seen.wanted;
+        sum.2 += held_only;
+    }
+    let _ = writeln!(
+        out,
+        "{:<20} {:>7} {:>13.2} {:>13.2} {:>13.2} {:>13.2} {:>9}",
+        "all",
+        sum.0.wanted,
+        sum.0.recall(),
+        sum.1.recall(),
+        sum.0.precision(),
+        sum.1.precision(),
+        sum.2
+    );
+    out
+}
+
+#[test]
+fn the_shown_table_tells_noticed_from_shown() {
+    let count = |right, said, wanted| Count {
+        right,
+        said,
+        wanted,
+    };
+    let whole = BTreeMap::from([
+        ("project".to_owned(), count(4, 4, 4)),
+        ("person".to_owned(), count(2, 2, 2)),
+    ]);
+    let shown = BTreeMap::from([
+        ("project".to_owned(), count(1, 1, 4)),
+        ("person".to_owned(), count(2, 2, 2)),
+    ]);
+    let table = shown_table(&whole, &shown);
+    let row = |name: &str| -> Vec<String> {
+        table
+            .lines()
+            .find(|l| l.starts_with(name))
+            .unwrap()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        row("project"),
+        ["project", "4", "1.00", "0.25", "1.00", "1.00", "3"]
+    );
+    assert_eq!(
+        row("person"),
+        ["person", "2", "1.00", "1.00", "1.00", "1.00", "0"]
+    );
+    assert_eq!(
+        row("all"),
+        ["all", "6", "1.00", "0.50", "1.00", "1.00", "3"]
+    );
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 #[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
@@ -1164,6 +1263,8 @@ fn the_memory_meets_the_level_of_each_type() {
     let mut judge = Judge::new(&eval, &judge_tokens);
     let cases = cases_of_the_run();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
+    // The same cases on the memory the person sees alone, with no candidate.
+    let mut shown_counts: BTreeMap<String, Count> = BTreeMap::new();
     let mut by_set: BTreeMap<String, Count> = BTreeMap::new();
     let mut by_persona: BTreeMap<String, Count> = BTreeMap::new();
     let mut by_set_type: BTreeMap<String, Count> = BTreeMap::new();
@@ -1186,20 +1287,35 @@ fn the_memory_meets_the_level_of_each_type() {
     for labelled in &cases {
         let key = format!("{}/{}", labelled.set, labelled.case.name);
         let mut own: BTreeMap<String, Count> = BTreeMap::new();
+        let mut own_shown: BTreeMap<String, Count> = BTreeMap::new();
         let mut hits: Vec<(String, bool)> = Vec::new();
         if let Some(row) = finished.get(&key) {
-            // Done in an earlier run: its numbers come from the file.
-            for (kind, n) in row["own"].as_object().into_iter().flatten() {
-                let n = |i: usize| n[i].as_u64().unwrap_or(0) as usize;
-                own.insert(
-                    kind.clone(),
-                    Count {
-                        right: n(0),
-                        said: n(1),
-                        wanted: n(2),
-                    },
-                );
-            }
+            // Done in an earlier run: its numbers come from the file. A row from before the shown
+            // numbers has none, and takes the whole memory's.
+            let read = |name: &str| -> BTreeMap<String, Count> {
+                row[name]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(kind, n)| {
+                        let n = |i: usize| n[i].as_u64().unwrap_or(0) as usize;
+                        (
+                            kind.clone(),
+                            Count {
+                                right: n(0),
+                                said: n(1),
+                                wanted: n(2),
+                            },
+                        )
+                    })
+                    .collect()
+            };
+            own = read("own");
+            own_shown = if row["shown"].is_object() {
+                read("shown")
+            } else {
+                own.clone()
+            };
             for h in row["hits"].as_array().into_iter().flatten() {
                 hits.push((
                     h[0].as_str().unwrap_or_default().to_owned(),
@@ -1221,6 +1337,7 @@ fn the_memory_meets_the_level_of_each_type() {
                 &relay_url,
                 &mut judge,
                 &mut own,
+                &mut own_shown,
                 &mut report,
                 &planner_tokens,
             );
@@ -1247,6 +1364,7 @@ fn the_memory_meets_the_level_of_each_type() {
                 let row = serde_json::json!({
                     "name": key,
                     "own": own.iter().map(|(k, c)| (k.clone(), [c.right, c.said, c.wanted])).collect::<BTreeMap<_, _>>(),
+                    "shown": own_shown.iter().map(|(k, c)| (k.clone(), [c.right, c.said, c.wanted])).collect::<BTreeMap<_, _>>(),
                     "hits": hits,
                     "no_verdict": result.no_verdict,
                     "planner": diff(planner_tokens.all(), planner_before),
@@ -1283,6 +1401,9 @@ fn the_memory_meets_the_level_of_each_type() {
                 );
             }
         }
+        for (kind, count) in &own_shown {
+            add(&mut shown_counts, kind.clone(), *count);
+        }
         for (way, right) in hits {
             let count = Count {
                 right: usize::from(right),
@@ -1315,6 +1436,7 @@ fn the_memory_meets_the_level_of_each_type() {
         judge::LEVEL
     )
     .unwrap();
+    report.push_str(&shown_table(&counts, &shown_counts));
     writeln!(
         report,
         "\nBy set (committed cases, the generated set, real data kept local)"

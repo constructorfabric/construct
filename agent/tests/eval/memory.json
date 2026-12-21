@@ -142,6 +142,7 @@
         ]
       }
     ],
+    "shown_only": true,
     "expect": [
       {
         "type": "project",
