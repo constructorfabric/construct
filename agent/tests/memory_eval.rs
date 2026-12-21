@@ -129,6 +129,9 @@ const SET: &str = "CONSTRUCT_EVAL_SET";
 
 /// Takes only the generated cases of one persona (`developer`, `pm`, `learner`, `designer`), so a full run
 /// can be split into runs short enough for one sitting. Unset takes every persona.
+/// `none` leaves the committed cases out of a run, so a run of local cases alone does not pay for them.
+const COMMITTED: &str = "CONSTRUCT_EVAL_COMMITTED";
+
 const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
 
 /// A file the run appends one line to for each case it finishes, and reads again at the start: a run
@@ -233,7 +236,11 @@ fn cases_of_the_run() -> Vec<Labelled> {
         persona: String::new(),
         ways: BTreeMap::new(),
     };
-    let mut all: Vec<Labelled> = cases().into_iter().map(|c| plain(c, "committed")).collect();
+    let mut all: Vec<Labelled> = if std::env::var(COMMITTED).as_deref() == Ok("none") {
+        Vec::new()
+    } else {
+        cases().into_iter().map(|c| plain(c, "committed")).collect()
+    };
     match std::env::var(SET).as_deref() {
         Err(_) | Ok("smoke") => all.extend(
             generated_cases(&generated_dir(), true).unwrap_or_else(|e| panic!("{SET}: {e}")),
