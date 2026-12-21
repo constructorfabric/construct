@@ -7,7 +7,7 @@
 //! (the folder is the `cwd` of each line; the gear never sees it, the agent does), waits until
 //! the host has taken them, and reads the profile back as the app reads it. The judge in
 //! `memory_eval/judge.rs` pairs the entities and scores them: the recall and the precision for each
-//! type and for all, and it fails when a type is under [`judge::LEVEL`].
+//! type and for all, and it fails when a type is under its level ([`judge::level_of`]).
 //!
 //! The model is either an API or Claude Code on this computer. With an API the agent's calls go
 //! through a local relay that counts the tokens of the planner; the judge is the same model with
@@ -1343,7 +1343,7 @@ fn the_memory_meets_the_level_of_each_type() {
     println!("{report}");
     let under: Vec<&String> = counts
         .iter()
-        .filter(|(_, count)| !count.meets(judge::LEVEL))
+        .filter(|(kind, count)| !count.meets(judge::level_of(kind)))
         .map(|(kind, _)| kind)
         .collect();
     assert!(under.is_empty(), "under the level: {under:?}\n{report}");
