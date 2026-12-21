@@ -1,6 +1,7 @@
 import { isRecord } from './agent-json';
 import { webAddress } from './external';
-import type { FeedbackInput, FeedbackResult } from './feedback-protocol';
+import { isEmail } from './feedback-draft';
+import type { FeedbackContext, FeedbackInput, FeedbackResult } from './feedback-protocol';
 import { t } from './translation';
 
 const defaultAddress = 'http://localhost:8080';
@@ -48,29 +49,36 @@ function isInput(value: unknown): value is FeedbackInput {
     isRecord(value) &&
     typeof value.text === 'string' &&
     (value.liked === null || typeof value.liked === 'boolean') &&
-    (value.screenshot === null || typeof value.screenshot === 'string')
+    (value.screenshot === null || typeof value.screenshot === 'string') &&
+    (value.email === null || (typeof value.email === 'string' && isEmail(value.email)))
   );
 }
 
 /**
  * The handler of `sendFeedback`: posts the text, the like or dislike, the person's full name (when
- * the system tells it), the screenshot (when there is one) and `computer` to the service, and says
- * whether the service took it.
+ * the system tells it), the screenshot (when there is one), the email (when the person may be
+ * contacted), the app's version, the system and the page (when the window has them) and `computer`
+ * to the service, and says whether the service took it.
  */
 export function createFeedbackHandler(options: {
   readonly address: string;
   readonly readName: () => string;
+  readonly context: () => FeedbackContext | null;
 }): (input: unknown) => Promise<FeedbackResult> {
   return async (input) => {
     if (!isInput(input) || input.text.trim() === '') {
       return { ok: false, error: t('Feedback.Empty') };
     }
     const name = options.readName();
+    const context = options.context();
     const body = {
       text: input.text,
       ...(input.liked === null ? {} : { liked: input.liked }),
       ...(name === '' ? {} : { name }),
       ...(input.screenshot === null ? {} : { screenshot: input.screenshot }),
+      ...(input.email === null ? {} : { email: input.email.trim() }),
+      ...(context === null ? {} : { app_version: context.appVersion, system: context.system }),
+      ...(context === null || context.page === '' ? {} : { page: context.page }),
       source: 'computer',
     };
     try {

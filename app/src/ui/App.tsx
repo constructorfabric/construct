@@ -131,6 +131,13 @@ export function App(): ReactNode {
   // A ticket of the tracker is open in the browser window beside the page, which keeps its day, its
   // view and its tabs.
   const [ticketOnPage, setTicketOnPage] = useState(false);
+  // The page the feedback says the person was on.
+  const shownLabel = chatIsPage
+    ? t('App.Chat')
+    : t(pages.find((entry) => entry.page === page)?.label ?? 'App.Chat');
+  useEffect(() => {
+    void window.constructAgent.setFeedbackPage(shownLabel);
+  }, [shownLabel]);
   const openPage = (target: Page): void => {
     setMemoryThing(null);
     setTicketOnPage(false);
@@ -451,15 +458,6 @@ export function App(): ReactNode {
           )}
         </SidebarContent>
         <SidebarFooter>
-          {userName === '' ? null : (
-            <div id="sidebar-user" className={styles.user} title={userName}>
-              <span className={styles.avatar} aria-hidden>
-                {userName.charAt(0)}
-              </span>
-              {compact ? null : <span className={styles.userName}>{userName}</span>}
-            </div>
-          )}
-          <AgentStatusLine state={state} compact={compact} />
           {page === 'glasshouse' && !chatIsPage ? null : (
             <SidebarMenu>
               <MenuItem
@@ -473,6 +471,15 @@ export function App(): ReactNode {
               />
             </SidebarMenu>
           )}
+          {userName === '' ? null : (
+            <div id="sidebar-user" className={styles.user} title={userName}>
+              <span className={styles.avatar} aria-hidden>
+                {userName.charAt(0)}
+              </span>
+              {compact ? null : <span className={styles.userName}>{userName}</span>}
+            </div>
+          )}
+          <AgentStatusLine state={state} compact={compact} />
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>

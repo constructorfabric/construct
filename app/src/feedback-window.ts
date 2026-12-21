@@ -2,10 +2,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BrowserWindow } from 'electron';
 import type { NativeImage, Rectangle, WebContents, WebContentsView } from 'electron';
 import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
-import { createMarkup } from './feedback-markup';
-import type { Markup } from './feedback-markup';
-import { FEEDBACK_HASH, FEEDBACK_MARKED_UP_CHANNEL } from './feedback-protocol';
-import type { FeedbackPicture } from './feedback-protocol';
+import { isFeedbackDraft } from './feedback-draft';
+import { FEEDBACK_HASH } from './feedback-protocol';
+import type { FeedbackContext, FeedbackDraft, FeedbackPicture } from './feedback-protocol';
 import { t } from './translation';
 
 /** The web pages the app draws over its window that are showing and have a box to show in. */
@@ -21,7 +20,13 @@ const shownViews = (window: BrowserWindow): WebContentsView[] =>
 let feedbackWindow: BrowserWindow | null = null;
 let opening = false;
 let picture: FeedbackPicture | null = null;
-let markup: Markup | null = null;
+let context: FeedbackContext | null = null;
+// What the person filled in when the window last closed without a send, for this run of the app.
+let draft: FeedbackDraft | null = null;
+
+/** The form's size, and the editor's: room for the screenshot to draw on. */
+const FORM_SIZE = { width: 500, height: 600 } as const;
+const EDITOR_SIZE = { width: 960, height: 720 } as const;
 
 const RETRIES_OF_EMPTY_CAPTURE = 5;
 const RETRY_WAIT_MS = 200;
@@ -125,49 +130,35 @@ export function feedbackPicture(): FeedbackPicture | null {
   return picture;
 }
 
-/**
- * Opens the picture (a PNG in base64) of the feedback window `sender` in Preview, and sends the
- * window the picture again each time the person saves it there. Only macOS has Preview.
- */
-export async function markUpFeedbackPicture(
-  sender: WebContents,
-  png: unknown,
-  platform: NodeJS.Platform = process.platform,
-): Promise<void> {
-  if (platform !== 'darwin' || typeof png !== 'string' || png === '') {
-    throw new Error('the picture cannot be marked up here');
-  }
-  if (
-    feedbackWindow === null ||
-    feedbackWindow.isDestroyed() ||
-    feedbackWindow.webContents !== sender
-  ) {
-    throw new Error('only the feedback window marks its picture up');
-  }
-  markup ??= createMarkup(
-    (marked) => {
-      if (!sender.isDestroyed()) {
-        sender.send(FEEDBACK_MARKED_UP_CHANNEL, marked);
-      }
-    },
-    (error) => {
-      console.error(
-        'the marked up picture was not read:',
-        error instanceof Error ? error.message : error,
-      );
-    },
-  );
-  await markup.start(png);
+/** What else goes with the feedback, for as long as the feedback window is open. */
+export function feedbackContext(): FeedbackContext | null {
+  return context;
 }
 
-/** Ends the markup of the feedback window `sender`: its file is removed and its watch stopped. */
-export function endFeedbackMarkUp(sender: WebContents): void {
-  if (
-    feedbackWindow !== null &&
-    !feedbackWindow.isDestroyed() &&
-    feedbackWindow.webContents === sender
-  ) {
-    markup?.stop();
+/** The draft kept from the last time the window closed without a send. */
+export function feedbackDraft(): FeedbackDraft | null {
+  return draft;
+}
+
+const isFeedbackWindow = (sender: WebContents): boolean =>
+  feedbackWindow !== null && !feedbackWindow.isDestroyed() && feedbackWindow.webContents === sender;
+
+/** Keeps what the feedback window `sender` holds; null, after a send, forgets it. */
+export function saveFeedbackDraft(sender: WebContents, value: unknown): void {
+  if (isFeedbackWindow(sender) && (value === null || isFeedbackDraft(value))) {
+    draft = value;
+  }
+}
+
+/** Sizes the feedback window `sender` for its form or for the screenshot editor. */
+export function sizeFeedbackWindow(sender: WebContents, layout: unknown): void {
+  if (feedbackWindow === null || !isFeedbackWindow(sender)) {
+    return;
+  }
+  const size = layout === 'editor' ? EDITOR_SIZE : layout === 'form' ? FORM_SIZE : null;
+  if (size !== null) {
+    feedbackWindow.setContentSize(size.width, size.height);
+    feedbackWindow.center();
   }
 }
 
@@ -180,6 +171,7 @@ export function endFeedbackMarkUp(sender: WebContents): void {
 export async function openFeedbackWindow(
   parent: BrowserWindow | null,
   mayOpen: () => boolean,
+  contextNow: () => FeedbackContext,
 ): Promise<void> {
   if (feedbackWindow !== null && !feedbackWindow.isDestroyed()) {
     feedbackWindow.focus();
@@ -200,11 +192,12 @@ export async function openFeedbackWindow(
     picture = null;
     return;
   }
+  context = contextNow();
   const modalTo = parent !== null && !parent.isDestroyed() ? parent : undefined;
   const window = new BrowserWindow({
-    width: 460,
-    // The picture needs room: without one the window is as it was.
-    height: picture === null ? 540 : 720,
+    width: FORM_SIZE.width,
+    height: FORM_SIZE.height,
+    useContentSize: true,
     title: t('Feedback.Title'),
     parent: modalTo,
     modal: modalTo !== undefined,
@@ -220,8 +213,7 @@ export async function openFeedbackWindow(
   window.on('closed', () => {
     feedbackWindow = null;
     picture = null;
-    markup?.stop();
-    markup = null;
+    context = null;
   });
   loadAppPage(window, FEEDBACK_HASH);
 }
