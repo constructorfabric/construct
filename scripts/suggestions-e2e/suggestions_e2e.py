@@ -41,7 +41,7 @@ import subprocess
 import sys
 import threading
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 
 REFERENCE_SESSION = Path(__file__).resolve().parent.parent / "reference-session" / "reference_session.py"
@@ -80,8 +80,6 @@ ANOTHER_CARD = "another card"
 PLACES = ("shown", "unopened", "scrolled")
 # What a page shows: a chat, or an issue of a tracker with its comments, newest last.
 LAYOUTS = ("chat", "issue")
-# The key of the issue a page shows: a tracker of no real product.
-ISSUE_KEY = "PRJ-12"
 # The neutral rows between a scrolled request and the newest messages.
 SCROLL_ROWS = 80
 # The colleagues a request comes from: a first name and a surname, made up, drawn for each run.
@@ -337,13 +335,17 @@ def day_name(day: datetime.date) -> str:
     return f"{day:%A}, {day.day} {day:%B}"
 
 
-def run_words(rng: random.Random, person: str, asked: set[str], today: datetime.date) -> dict[str, str]:
+def run_words(
+    rng: random.Random, person: str, asked: set[str], today: datetime.date, taken: Collection[str] = ()
+) -> dict[str, str]:
     """The words that change on every run. The agent never suggests a request again once it was
     dismissed or closed: the id of a suggestion is who asks and what, and the summary of what does
     not always keep the number. So a request that is to give a card on every run comes from a
     colleague not in `asked`, the colleagues who asked with the same text before, and asks with a
-    number drawn for the run. `other` is a second colleague, for the messages around it, and
-    `week_ago` the day a week before today."""
+    number drawn for the run. `other` is a second colleague, for the messages around it,
+    `week_ago` the day a week before today, and `key` the key of the issue a page shows. The number
+    and the key are not in `taken`, those of the earlier runs: a card names one run, and the agent
+    does not take the request of one run for the issue of another."""
     names = [
         f"{first} {last}" for first in COLLEAGUES for last in SURNAMES if first.lower() != person.lower()
     ]
@@ -355,10 +357,17 @@ def run_words(rng: random.Random, person: str, asked: set[str], today: datetime.
     week_ago = today - datetime.timedelta(days=7)
     return {
         "colleague": colleague,
-        "run": str(rng.randint(1000, 9999)),
+        "run": not_taken(lambda: str(rng.randint(1000, 9999)), taken),
         "other": other,
         "week_ago": day_name(week_ago),
+        "key": not_taken(lambda: f"PRJ-{rng.randint(10000, 99999)}", taken),
     }
+
+
+def not_taken(draw: Callable[[], str], taken: Collection[str]) -> str:
+    while (drawn := draw()) in taken:
+        pass
+    return drawn
 
 
 def fill(text: str, words: dict[str, str], per_run: dict[str, str] | None = None) -> str:
@@ -369,6 +378,7 @@ def fill(text: str, words: dict[str, str], per_run: dict[str, str] | None = None
         "run": "0000",
         "other": f"{COLLEAGUES[1]} {SURNAMES[1]}",
         "week_ago": "Monday, 1 January",
+        "key": "PRJ-10000",
     }
     try:
         return text.format_map({**words, **per_run})
@@ -781,6 +791,8 @@ class Result:
     criteria: list[str] = dataclasses.field(default_factory=list)
     # The later record that was to close or change the card, with the words of the run.
     revision: str = ""
+    # The cards that came during the run for an earlier one, dismissed: whose they were.
+    late: list[str] = dataclasses.field(default_factory=list)
 
 
 class Revised(typing.NamedTuple):
@@ -804,6 +816,16 @@ def share_of(suggestion: dict, planted: str) -> float:
 
 def is_planted(suggestion: dict, planted: str) -> bool:
     return share_of(suggestion, planted) >= QUOTE_MATCH
+
+
+def names_run(suggestion: dict, words: dict[str, str]) -> bool:
+    """Whether the card is of the run of `words`: it is from the run's colleague, or its quote,
+    its summary or what one of its options does holds the run's number. The runs of a text differ
+    only in these words, so a card of an earlier run matches the planted text of a later one."""
+    texts = [suggestion.get("quote") or "", suggestion.get("what") or ""]
+    texts += [c.get("does") or "" for c in suggestion.get("choices", [])]
+    number = re.compile(rf"\b{re.escape(words['run'])}\b")
+    return words["colleague"] in (suggestion.get("from") or "") or any(number.search(t) for t in texts)
 
 
 def shows_later(suggestion: dict, planted: str, later: str) -> bool:
@@ -901,7 +923,7 @@ def comment_of(written: str) -> Comment:
     return Comment(author, text) if text else Comment("", written)
 
 
-def issue_html(title: str, description: str, comments: list[str], assignee: str) -> str:
+def issue_html(key: str, title: str, description: str, comments: list[str], assignee: str) -> str:
     """An issue of a tracker: its fields, the description, and `comments`, oldest first, each with
     its author and how long ago it was written. The newest has the id `newest`, so that the page
     opens at it. No comment carries a mark of the reader's own, such as a link to edit it."""
@@ -916,7 +938,7 @@ def issue_html(title: str, description: str, comments: list[str], assignee: str)
             f"<p>{html.escape(text)}</p></article>"
         )
     return ISSUE.format(
-        key=ISSUE_KEY,
+        key=html.escape(key),
         title=html.escape(title),
         assignee=html.escape(assignee),
         description=html.escape(description),
@@ -969,6 +991,27 @@ def check_skills(wanted: list[str], used: list[str]) -> tuple[bool, str]:
     return True, f"used {used_text}"
 
 
+class Earlier(typing.NamedTuple):
+    """A run played before, whose card may still come."""
+
+    scenario: str
+    run: int
+    words: dict[str, str]
+    # When the person moved on from its request.
+    moved: float
+
+
+class Playing(typing.NamedTuple):
+    """The run being played."""
+
+    result: Result
+    words: dict[str, str]
+    # The colleagues who asked with its text before it.
+    asked: set[str]
+    # The ids of the cards listed before the run, and of those dismissed as an earlier run's.
+    before: set[str]
+
+
 class Placed(typing.NamedTuple):
     # When the person moved on from the request: the wait for the card starts here.
     moved: float
@@ -999,6 +1042,7 @@ class Runner:
         self.make_chat = make_chat
         # No nudge yet: the first wait at the Mac nudges at once.
         self.last_nudge = 0.0
+        self.earlier: list[Earlier] = []
 
     def last_read(self) -> float:
         """When the agent last kept a new text of a window; 0 before the first one."""
@@ -1047,16 +1091,50 @@ class Runner:
             self.clock.sleep(1.0)
         return 0.0
 
-    def wait_for_planted(self, before: set[str], planted: str) -> dict | None:
-        """The planted card once it is listed. The Mac is free meanwhile: nothing is nudged."""
+    def wait_for_planted(self, playing: Playing, planted: str) -> dict | None:
+        """The planted card of the run once it is listed. One that does not name the run is
+        dismissed, and the wait goes on. The Mac is free meanwhile: nothing is nudged."""
         end = self.clock.now() + self.settings.waits.suggestion_s
         while True:
             for s in self.agent.suggestions():
-                if s["id"] not in before and is_planted(s, planted):
+                if s["id"] in playing.before or not is_planted(s, planted):
+                    continue
+                if names_run(s, playing.words):
                     return s
+                self.drop(playing, s, self.earlier_run(playing, s) or "a card that names no run")
             if self.clock.now() >= end:
                 return None
             self.clock.sleep(self.settings.waits.poll_s)
+
+    def earlier_run(self, playing: Playing, card: dict) -> str | None:
+        """Which earlier run the card names: one of this session, with how long after its move
+        it came, or one of an earlier session, by a colleague who asked with the text then."""
+        for e in reversed(self.earlier):
+            if names_run(card, e.words):
+                run = f"run {e.run}" if e.scenario == playing.result.scenario else f"{e.scenario} run {e.run}"
+                return f"late card of {run} after {self.clock.now() - e.moved:.0f} s"
+        if any(name in (card.get("from") or "") for name in playing.asked):
+            return "late card of an earlier session"
+        return None
+
+    def is_late(self, playing: Playing, card: dict) -> bool:
+        """Whether the card is of an earlier run, not of this one: then it is dismissed."""
+        why = None if names_run(card, playing.words) else self.earlier_run(playing, card)
+        if why is not None:
+            self.drop(playing, card, why)
+        return why is not None
+
+    def drop(self, playing: Playing, card: dict, why: str) -> None:
+        """Dismisses a card that is not the run's own and says whose it is in the run's row. The
+        result of the run it is of does not change."""
+        result = playing.result
+        playing.before.add(card["id"])
+        result.late.append(why)
+        print(f"{result.scenario} {result.run}: {why}, dismissed", flush=True)
+        try:
+            self.agent.dismiss(card["id"])
+        except AgentError as e:
+            print(f"{result.scenario} {result.run}: the card is left in the list ({e})", flush=True)
 
     def show(
         self,
@@ -1130,7 +1208,7 @@ class Runner:
         if scenario.layout == "issue":
             description = fill(scenario.description, self.settings.words, per_run)
             person = fill("{person}", self.settings.words, per_run)
-            shown = issue_html(title, description, [*others, planted], person)
+            shown = issue_html(per_run["key"], title, description, [*others, planted], person)
         else:
             shown = page_html(title, planted, others, scenario.place)
         page = PageServer(f"{scenario.name}-{per_run['run']}.html", shown)
@@ -1215,17 +1293,18 @@ class Runner:
             self.clock.sleep(self.settings.waits.poll_s)
 
     def check_cards(
-        self, result: Result, scenario: Scenario, before: set[str], messages: list[str], placed: Placed, held_before: int
+        self, playing: Playing, scenario: Scenario, messages: list[str], placed: Placed, held_before: int
     ) -> None:
         """No card for a request that is to give none, and with `one`, the card of the request,
-        the first of `messages`, and none for the others."""
+        the first of `messages`, and none for the others. A card of an earlier run is dismissed."""
+        result = playing.result
         problem = self.wait_for_look(placed, held_before)
         result.time = problem or f"looked {self.clock.now() - placed.moved:.0f} s after the move"
         result.skills = "-"
         found = {}
         for s in self.agent.suggestions():
-            which = planted_one(s, messages) if s["id"] not in before else None
-            if which is not None:
+            which = planted_one(s, messages) if s["id"] not in playing.before else None
+            if which is not None and not self.is_late(playing, s):
                 found.setdefault(which, []).append(s)
         result.cards = [s["id"] for cards in found.values() for s in cards]
         wanted = {0: 1} if scenario.expect == "one" else {}
@@ -1238,19 +1317,11 @@ class Runner:
         result.suggestion = {"cards": [s for cards in found.values() for s in cards]}
         result.passed = not problem and got == wanted
 
-    def revise(
-        self,
-        result: Result,
-        scenario: Scenario,
-        before: set[str],
-        planted: str,
-        moved: float,
-        per_run: dict,
-        folder: Path,
-    ) -> None:
+    def revise(self, playing: Playing, scenario: Scenario, planted: str, moved: float, folder: Path) -> None:
         """Waits for the planted card, then types the later record into a Claude Code chat, and
         waits until the card is closed or changed in place, with no second card."""
-        found = self.wait_for_planted(before, planted)
+        result, per_run = playing.result, playing.words
+        found = self.wait_for_planted(playing, planted)
         if found is None:
             result.got = "none"
             result.time = f"none in {self.clock.now() - moved:.0f} s after the move"
@@ -1277,7 +1348,7 @@ class Runner:
                 if placed.problem:
                     result.time = f"card {listed:.0f} s, {placed.problem}"
                     return
-                revised = self.wait_for_revision(found, before, planted, later)
+                revised = self.wait_for_revision(playing, found, planted, later)
         except SetupError:
             # The Mac stops the script before the run is kept: its card is not left in the list.
             try:
@@ -1291,12 +1362,13 @@ class Runner:
         result.time = f"card {listed:.0f} s, {revised.got} {revised.at - placed.moved:.0f} s after the revision"
         result.passed = revised.got == scenario.expect
 
-    def wait_for_revision(self, found: dict, before: set[str], planted: str, later: str) -> Revised:
+    def wait_for_revision(self, playing: Playing, found: dict, planted: str, later: str) -> Revised:
         """What the `later` record did to the card `found` of the `planted` request, once
         `revision_s` passed: the card is `closed` (its id is not listed), `changed` (its quote
         shows the later record) or still `open`; or, as soon as one is listed, there is another
         card of either text. The whole wait is watched, as a second card of the later record may
-        come a pass after the first one changed. The Mac is free meanwhile: nothing is nudged."""
+        come a pass after the first one changed. A card of an earlier run is dismissed. The Mac
+        is free meanwhile: nothing is nudged."""
         end = self.clock.now() + self.settings.waits.revision_s
         seen: tuple[str, float] | None = None
         while True:
@@ -1305,7 +1377,10 @@ class Runner:
             others = [
                 s
                 for s in listed
-                if s["id"] not in before and s["id"] != found["id"] and planted_one(s, [planted, later]) is not None
+                if s["id"] not in playing.before
+                and s["id"] != found["id"]
+                and planted_one(s, [planted, later]) is not None
+                and not self.is_late(playing, s)
             ]
             cards = ([same] if same else []) + others
             if others:
@@ -1323,15 +1398,16 @@ class Runner:
         asked_file = self.settings.work_dir / ASKED
         lines = asked_file.read_text().splitlines() if asked_file.is_file() else []
         text = json.dumps(scenario.text)
-        asked = {n for n, _, t in (line.partition("\t") for line in lines) if t in ("", text)}
+        asked = {n for n, _, t in (line.partition("\t") for line in lines) if n and t in ("", text)}
         today = datetime.date.fromtimestamp(self.clock.now())
-        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked, today)
+        taken = {e.words[k] for e in self.earlier for k in ("run", "key")}
+        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked, today, taken)
         with asked_file.open("a") as f:
             f.write(f"{per_run['colleague']}\t{text}\n")
         planted = fill(scenario.text, self.settings.words, per_run)
         result.request = planted
         result.criteria = [fill(c, self.settings.words, per_run) for c in scenario.criteria]
-        before = {s["id"] for s in self.agent.suggestions()}
+        playing = Playing(result, per_run, asked, {s["id"] for s in self.agent.suggestions()})
         held_before = self.suggester().get("held_now", 0)
         plant = {
             "window": self.plant_note,
@@ -1340,24 +1416,25 @@ class Runner:
             "chat": self.plant_idea,
         }
         with plant[scenario.way](scenario, planted, per_run, folder) as placed:
+            # Its card may still come during a later run.
+            self.earlier.append(Earlier(scenario.name, n, per_run, placed.moved))
             if placed.problem:
                 result.got = "none"
                 result.time = placed.problem
                 return result
             if scenario.expect == "suggestion":
-                self.carry_out(result, scenario, wanted, before, planted, placed.moved)
+                self.carry_out(playing, scenario, wanted, planted, placed.moved)
             elif scenario.revision:
-                self.revise(result, scenario, before, planted, placed.moved, per_run, folder)
+                self.revise(playing, scenario, planted, placed.moved, folder)
             else:
                 messages = [planted, *(fill(o, self.settings.words, per_run) for o in scenario.others)]
-                self.check_cards(result, scenario, before, messages, placed, held_before)
+                self.check_cards(playing, scenario, messages, placed, held_before)
         return result
 
-    def carry_out(
-        self, result: Result, scenario: Scenario, wanted: list[str], before: set[str], planted: str, moved: float
-    ) -> None:
+    def carry_out(self, playing: Playing, scenario: Scenario, wanted: list[str], planted: str, moved: float) -> None:
         """Waits for the planted card, runs its option, checks the skills and asks the judge."""
-        found = self.wait_for_planted(before, planted)
+        result = playing.result
+        found = self.wait_for_planted(playing, planted)
         if found is None:
             result.got = "none"
             result.time = f"none in {self.clock.now() - moved:.0f} s after the move"
@@ -1430,7 +1507,7 @@ def render(results: list[Result], passes: int) -> str:
             r.got,
             r.skills,
             r.judge,
-            r.time,
+            "; ".join(t for t in (r.time, *r.late) if t),
             NOT_JUDGED if not r.judged else "pass" if r.passed else "FAIL",
         ]
         for r in results

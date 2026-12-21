@@ -76,7 +76,10 @@ class FakeAgent(e2e.Agent):
     the first one instead: `card` lists a card of its own, `close` takes the first card off the
     list, `change` gives it the quote of the later text, `requote` a new quote with no word of the
     later text, `reword` a quote with no word of either text, and `nothing` leaves it. With
-    `then_card`, two looks later it lists a card of the later text too."""
+    `then_card`, two looks later it lists a card of the later text too.
+
+    With `skip_first`, it lists no card for the first text planted. `stray` gives the cards of
+    other runs, which it lists too, from what the desk has shown."""
 
     def __init__(
         self,
@@ -99,10 +102,14 @@ class FakeAgent(e2e.Agent):
         elsewhere=(),
         on_later="card",
         then_card=False,
+        skip_first=False,
+        stray=None,
     ):
         super().__init__(Path("/nonexistent/agent.sock"))
         self.on_later = on_later
         self.then_card = then_card
+        self.skip_first = skip_first
+        self.stray = stray
         self.desk = desk
         self.screen = screen if screen is not None else {"text": {"state": "collecting"}}
         self.read_after = read_after
@@ -208,7 +215,7 @@ class FakeAgent(e2e.Agent):
                 self.looking_at, self.looks_now = planted, 0
                 self.cards += 1
             self.looks_now += 1
-            quote = planted.split("?")[0].splitlines()[-1]
+            quote = quote_of(planted)
             if self.looks_now == self.after and self.cards > 1 and self.on_later != "card":
                 first = next(s for s in self.listed if s["id"] == "new")
                 if self.on_later == "close":
@@ -221,7 +228,7 @@ class FakeAgent(e2e.Agent):
                     first["quote"] = "A wholly different summary about weather and lunch plans"
             elif self.looks_now == self.after + 2 and self.cards > 1 and self.then_card:
                 self.listed.append({"id": f"new{self.cards}", "quote": quote, "choices": [{"id": "dismiss"}]})
-            elif self.looks_now == self.after:
+            elif self.looks_now == self.after and not (self.skip_first and self.cards == 1):
                 if self.cards == 1:
                     self.listed.extend(self.others)
                 self.listed.append(
@@ -232,7 +239,38 @@ class FakeAgent(e2e.Agent):
                         **self.card,
                     }
                 )
+        listed = {s["id"] for s in self.listed}
+        self.listed += [s for s in (self.stray(self.desk) if self.stray else []) if s["id"] not in listed]
         return list(self.listed)
+
+
+# The colleague who asked in an earlier session.
+EARLIER = "Kai Berg"
+# A seed whose second run draws the key of the first, when the keys taken were not drawn again.
+SAME_KEY_SEED = 68893
+
+
+def quote_of(planted):
+    """The quote of the fake agent's card of a planted text."""
+    return planted.split("?")[0].splitlines()[-1]
+
+
+def from_earlier_session(desk):
+    """A card of the first text planted, as an earlier session's run of it gives it: by a
+    colleague who asked with it then, and with another number. Listed once the person moved on."""
+    if desk.moved_at is None:
+        return []
+    quote = re.sub(r"\b\d{4}\b", "1111", quote_of(desk.texts[0]))
+    return [{"id": "stray", "from": EARLIER, "quote": quote, "choices": [{"id": "dismiss"}]}]
+
+
+def naming_no_run(desk):
+    """A card of the text planted that names no run: no number and from no colleague of it.
+    Listed once the person moved on."""
+    if desk.moved_at is None:
+        return []
+    quote = re.sub(r"\b\d{4}\b", "", quote_of(desk.texts[-1]))
+    return [{"id": "nameless", "from": "Someone", "quote": quote, "choices": [{"id": "do_it"}]}]
 
 
 PASS = '{"verdict": "pass", "reason": "it names the day, the count and the report"}'
@@ -281,6 +319,8 @@ class FakeDesk:
         self.lock_on_open = lock_on_open
         self.coming: float | None = None
         self.seen_in_front = False
+        self.texts: list[str] = []
+        self.pages: list[str] = []
 
     def check(self):
         pass
@@ -296,6 +336,7 @@ class FakeDesk:
         self.opened_at = self.clock.now()
         self.bundle = bundle
         self.planted = text
+        self.texts.append(text)
         if self.front_after is not None:
             self.coming = self.opened_at + self.front_after
 
@@ -328,6 +369,7 @@ class FakeDesk:
         self.calls.append(("open", url))
         with urllib.request.urlopen(url, timeout=5) as page:
             self.page_html = page.read().decode()
+        self.pages.append(self.page_html)
         body = self.page_html.split("</head>")[-1]
         lines = (line.strip() for line in re.sub(r"<[^>]+>", "\n", body).splitlines())
         self.opened(e2e.CHROME_BUNDLE, html.unescape("\n".join(line for line in lines if line)))
@@ -478,7 +520,7 @@ class RunTest(unittest.TestCase):
         moves = [c for c in desk.calls if c[0] != "nudge"]
         self.assertEqual([c[0] for c in moves], ["open", "go", "close"])
         self.assertEqual(moves[0][1], moves[2][1])
-        self.assertIn(f"<h1>{e2e.ISSUE_KEY} Planning report {drawn['run']}</h1>", desk.page_html)
+        self.assertIn(f"<h1>{drawn['key']} Planning report {drawn['run']}</h1>", desk.page_html)
         self.assertIn("<dt>Assignee</dt><dd>Alex</dd>", desk.page_html)
         # The PM's comment is the newest, after the other colleague's, and in view.
         older, newest = desk.page_html.split('<article id="newest">')
@@ -487,6 +529,49 @@ class RunTest(unittest.TestCase):
         self.assertIn(f"<p>Alex, for the planning report {drawn['run']}:", newest)
         [result] = self.results()
         self.assertTrue(result["passed"])
+
+    def test_a_card_of_an_earlier_run_that_comes_late_is_dismissed_and_the_run_waits_for_its_own(self):
+        settings = settings_file(self.folder, runs=2, passes=1)
+
+        def late(desk):
+            if len(desk.texts) < 2:
+                return []
+            return [{"id": "late", "quote": quote_of(desk.texts[0]), "choices": [{"id": "do_it"}, {"id": "dismiss"}]}]
+
+        code, out, agent, desk = run_main(self.folder, settings=settings, agent_kw={"skip_first": True, "stray": late})
+        self.assertEqual(code, 0, out)
+        self.assertIn("colleague-request-in-window: 1 of 2 runs passed, 1 needed: pass", out)
+        # The card of run 1 is dismissed as soon as it is listed, and run 2 waits for its own.
+        acts = [a for a in agent.asked if a.startswith(("run ", "dismiss "))]
+        self.assertEqual(acts, ["dismiss late", "run new2 do_it", "dismiss new2"])
+        first, second = self.results()
+        self.assertEqual((first["got"], first["passed"], first["late"]), ("none", False, []))
+        self.assertEqual((second["got"], second["passed"]), ("suggestion", True))
+        [late_one] = second["late"]
+        self.assertRegex(late_one, r"^late card of run 1 after \d+ s$")
+        self.assertIn(f"; {late_one} |", out)
+
+    def test_a_card_that_names_no_run_is_dismissed_and_the_run_waits_for_its_own(self):
+        # The card that names no run is listed before the run's own.
+        code, out, agent, _ = run_main(self.folder, agent_kw={"stray": naming_no_run})
+        self.assertEqual(code, 0, out)
+        acts = [a for a in agent.asked if a.startswith(("run ", "dismiss "))]
+        self.assertEqual(acts, ["dismiss nameless", "run new do_it", "dismiss new"])
+        [result] = self.results()
+        self.assertEqual((result["passed"], result["late"]), (True, ["a card that names no run"]))
+
+    def test_each_run_shows_an_issue_key_of_its_own(self):
+        settings = settings_file(self.folder, runs=2, passes=1)
+        # With this seed the second run draws the key of the first, which is drawn again.
+        code, out, _, desk = run_main(
+            self.folder, settings=settings, argv=("run", "--only", "pm-comment-in-tracker"), seed=SAME_KEY_SEED
+        )
+        self.assertEqual(code, 0, out)
+        keys = [re.search(r"<h1>(PRJ-\d{5}) Planning report (\d+)</h1>", page).groups() for page in desk.pages]
+        self.assertEqual(len(keys), 2)
+        self.assertNotEqual(keys[0][0], keys[1][0])
+        for page, (key, _) in zip(desk.pages, keys, strict=True):
+            self.assertIn(f"<title>{key} Planning report", page)
 
     def test_the_person_moves_on_once_the_note_is_read_and_leaves_the_mac_after_the_other_place(self):
         settings = settings_file(self.folder, waits={"away_s": 30})
@@ -761,6 +846,16 @@ class RunTest(unittest.TestCase):
         self.assertNotIn("Nora", drawn)
         self.assertEqual(len(drawn), len(e2e.COLLEAGUES) - 1)
 
+    def test_a_number_or_a_key_of_an_earlier_run_is_drawn_again(self):
+        today = datetime.date(2025, 12, 11)
+        first = e2e.run_words(random.Random(5), "Alex", set(), today)
+        # The same draws, with the number and the key of the first run taken.
+        again = e2e.run_words(random.Random(5), "Alex", set(), today, {first["run"], first["key"]})
+        self.assertEqual(again["colleague"], first["colleague"])
+        self.assertNotEqual(again["run"], first["run"])
+        self.assertNotEqual(again["key"], first["key"])
+        self.assertRegex(again["key"], r"^PRJ-\d{5}$")
+
     def test_keep_leaves_the_card(self):
         code, out, agent, _ = run_main(self.folder, argv=("run", "--only", WINDOW, "--keep"))
         self.assertEqual(code, 0, out)
@@ -870,6 +965,35 @@ class NoCardTest(unittest.TestCase):
                 self.assertEqual((result["got"], result["passed"]), ("1 for the request", False))
                 self.assertEqual(result["cards"], ["card0"])
                 self.assertEqual(agent.asked[-1], "dismiss card0")
+
+    def test_a_late_card_of_an_earlier_session_is_dismissed_and_does_not_count(self):
+        name = "answered-request-in-window"
+        text = json.dumps(next(s.text for s in e2e.load_scenarios() if s.name == name))
+        folder = Path(tempfile.mkdtemp())
+        (folder / "work").mkdir()
+        (folder / "work" / e2e.ASKED).write_text(f"{EARLIER}\t{text}\n")
+        code, out, agent, _ = run_main(
+            folder, argv=("run", "--only", name), agent_kw={"after": None, "stray": from_earlier_session}
+        )
+        self.assertEqual(code, 0, out)
+        [run] = list((folder / "work" / "runs").iterdir())
+        [result] = json.loads((run / "results.json").read_text())
+        self.assertEqual((result["got"], result["passed"]), ("none", True))
+        self.assertEqual(result["late"], ["late card of an earlier session"])
+        self.assertIn("dismiss stray", agent.asked)
+
+    def test_a_blank_line_of_the_asked_list_makes_no_card_late(self):
+        name = "answered-request-in-window"
+        folder = Path(tempfile.mkdtemp())
+        (folder / "work").mkdir()
+        (folder / "work" / e2e.ASKED).write_text("\n")
+        code, out, _, _ = run_main(
+            folder, argv=("run", "--only", name), agent_kw={"after": None, "cards_for": (NO_CARD[name],)}
+        )
+        self.assertEqual(code, 1, out)
+        [run] = list((folder / "work" / "runs").iterdir())
+        [result] = json.loads((run / "results.json").read_text())
+        self.assertEqual((result["got"], result["late"]), ("1 for the request", []))
 
     def test_a_card_that_comes_with_a_late_pass_still_fails(self):
         name = "message-of-last-week-in-window"
@@ -1029,6 +1153,25 @@ class RevisionTest(unittest.TestCase):
                 dismissed = [a for a in agent.asked if a.startswith("dismiss ")]
                 self.assertEqual(dismissed, [] if expect == "closed" else ["dismiss new"])
 
+    def test_a_late_card_of_an_earlier_session_during_the_revision_is_not_a_second_card(self):
+        name = "request-done-in-claude-chat"
+        folder = Path(tempfile.mkdtemp())
+        (folder / "work").mkdir()
+        text = json.dumps(next(s.text for s in e2e.load_scenarios() if s.name == name))
+        (folder / "work" / e2e.ASKED).write_text(f"{EARLIER}\t{text}\n")
+
+        def after_the_record(desk):
+            return from_earlier_session(desk) if desk.typed else []
+
+        agent_kw = {"on_later": "close", "stray": after_the_record}
+        code, out, agent, _ = run_main(folder, argv=("run", "--only", name), agent_kw=agent_kw)
+        self.assertEqual(code, 0, out)
+        [run] = list((folder / "work" / "runs").iterdir())
+        [result] = json.loads((run / "results.json").read_text())
+        self.assertEqual((result["got"], result["passed"]), ("closed", True))
+        self.assertEqual(result["late"], ["late card of an earlier session"])
+        self.assertIn("dismiss stray", agent.asked)
+
     def test_a_card_that_the_later_record_does_not_close_or_change_as_expected_fails(self):
         cases = [
             (WITHDRAWN, "nothing", "open", ["dismiss new"]),
@@ -1144,9 +1287,14 @@ class PageTest(unittest.TestCase):
 
     def test_an_issue_shows_its_comments_oldest_first_the_newest_in_view(self):
         page = e2e.issue_html(
-            "Report <1>", "Collect & send", ["Ann Berg: first", "Bob Dahl: second", "Cy Holm (PM): <b>ask</b>"], "Alex"
+            "PRJ-7",
+            "Report <1>",
+            "Collect & send",
+            ["Ann Berg: first", "Bob Dahl: second", "Cy Holm (PM): <b>ask</b>"],
+            "Alex",
         )
-        self.assertIn(f"<h1>{e2e.ISSUE_KEY} Report &lt;1&gt;</h1>", page)
+        self.assertIn("<title>PRJ-7 Report &lt;1&gt;</title>", page)
+        self.assertIn("<h1>PRJ-7 Report &lt;1&gt;</h1>", page)
         self.assertIn("<dt>Assignee</dt><dd>Alex</dd>", page)
         self.assertIn("<p>Collect &amp; send</p>", page)
         articles = page.split("<article")[1:]
@@ -1707,6 +1855,20 @@ class MatchTest(unittest.TestCase):
         self.assertTrue(e2e.is_planted({"quote": "look through your Claude Code sessions"}, planted))
         self.assertFalse(e2e.is_planted({"quote": "water the office plants"}, planted))
         self.assertFalse(e2e.is_planted({"quote": ""}, planted))
+
+    def test_a_card_names_its_run_by_the_colleague_or_by_the_number(self):
+        words = {"colleague": "Nora Berg", "run": "4821"}
+        cases = {
+            "from the colleague": ({"from": "Nora Berg (PM)", "quote": "could you check the sessions"}, True),
+            "the number in the quote": ({"from": "Omar Lind", "quote": "for the report 4821, could you"}, True),
+            "the number in the summary": ({"what": "Omar asks for report 4821"}, True),
+            "the number in an option": ({"choices": [{"does": "Answers with report 4821."}]}, True),
+            "neither": ({"from": "Omar Lind", "quote": "for the report 1234", "choices": [{"id": "x"}]}, False),
+            "a longer number": ({"quote": "for the report 48210"}, False),
+        }
+        for case, (card, named) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(e2e.names_run(card, words), named)
 
     def test_the_skills_check_names_what_is_missing(self):
         self.assertEqual(e2e.check_skills(["a"], ["a", "b"]), (True, "used a, b"))
