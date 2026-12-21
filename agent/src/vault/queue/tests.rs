@@ -1,3 +1,5 @@
+//! Collection consent, isolation, replay and erasure of queued records.
+
 #![allow(clippy::unwrap_used)]
 use super::*;
 use connectors::{Author, Role, Turn};

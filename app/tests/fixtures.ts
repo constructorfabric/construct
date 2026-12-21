@@ -1,9 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   chmodSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -32,6 +34,41 @@ export function gate(): { readonly promise: Promise<void>; readonly release: () 
 
 export const appDir = path.resolve(__dirname, '..');
 export const agentBinary = path.resolve(appDir, '..', 'target', 'release', 'construct-agent');
+
+// The production Mac binary always starts locked. Only the integration test
+// executable can start a worker directly, and it verifies the parent's private
+// directory layout before touching any files (agent/tests/common/service.rs).
+let testWorker: string | undefined;
+function macTestWorker(): string {
+  if (testWorker) return testWorker;
+  const output = execFileSync(
+    'cargo',
+    [
+      'test',
+      '--locked',
+      '-p',
+      'construct-agent',
+      '--test',
+      'run_binary',
+      '--no-run',
+      '--message-format=json',
+    ],
+    { cwd: appDir, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+  );
+  for (const line of output.trim().split('\n')) {
+    const artifact: unknown = JSON.parse(line);
+    if (
+      isRecord(artifact) &&
+      isRecord(artifact.target) &&
+      artifact.target.name === 'run_binary' &&
+      typeof artifact.executable === 'string'
+    ) {
+      testWorker = artifact.executable;
+      return testWorker;
+    }
+  }
+  throw new Error('Cargo did not produce the Mac test worker');
+}
 
 // Under a virtual display on a VPS the Chromium sandbox cannot start, and `--no-sandbox` turns it
 // off for every process. `sandbox: true` on the window still keeps Node out of the renderer, which
@@ -357,19 +394,31 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
   // needs nothing.
   // eslint-disable-next-line no-empty-pattern
   session: async ({}, use) => {
-    const runtimeDir = mkdtempSync(path.join(tmpdir(), 'cb-run-'));
+    const mac = process.platform === 'darwin';
+    const binary = mac ? macTestWorker() : agentBinary;
+    const root = mac
+      ? path.join('/private/tmp', `agent-${randomUUID().slice(0, 8)}-${process.pid}`)
+      : null;
+    if (root) mkdirSync(root, { mode: 0o700 });
+    const directory = (name: string): string => {
+      if (!root) return mkdtempSync(path.join(tmpdir(), 'cb-' + name + '-'));
+      const dir = path.join(root, name);
+      mkdirSync(dir, { mode: 0o700 });
+      return dir;
+    };
+    const runtimeDir = directory('run');
     const userDataDir = mkdtempSync(path.join(tmpdir(), 'cb-data-'));
     // The agent reads its settings and looks for its login service in the home directory: a
     // private one keeps a model or a service of the machine running the test out of the page
     // and its screenshots.
-    const homeDir = mkdtempSync(path.join(tmpdir(), 'cb-home-'));
+    const homeDir = directory('home');
     // The agent also starts its PostgreSQL; its data goes to a throw-away directory.
-    const dataHome = mkdtempSync(path.join(tmpdir(), 'cb-pg-'));
+    const dataHome = directory('data');
     const logDir = mkdtempSync(path.join(tmpdir(), 'cb-log-'));
     // The tools' session files are fake and private, whatever the real ones say on this machine.
     const codexHome = mkdtempSync(path.join(tmpdir(), 'cb-codex-'));
     const claudeHome = mkdtempSync(path.join(tmpdir(), 'cb-claude-'));
-    const configHome = path.join(homeDir, '.config');
+    const configHome = root ? directory('config') : path.join(homeDir, '.config');
     const logPath = path.join(logDir, 'agent.log');
     // The person has answered the first-start question and kept the switches as they are: a
     // test that is about the question, or about collection being off, writes its own file.
@@ -395,9 +444,18 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
 
     const startAgent = async (): Promise<void> => {
       const log = openSync(logPath, 'a');
-      agent = spawn(agentBinary, ['run'], { env, stdio: ['ignore', log, log] });
+      const args = mac
+        ? ['--exact', '--ignored', '--nocapture', 'service::worker::fixture']
+        : ['run'];
+      agent = spawn(binary, args, {
+        env: mac
+          ? { ...env, CONSTRUCT_FIXTURE_TMP: '/private/tmp', RUST_MIN_STACK: '8388608' }
+          : env,
+        stdio: ['ignore', log, log],
+      });
       closeSync(log);
       await expect(() => {
+        expect(existsSync(agentSocketPath(env, process.platform))).toBe(true);
         execFileSync(agentBinary, ['status'], { env, stdio: 'ignore' });
       }).toPass({ timeout: 10_000 });
     };
@@ -445,6 +503,7 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
         logDir,
         codexHome,
         claudeHome,
+        ...(root ? [root] : []),
       ]) {
         rmSync(dir, { recursive: true, force: true });
       }

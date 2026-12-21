@@ -113,8 +113,8 @@ test('the Status page shows the database and the Construct gear of the real agen
       /^(ready|starting|failed)$/,
     );
   }
-  if (process.platform === 'darwin') {
-    // The agent has no pgvector for macOS yet: neither the database nor the gear can run.
+  if (process.platform === 'darwin' && process.arch !== 'arm64') {
+    // The macOS build of pgvector requires Apple Silicon.
     await expect(page.locator('#database-state')).toHaveText('Failed', {
       timeout: refreshDeadlineMs,
     });

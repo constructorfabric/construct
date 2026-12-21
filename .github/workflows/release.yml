@@ -174,6 +174,10 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw "$info")" = Construct
           icon=$(plutil -extract CFBundleIconFile raw "$info")
           cmp app/assets/icon.icns "$memory/Contents/Resources/$icon"
+      - name: Test the macOS lock screen with an isolated supervisor
+        if: runner.os == 'macOS'
+        working-directory: app
+        run: ./node_modules/.bin/playwright test tests/vault.spec.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
