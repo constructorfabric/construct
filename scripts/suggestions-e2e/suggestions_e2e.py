@@ -1268,8 +1268,9 @@ class Runner:
         """Waits until the agent has looked at the request and holds no more requests than before
         the run; nothing, or why it did not. A pass asks about every record queued while it runs,
         so the first pass that ended after the read, asked and got an answer looked at the request.
-        One with no answer leaves the records queued for the next; one whose answer was unreadable
-        drops them, so the run cannot tell."""
+        One with no answer, or with records put back because their answers could not be read, leaves
+        them queued for the next; one that gave up records it could not read in two passes drops
+        them, so the run cannot tell."""
         end = self.clock.now() + self.settings.waits.suggestion_s
         while True:
             suggester = self.suggester()
@@ -1280,9 +1281,9 @@ class Runner:
             )
             looked = False
             for _, p in (e for e in ended if e[0] > placed.read and e[1]["asked"]):
-                if p["unreadable"]:
-                    return f"the agent's answer was unreadable {waited}"
-                if not p["missing"]:
+                if p.get("given_up"):
+                    return f"the agent gave up records it could not read {waited}"
+                if not p["missing"] and not p.get("put_back"):
                     looked = True
                     break
             held = suggester.get("held_now", 0) - held_before

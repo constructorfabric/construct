@@ -627,6 +627,61 @@ async fn a_commitment_the_profile_holds_in_these_words_is_linked_and_the_host_is
     assert!(rig.host.statements.lock().unwrap().is_empty());
 }
 
+/// An answerer whose answers cannot be read; the person's request reaches the host during the
+/// first call.
+struct Unreadable {
+    host: Arc<Host>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Ask for Unreadable {
+    async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            *self.host.waits.lock().unwrap() = true;
+        }
+        Answer::Text("Sorry.".into())
+    }
+}
+
+#[tokio::test]
+async fn a_request_of_the_person_during_an_unreadable_answer_goes_before_the_second_ask() {
+    let rig = Rig::new(json!([]), true).await;
+    let answerer = Arc::new(Unreadable {
+        host: rig.host.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let suggest = Suggester::new(
+        Suggestions::open(&rig.root.join("unreadable")),
+        rig.settings.clone(),
+        answerer.clone(),
+        Config::default(),
+    );
+    name_the_person(&suggest);
+    suggest.set_profile(rig.host.clone());
+    suggest.offer(&Turn {
+        tool: "claude-code".into(),
+        session: "s2".into(),
+        time: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .unwrap()
+            .format(&Rfc3339)
+            .unwrap(),
+        folder: "/w".into(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Person,
+        text: "Bob: please fix the import".into(),
+        tools: Vec::new(),
+    });
+    let outcome = suggest.pass().await;
+    assert_eq!(answerer.calls.load(Ordering::SeqCst), 1);
+    assert_eq!((outcome.unreadable, outcome.put_back), (1, 0));
+    // The record waited, and the pass after the person's request asks about it again.
+    *rig.host.waits.lock().unwrap() = false;
+    assert_eq!(suggest.pass().await.asked, 1);
+}
+
 #[tokio::test]
 async fn the_suggester_asks_nothing_while_a_request_of_the_person_waits_and_loses_nothing() {
     let rig = Rig::new(json!(["n-atlas"]), true).await;
