@@ -183,12 +183,12 @@ class FakeAgent(e2e.Agent):
     def outcome_of(self, n):
         """What pass `n`, from 1, asked and got."""
         changed = self.outcomes[n - 1] if n <= len(self.outcomes) else {}
-        return {"asked": 1, "missing": 0, "unreadable": 0, **changed}
+        return {"asked": 1, "missing": 0, "unreadable": 0, "put_back": 0, "given_up": 0, **changed}
 
     def looked(self):
         """Whether a pass that ended after it read the planted text got an answer."""
         return self.planted_read_at is not None and any(
-            at > self.planted_read_at and o["asked"] and not o["missing"] and not o["unreadable"]
+            at > self.planted_read_at and o["asked"] and not o["missing"] and not o["put_back"] and not o["given_up"]
             for at, o in ((at, self.outcome_of(n)) for n, at in enumerate(self.passes(), 1))
         )
 
@@ -848,8 +848,11 @@ class NoCardTest(unittest.TestCase):
     def test_the_first_pass_after_the_read_that_got_an_answer_decides(self):
         cases = [
             # What later passes got is about other records.
-            ({"pass_every": 2.0, "outcomes": [{}] * 3 + [{"unreadable": 1}] * 200}, r"^looked 1\d s"),
+            ({"pass_every": 2.0, "outcomes": [{}] * 3 + [{"given_up": 1}] * 200}, r"^looked 1\d s"),
             ({"outcomes": [{"missing": 1}]}, r"^looked 3\d s"),
+            ({"outcomes": [{"put_back": 1}]}, r"^looked 3\d s"),
+            # An answer that could not be read was asked again in the same call, and the second one was read.
+            ({"outcomes": [{"unreadable": 1}]}, r"^looked 1\d s"),
             ({"outcomes": [{"asked": 0}, {"missing": 1}]}, r"^looked 5\d s"),
             # The read is at 11 s and the move at 12 s: the one pass between them looked.
             ({"read_after": 11.0, "pass_every": 11.5, "passes_for": 11.5}, r"^looked \d+ s"),
@@ -871,9 +874,10 @@ class NoCardTest(unittest.TestCase):
             # person waits on the model, looked at nothing.
             ({"outcomes": [{"missing": 1}] * 20}, "the agent did not look in 2"),
             ({"outcomes": [{"asked": 0}] * 20}, "the agent did not look in 2"),
-            # An unreadable answer drops the records it was about.
-            ({"outcomes": [{"unreadable": 1}]}, "the agent's answer was unreadable "),
-            ({"outcomes": [{"missing": 1}, {"unreadable": 1}]}, "the agent's answer was unreadable "),
+            ({"outcomes": [{"put_back": 1}] * 20}, "the agent did not look in 2"),
+            # Records the agent could not read in two passes are dropped.
+            ({"outcomes": [{"given_up": 1}]}, "the agent gave up records it could not read "),
+            ({"outcomes": [{"put_back": 1}, {"given_up": 1}]}, "the agent gave up records it could not read "),
         ]
         for agent_kw, says in cases:
             with self.subTest(agent_kw=str(agent_kw)[:80]):

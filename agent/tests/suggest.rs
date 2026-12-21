@@ -20,7 +20,7 @@ use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::screen_text::ScreenTexts;
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::store::{Kind, State, Suggestions};
-use construct_agent::suggest::{CALL_BYTES, Config, Outcome, Suggester};
+use construct_agent::suggest::{CALL_BYTES, Config, Outcome, PER_PASS, Suggester};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -509,7 +509,9 @@ async fn an_unreadable_answer_adds_nothing_and_the_good_items_of_a_mixed_one_sta
     rig.suggest.offer(&turn("claude-code", "s1", 3, ASK));
     rig.fake
         .says_answer(Answer::Text("Sorry, I cannot help.".into()));
-    assert!(rig.suggest.pass().await.unreadable);
+    rig.fake.says_answer(Answer::Refused);
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.unreadable, outcome.put_back), (2, 1));
     assert!(rig.suggest.store().all().is_empty());
 
     rig.suggest.offer(&turn("claude-code", "s1", 2, ASK));
@@ -524,6 +526,77 @@ async fn an_unreadable_answer_adds_nothing_and_the_good_items_of_a_mixed_one_sta
     )));
     let outcome = rig.suggest.pass().await;
     assert_eq!(outcome.added, 1);
+}
+
+#[tokio::test]
+async fn an_unreadable_answer_is_asked_again_and_the_second_answer_gives_the_card() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 3, ASK));
+    rig.fake.says_answer(Answer::Refused);
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.unreadable, outcome.added, outcome.put_back),
+        (1, 1, 0)
+    );
+    let asked = rig.fake.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0], asked[1]);
+}
+
+#[tokio::test]
+async fn records_two_answers_could_not_read_wait_at_the_front_and_the_pass_stops() {
+    let rig = Rig::new();
+    for n in 0..=PER_PASS {
+        rig.suggest.offer(&turn(
+            "claude-code",
+            &format!("s{n}"),
+            3,
+            &format!("note {n}"),
+        ));
+    }
+    rig.fake.says_answer(Answer::Text("Sorry.".into()));
+    rig.fake.says_answer(Answer::Refused);
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.unreadable, outcome.put_back, outcome.given_up),
+        (2, PER_PASS, 0)
+    );
+    assert_eq!(rig.fake.calls(), 2);
+    // The next pass asks about them first, and the answer gives the card.
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "note 0")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (PER_PASS + 1, 1));
+    assert!(rig.fake.asked.lock().unwrap()[2].contains("note 0"));
+}
+
+#[tokio::test]
+async fn a_record_no_answer_could_read_in_two_passes_is_left_out_and_the_others_go_on() {
+    let rig = Rig::new();
+    rig.suggest
+        .offer(&turn("claude-code", "s1", 3, "first note"));
+    for _ in 0..2 {
+        rig.fake.says_answer(Answer::Text("Sorry.".into()));
+    }
+    assert_eq!(rig.suggest.pass().await.put_back, 1);
+    // The second pass asks about it with a new record; neither answer can be read.
+    rig.suggest.offer(&turn("claude-code", "s2", 2, ASK));
+    for _ in 0..2 {
+        rig.fake.says_answer(Answer::Refused);
+    }
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.asked, outcome.given_up, outcome.put_back),
+        (2, 1, 1)
+    );
+    // Only the new record is asked about again, and it gives its card.
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (1, 1));
+    assert!(!rig.fake.asked.lock().unwrap()[4].contains("first note"));
 }
 
 #[tokio::test]
@@ -1073,19 +1146,23 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
         (json!(0), json!(1))
     );
 
-    // An unreadable answer.
+    // Two unreadable answers: the record waits for the next pass.
     rig.suggest.offer(&turn("claude-code", "s1", 6, &ask));
-    rig.fake
-        .says_answer(Answer::Text(format!("Sorry. {secret}")));
+    for _ in 0..2 {
+        rig.fake
+            .says_answer(Answer::Text(format!("Sorry. {secret}")));
+    }
     rig.suggest.pass().await;
     let last = status()["last"].clone();
     assert_eq!(
         (
             last["asked"].clone(),
             last["unreadable"].clone(),
+            last["put_back"].clone(),
+            last["given_up"].clone(),
             last["missing"].clone()
         ),
-        (json!(1), json!(1), json!(0))
+        (json!(1), json!(2), json!(1), json!(0), json!(0))
     );
 
     // No answer at all.
@@ -1103,10 +1180,10 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
     assert_eq!(shown["recent"][0], shown["last"]);
     assert_eq!(
         shown["totals"],
-        json!({ "passes": 5, "asked": 4, "new": 1, "known": 1, "closed": 0,
+        json!({ "passes": 5, "asked": 5, "new": 1, "known": 1, "closed": 0,
                 "held": 1, "released": 0, "closed_held": 0,
-                "unreadable": 1, "missing": 1, "dropped": 0, "superseded": 0,
-                "bad_fields": 0 })
+                "unreadable": 2, "put_back": 1, "given_up": 0, "missing": 1, "dropped": 0,
+                "superseded": 0, "bad_fields": 0 })
     );
     let text = shown.to_string();
     assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
@@ -2004,8 +2081,9 @@ async fn with_no_answerer_the_held_stay_held_and_the_records_wait() {
     assert_eq!(rig.suggest.status()["last"]["held_now"], 1);
     // An answer that cannot be read is no verdict either.
     rig.fake.says_answer(Answer::Text("Sorry.".into()));
+    rig.fake.says_answer(Answer::Text("Sorry.".into()));
     let outcome = rig.suggest.pass().await;
-    assert!(outcome.unreadable);
+    assert_eq!(outcome.put_back, 1);
     assert!(rig.suggest.store().open_ones().is_empty());
     // The record waited: the next answer judges it, and the request is shown then.
     rig.suggest

@@ -90,6 +90,8 @@ pub const PER_PASS: usize = 40;
 /// The most bytes of records one call is given, the headers included: the size of a call that
 /// reads the history of the person's sessions. A pass makes as many calls as its records need.
 pub const CALL_BYTES: usize = 100_000;
+/// How many times one call asks about its records when the answer cannot be read.
+const ASKS_PER_CALL: usize = 2;
 /// What the header of a record may take of a call (the application, the title and the address of
 /// a window are cut to fit); the text of a part takes the rest.
 const HEADER_BYTES: usize = 2_000;
@@ -170,8 +172,16 @@ pub struct Outcome {
     pub released: usize,
     /// Held requests closed before they were ever shown (a part of `closed`).
     pub closed_held: usize,
-    /// The answer was not what was asked for.
-    pub unreadable: bool,
+    /// Answers that were not what was asked for, a refusal among them. A call asks once more
+    /// when it gets one.
+    pub unreadable: usize,
+    /// Records put back at the front of the queue because the two answers about them in one call
+    /// could not be read; the next pass asks about them again.
+    pub put_back: usize,
+    /// Records left out because the answers about them could not be read in two passes. The
+    /// answers are about a whole call, so one record that breaks them takes the others of its
+    /// call with it.
+    pub given_up: usize,
     /// The answerer could not be reached; the turns wait for the next pass.
     pub unavailable: bool,
     /// Suggestions found and not kept: the file is full or could not be written.
@@ -193,7 +203,9 @@ impl Outcome {
         self.held += other.held;
         self.released += other.released;
         self.closed_held += other.closed_held;
-        self.unreadable |= other.unreadable;
+        self.unreadable += other.unreadable;
+        self.put_back += other.put_back;
+        self.given_up += other.given_up;
         self.unavailable |= other.unavailable;
         self.dropped += other.dropped;
         self.superseded += other.superseded;
@@ -263,6 +275,8 @@ struct Record {
     /// The offer this record came from: the parts of one text share it, a newer read of the
     /// same window has a higher one.
     read: u64,
+    /// An earlier pass could not read the answers about this record.
+    unread_before: bool,
 }
 
 /// The passes `status` remembers.
@@ -289,6 +303,8 @@ struct Totals {
     released: usize,
     closed_held: usize,
     unreadable: usize,
+    put_back: usize,
+    given_up: usize,
     unavailable: usize,
     dropped: usize,
     superseded: usize,
@@ -304,7 +320,9 @@ fn outcome_json(o: &Outcome) -> Value {
         "held": o.held,
         "released": o.released,
         "closed_held": o.closed_held,
-        "unreadable": usize::from(o.unreadable),
+        "unreadable": o.unreadable,
+        "put_back": o.put_back,
+        "given_up": o.given_up,
         "missing": usize::from(o.unavailable),
         "dropped": o.dropped,
         "superseded": o.superseded,
@@ -572,7 +590,12 @@ impl Suggester {
             } else {
                 turn.clone()
             };
-            queue.push_back(Record { turn, part, read });
+            queue.push_back(Record {
+                turn,
+                part,
+                read,
+                unread_before: false,
+            });
         }
     }
 
@@ -748,7 +771,9 @@ impl Suggester {
         t.held += outcome.held;
         t.released += outcome.released;
         t.closed_held += outcome.closed_held;
-        t.unreadable += usize::from(outcome.unreadable);
+        t.unreadable += outcome.unreadable;
+        t.put_back += outcome.put_back;
+        t.given_up += outcome.given_up;
         t.unavailable += usize::from(outcome.unavailable);
         t.dropped += outcome.dropped;
         t.superseded += outcome.superseded;
@@ -758,12 +783,14 @@ impl Suggester {
     /// The `suggestions` part of the agent's `status`: what the last passes did, as counts and
     /// times. `last` is the latest pass (`null` before the first), `recent` the passes it
     /// remembers, newest first, and `totals` the sum since the start. `asked` is the turns given
-    /// to the answerer, `new`, `known` and `closed` what it found, `unreadable` and `missing`
-    /// (0 or 1 for a pass) an answer that was bad or not there. `held` is the requests the pass
-    /// kept back and did not show, `released` the held ones it showed because the person moved
-    /// on, and `closed_held` the held ones it closed unseen (a part of `closed`); `held_now` is
-    /// how many are held when the pass ended, and the status itself has `held_now` for this
-    /// moment. No record text is in it.
+    /// to the answerer, `new`, `known` and `closed` what it found, `unreadable` the answers that
+    /// were bad, and `missing` (0 or 1 for a pass) an answer that was not there. `put_back` is the
+    /// records that wait for the next pass because the answers about them could not be read, and
+    /// `given_up` the records left out because they could not be read in two passes. `held` is
+    /// the requests the pass kept back and did not show, `released` the held ones it showed
+    /// because the person moved on, and `closed_held` the held ones it closed unseen (a part of
+    /// `closed`); `held_now` is how many are held when the pass ended, and the status itself has
+    /// `held_now` for this moment. No record text is in it.
     #[must_use]
     pub fn status(&self) -> Value {
         let passes = lock(&self.inner.passes);
@@ -788,6 +815,8 @@ impl Suggester {
                 "released": t.released,
                 "closed_held": t.closed_held,
                 "unreadable": t.unreadable,
+                "put_back": t.put_back,
+                "given_up": t.given_up,
                 "missing": t.unavailable,
                 "dropped": t.dropped,
                 "superseded": t.superseded,
@@ -811,7 +840,8 @@ impl Suggester {
         while !lock(&self.inner.queue).is_empty() && !self.person_waits() {
             let one = self.call().await;
             total.add(one);
-            if one.unavailable || recovering {
+            // Records put back are at the front again: asking now would ask about them a third time.
+            if one.unavailable || one.put_back > 0 || recovering {
                 break;
             }
         }
@@ -872,56 +902,33 @@ impl Suggester {
         let known = self.known();
         let things = self.things().await;
         let names = self.names().await;
-        let answer = inner
-            .ask
-            .ask(
-                &system_text(),
-                &user_text(&batch, &known, &things, &now, &names),
-            )
-            .await;
-        let text = match answer {
-            Answer::Text(text) => text,
-            Answer::Refused => {
-                outcome.unreadable = true;
+        let user = user_text(&batch, &known, &things, &now, &names);
+        let mut found = None;
+        for asks in 0..ASKS_PER_CALL {
+            // A request of the person goes first: the records wait for the next pass.
+            if asks > 0 && self.person_waits() {
+                self.put_back(epoch, batch, false, &mut outcome);
                 return outcome;
             }
-            Answer::Unavailable => {
-                // Nobody could answer: the turns wait, ahead of the newer ones.
-                outcome.unavailable = true;
-                // After an erasure the batch is gone with the rest; a session marked meanwhile
-                // or a source switched off is not asked about either.
-                if inner.store.epoch() == epoch {
-                    let mut queue = lock(&inner.queue);
-                    // A read of the same window that came while the call was out is newer: it has a
-                    // higher number than the batch's record. The unsent parts of the batch's
-                    // own read share its number and stay.
-                    let newest: HashMap<String, u64> = queue
-                        .iter()
-                        .filter(|r| r.turn.tool == SCREEN_TEXT)
-                        .fold(HashMap::new(), |mut m, r| {
-                            let at = m.entry(r.turn.session.clone()).or_insert(0);
-                            *at = (*at).max(r.read);
-                            m
-                        });
-                    for record in batch.into_iter().rev() {
-                        if record.turn.tool == SCREEN_TEXT
-                            && newest
-                                .get(&record.turn.session)
-                                .is_some_and(|at| *at > record.read)
-                        {
-                            outcome.superseded += 1;
-                            continue;
-                        }
-                        if queue.len() < MAX_QUEUED && self.allowed(&record.turn) {
-                            queue.push_front(record);
-                        }
+            match inner.ask.ask(&system_text(), &user).await {
+                Answer::Text(text) => {
+                    found = read_answer(&text);
+                    if found.is_some() {
+                        break;
                     }
+                    outcome.unreadable += 1;
                 }
-                return outcome;
+                Answer::Refused => outcome.unreadable += 1,
+                Answer::Unavailable => {
+                    // Nobody could answer: the turns wait, ahead of the newer ones.
+                    outcome.unavailable = true;
+                    self.put_back(epoch, batch, false, &mut outcome);
+                    return outcome;
+                }
             }
-        };
-        let Some(mut found) = read_answer(&text) else {
-            outcome.unreadable = true;
+        }
+        let Some(mut found) = found else {
+            self.put_back(epoch, batch, true, &mut outcome);
             return outcome;
         };
         // A message the answerer reads as dated before the person's day is not new; one that
@@ -940,6 +947,50 @@ impl Suggester {
             .retain(|item| is_the_persons(item, &names));
         self.keep(epoch, &batch, &known, &things, found, &mut outcome);
         outcome
+    }
+
+    /// Puts `batch` back at the front of the queue, ahead of the newer records, for the next pass.
+    /// After an erasure the batch is gone with the rest; a session marked meanwhile or a source
+    /// switched off is not asked about either. When the answers about it could not be read
+    /// (`unread`), a record that could not be read in an earlier pass as well is left out.
+    fn put_back(&self, epoch: u64, batch: Vec<Record>, unread: bool, outcome: &mut Outcome) {
+        let inner = &self.inner;
+        if inner.store.epoch() != epoch {
+            return;
+        }
+        let mut queue = lock(&inner.queue);
+        // A read of the same window that came while the call was out is newer: it has a higher
+        // number than the batch's record. The unsent parts of the batch's own read share its
+        // number and stay.
+        let newest: HashMap<String, u64> = queue
+            .iter()
+            .filter(|r| r.turn.tool == SCREEN_TEXT)
+            .fold(HashMap::new(), |mut m, r| {
+                let at = m.entry(r.turn.session.clone()).or_insert(0);
+                *at = (*at).max(r.read);
+                m
+            });
+        for mut record in batch.into_iter().rev() {
+            if record.turn.tool == SCREEN_TEXT
+                && newest
+                    .get(&record.turn.session)
+                    .is_some_and(|at| *at > record.read)
+            {
+                outcome.superseded += 1;
+                continue;
+            }
+            if unread && record.unread_before {
+                outcome.given_up += 1;
+                continue;
+            }
+            if queue.len() < MAX_QUEUED && self.allowed(&record.turn) {
+                if unread {
+                    record.unread_before = true;
+                    outcome.put_back += 1;
+                }
+                queue.push_front(record);
+            }
+        }
     }
 
     /// The suggestions the finder knows, in any state: all but the ones the host makes itself
@@ -1256,7 +1307,7 @@ impl Suggester {
             }
             let o = self.pass().await;
             if o.added + o.known + o.closed + o.released + o.dropped > 0
-                || o.unreadable
+                || o.unreadable > 0
                 || o.unavailable
             {
                 eprintln!(
@@ -1270,10 +1321,13 @@ impl Suggester {
                     o.closed_held,
                     o.released,
                     o.dropped,
-                    if o.unreadable {
-                        ", answer unreadable"
+                    if o.unreadable > 0 {
+                        format!(
+                            ", {} answers unreadable, {} put back, {} given up",
+                            o.unreadable, o.put_back, o.given_up
+                        )
                     } else {
-                        ""
+                        String::new()
                     },
                     if o.unavailable { ", no answer" } else { "" },
                 );
