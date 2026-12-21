@@ -46,15 +46,13 @@ use std::time::{Duration, Instant};
 use construct_agent::activity::label;
 use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
-use construct_agent::memory_check::Case;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::memory_check::real::{
     add_fact, apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
 };
+use construct_agent::memory_check::{Case, log};
 use construct_agent::model::{ClaudeModelName, Flow};
 use serde_json::{Value, json};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use common::Agent;
 
@@ -93,7 +91,9 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
             }
             if case.steps.is_empty()
                 || case.steps.iter().any(|s| {
-                    s.messages.is_empty() || s.messages.iter().any(|m| m.trim().is_empty())
+                    s.messages.is_empty()
+                        || s.messages.iter().any(|m| m.trim().is_empty())
+                        || !s.turns_match()
                 })
                 || (case.expect.is_empty() && case.forbid.is_empty() && case.kinds.is_empty())
             {
@@ -379,6 +379,21 @@ fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
     )
     .unwrap();
     assert!(local_cases(&dir).err().unwrap().contains("not usable"));
+    // Turns carry the same prompts as the messages, in the same order, or the case is refused.
+    std::fs::write(
+        dir.join("c.json"),
+        r#"[{"name":"turns","folder":"/f","format":"codex","steps":[{"messages":["x"],"turns":[{"role":"user","text":"x"},{"role":"assistant","text":"ok"},{"role":"tool","name":"Bash","input":{"command":"ls"},"result":"a"}]}],"expect":[{"type":"project","value":"Q"}]}]"#,
+    )
+    .unwrap();
+    let cases = local_cases(&dir).unwrap();
+    assert_eq!(cases.iter().filter(|c| c.name == "turns").count(), 1);
+    std::fs::write(
+        dir.join("c.json"),
+        r#"[{"name":"turns","folder":"/f","steps":[{"messages":["x"],"turns":[{"role":"user","text":"y"}]}],"expect":[{"type":"project","value":"Q"}]}]"#,
+    )
+    .unwrap();
+    assert!(local_cases(&dir).err().unwrap().contains("not usable"));
+    std::fs::remove_file(dir.join("c.json")).unwrap();
     assert!(local_cases(&dir.join("missing")).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -394,6 +409,11 @@ fn the_cases_are_well_formed_and_cover_the_first_set() {
         for step in &case.steps {
             assert!(!step.messages.is_empty(), "{}", case.name);
             assert!(step.messages.iter().all(|m| !m.trim().is_empty()));
+            assert!(
+                step.turns_match(),
+                "{}: the turns and the messages differ",
+                case.name
+            );
         }
         assert!(
             !case.expect.is_empty() || !case.forbid.is_empty(),
@@ -758,6 +778,8 @@ fn the_judge_on_claude_code_goes_through_the_hosts_gateway() {
 /// A scratch user: a home with the tools' logs, and the agent's data, config and runtime directories.
 struct Stand {
     root: PathBuf,
+    /// The log of the session, started with its first step.
+    session: std::sync::Mutex<Option<log::Log>>,
 }
 
 impl Stand {
@@ -772,7 +794,10 @@ impl Stand {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )
         .unwrap();
-        Self { root }
+        Self {
+            root,
+            session: std::sync::Mutex::new(None),
+        }
     }
 
     fn agent(&self) -> Agent {
@@ -849,28 +874,22 @@ impl Stand {
         agent
     }
 
-    fn log(&self) -> PathBuf {
-        self.root.join("home/.claude/projects/p/eval.jsonl")
-    }
-
-    /// The messages as prompts typed now, in the folder of the session.
-    fn type_messages(&self, folder: &str, messages: &[String]) {
-        std::fs::create_dir_all(self.log().parent().unwrap()).unwrap();
-        let mut log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.log())
-            .unwrap();
-        for message in messages {
-            let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
-            let line = json!({
-                "type": "user", "timestamp": now, "sessionId": "eval", "cwd": folder,
-                "message": { "role": "user", "content": message },
-            });
-            writeln!(log, "{line}").unwrap();
-            // The prompts of one session that wait together go to the host in one call; one
-            // message at a time keeps the unit of extraction as the app has it.
-            thread::sleep(Duration::from_millis(50));
+    /// The turns of a step as a log of the format of the case has them, written one at a time
+    /// and typed now, in the folder of the session. A step with no turns is its prompts alone.
+    fn play(&self, case: &Case, step: &construct_agent::memory_check::Step) {
+        let turns = log::turns_of(&step.messages, &step.turns);
+        let mut session = self.session.lock().unwrap();
+        let session =
+            session.get_or_insert_with(|| log::Log::new(case.format, &case.folder, "eval"));
+        for turn in &turns {
+            session
+                .append(&self.root.join("home"), std::slice::from_ref(turn))
+                .unwrap();
+            if matches!(turn, log::Turn::User { .. }) {
+                // The prompts of one session that wait together go to the host in one call; one
+                // message at a time keeps the unit of extraction as the app has it.
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 
@@ -1021,8 +1040,8 @@ fn run_case(
     }
     let mut sent = 0;
     for step in &case.steps {
-        stand.type_messages(&case.folder, &step.messages);
-        sent += step.messages.len() as u64;
+        stand.play(case, step);
+        sent += log::prompts(&log::turns_of(&step.messages, &step.turns)).len() as u64;
         stand.wait_taken(sent);
         if !step.absent.is_empty() {
             // What the memory must not hold yet: a held one counts against the precision.
