@@ -2815,7 +2815,7 @@ async fn a_queued_window_text_from_a_place_switched_off_is_dropped() {
     rig.settings
         .apply(Update::parse(ZULIP_AND_SLACK).unwrap())
         .unwrap();
-    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()));
+    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()), None);
     rig.suggest
         .offer_window(&window("Zulip", "Presentation", 3, ASK));
     rig.suggest.offer_window(&window("Slack", "Anna", 2, ASK));
@@ -2875,7 +2875,7 @@ async fn an_open_and_a_held_suggestion_seen_in_a_place_switched_off_are_dismisse
     }
     assert_eq!((store.open_ones().len(), store.held_ones().len()), (2, 2));
 
-    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()));
+    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()), None);
     assert_eq!((store.open_ones().len(), store.held_ones().len()), (2, 2));
     rig.settings
         .apply(Update::parse(ZULIP_OFF).unwrap())

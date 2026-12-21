@@ -372,6 +372,7 @@ mod tests {
         let connection = Connection {
             port: 4100,
             token: String::new(),
+            connector_token: String::new(),
         };
         let url = subject_url(&connection, &["profile", "nodes", "a/b c?d"]).unwrap();
         assert!(

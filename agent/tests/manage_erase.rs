@@ -511,6 +511,7 @@ fn an_unreachable_host_leaves_the_switch_off_with_the_reason() {
     stand.link.set(Connection {
         port,
         token: TOKEN.into(),
+        connector_token: String::new(),
     });
     let reason = stand.switch_on().unwrap_err();
     assert_eq!(

@@ -3,12 +3,11 @@
 //! The route may have run the planner and written facts when an answer is lost or says its result
 //! is unknown, so only an answer that proves nothing was done lets a prompt be sent again.
 
-use std::io::ErrorKind;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::host::{Connection, loopback_agent};
+use crate::host::{Connection, loopback_agent, no_connection};
 
 /// What the route answered with `200`.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,15 +93,7 @@ pub(super) fn call(connection: &Connection, body: &str, timeout: Duration) -> Re
         .send(body);
     let mut response = match sent {
         Ok(response) => response,
-        Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound) => {
-            return Reply::NotDelivered("no connection to the host".into());
-        }
-        Err(ureq::Error::Io(e))
-            if matches!(
-                e.kind(),
-                ErrorKind::ConnectionRefused | ErrorKind::AddrNotAvailable
-            ) =>
-        {
+        Err(e) if no_connection(&e) => {
             return Reply::NotDelivered("no connection to the host".into());
         }
         Err(_) => return Reply::MaybeProcessed,
