@@ -83,11 +83,12 @@ struct FeedbackScreen: View {
             HStack(spacing: FeedbackLayout.gap) {
                 ratingQuestion
                 Spacer(minLength: 0)
-                ratingButtons
+                ratingButtons(fill: false)
             }
+            // On a phone the question takes the row, so the two buttons share the row under it.
             VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
                 ratingQuestion
-                ratingButtons
+                ratingButtons(fill: true)
             }
         }
     }
@@ -98,10 +99,10 @@ struct FeedbackScreen: View {
             .foregroundColor(ConstructTheme.color(.foreground))
     }
 
-    private var ratingButtons: some View {
+    private func ratingButtons(fill: Bool) -> some View {
         HStack(spacing: ConstructTheme.Space.small) {
-            choice("Like", "hand.thumbsup", true)
-            choice("Dislike", "hand.thumbsdown", false)
+            choice("Like", "hand.thumbsup", true, fill: fill)
+            choice("Dislike", "hand.thumbsdown", false, fill: fill)
         }
     }
 
@@ -273,13 +274,14 @@ extension FeedbackScreen {
         }
     }
 
-    func choice(_ title: String, _ icon: String, _ like: Bool) -> some View {
+    func choice(_ title: String, _ icon: String, _ like: Bool, fill: Bool) -> some View {
         let chosen = model.liked == like
         return Button { model.choose(like) } label: {
             HStack(spacing: ConstructTheme.Space.extraSmall) {
                 Image(systemName: chosen ? icon + ".fill" : icon).accessibilityHidden(true)
                 Text(title)
             }
+            .frame(maxWidth: fill ? .infinity : nil)
         }
         .buttonStyle(FeedbackButtonStyle(kind: .outline, pressed: chosen))
         .accessibilityAddTraits(chosen ? .isSelected : [])
