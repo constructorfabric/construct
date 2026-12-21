@@ -314,7 +314,7 @@ def profile_facts(entities, links):
     A tracker key and a ticket are held as a ticket of the entity: an earlier ticket of the key (`KEY-1`)
     or the ticket itself, with a `belongs_to` link (`links` names the place of the entity's fact, which
     comes first). A part or a piece of work has no node in the schema: it is stated in the entity's
-    `summary`; a commitment is seeded as an activity with that summary.
+    `summary`; a commitment is seeded under an activity of its name that holds that summary.
     `entities` is [{type, value}], `links` is [{from: {kind, value}, to: {type, value}}]."""
     facts = []
     place = {}
@@ -331,10 +331,17 @@ def profile_facts(entities, links):
                 "part": f"It includes the {value}.",
             }[kind])
         value = {"name": entity["value"], "summary": " ".join(said)} if said else {"name": entity["value"]}
-        # The administrator's add takes no node that needs an owner, and a commitment hangs on a thing: the
-        # context of a commitment is seeded as the activity it belongs to, which the root owns.
+        # A commitment hangs on a thing: the activity holds the context, the commitment sits under it.
         place[(entity["type"], entity["value"])] = len(facts)
-        facts.append({"property": "activity" if entity["type"] == "commitment" else entity["type"], "value": value})
+        if entity["type"] == "commitment":
+            facts.append({"property": "activity", "value": value})
+            facts.append({
+                "property": "commitment",
+                "value": {"kind": "action", "text": entity["value"]},
+                "owner": entity["value"],
+            })
+        else:
+            facts.append({"property": entity["type"], "value": value})
     for link in links:
         kind, value = link["from"]["kind"], link["from"]["value"]
         if kind not in LINKED_KINDS:
