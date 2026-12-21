@@ -612,3 +612,71 @@ fn the_list_and_the_screenshot_refuse_anyone_but_an_admin() {
 fn rand_suffix() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_owned()
 }
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_contact_and_the_context_are_kept_and_listed() {
+    let dir = TempDir::new("context");
+    let service = Service::start(&dir);
+    let tag = format!("context-{}-{}", std::process::id(), rand_suffix());
+
+    let (status, _) = send(
+        &service,
+        &json!({
+            "text": "with context",
+            "name": tag,
+            "source": "computer",
+            "email": " ada@example.com ",
+            "app_version": "Construct 0.1.1 (261217.1)",
+            "system": "macOS 15.2",
+            "page": "Settings",
+        }),
+    );
+    assert_eq!(status, 201);
+    let (status, page) = list(&service, &filter(&format!("name eq '{tag}'")), Some(TOKEN));
+    assert_eq!(status, 200, "{page}");
+    let item = &page["items"][0];
+    assert_eq!(item["email"], "ada@example.com");
+    assert_eq!(item["app_version"], "Construct 0.1.1 (261217.1)");
+    assert_eq!(item["system"], "macOS 15.2");
+    assert_eq!(item["page"], "Settings");
+
+    // Absent, null or blank is none.
+    let bare = format!("{tag}-bare");
+    let (status, _) = send(
+        &service,
+        &json!({"text": "bare", "name": bare, "source": "phone", "email": null, "page": "  "}),
+    );
+    assert_eq!(status, 201);
+    let (_, page) = list(&service, &filter(&format!("name eq '{bare}'")), Some(TOKEN));
+    let item = &page["items"][0];
+    for field in ["email", "app_version", "system", "page"] {
+        assert_eq!(item[field], Value::Null, "{field}");
+    }
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_bad_email_or_a_context_past_its_limit_gets_400_and_is_not_kept() {
+    let dir = TempDir::new("context-invalid");
+    let service = Service::start(&dir);
+    let marker = marker("context-rejected");
+
+    let text = |rest: &str| format!("{marker}{rest}");
+    for body in [
+        json!({"text": text("a"), "source": "phone", "email": "ada"}),
+        json!({"text": text("b"), "source": "phone", "email": "ada@example"}),
+        json!({"text": text("c"), "source": "phone", "email": "a da@example.com"}),
+        json!({"text": text("d"), "source": "phone", "email": "ada@@example.com"}),
+        json!({"text": text("e"), "source": "phone", "email": "@example.com"}),
+        json!({"text": text("f"), "source": "phone", "email": format!("{}@example.com", "a".repeat(250))}),
+        json!({"text": text("g"), "source": "phone", "app_version": "v".repeat(65)}),
+        json!({"text": text("h"), "source": "phone", "system": "s".repeat(65)}),
+        json!({"text": text("i"), "source": "phone", "page": "p".repeat(65)}),
+        json!({"text": text("j"), "source": "phone", "page": "a\u{0}b"}),
+    ] {
+        let (status, _) = send(&service, &body);
+        assert_eq!(status, 400, "{body}");
+    }
+    assert_eq!(count_with_marker(&marker), 0);
+}

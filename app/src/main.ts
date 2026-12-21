@@ -49,6 +49,7 @@ import {
   FEEDBACK_CLOSE_CHANNEL,
   FEEDBACK_MARKUP_CHANNEL,
   FEEDBACK_MARKUP_END_CHANNEL,
+  FEEDBACK_OPEN_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
 } from './feedback-protocol';
@@ -177,6 +178,11 @@ import {
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
 import { startNativePasskeys } from './native-passkeys';
+import {
+  MEMORY_CHECK_CANCEL_CHANNEL,
+  MEMORY_CHECK_CHANNEL,
+  MEMORY_CHECK_PROGRESS_CHANNEL,
+} from './memory-check-protocol';
 import { createSettingsHandlers } from './settings-calls';
 import { createPhoneHandlers } from './phone-calls';
 import {
@@ -325,6 +331,16 @@ const registerAgent = async () => {
 // The Glasshouse page's web page is drawn above the window, and no window opens over it.
 let glasshouseShown = false;
 
+/** Opens the feedback window, from the menu or the sidebar, unless the Glasshouse page is shown. */
+const openFeedback = async (): Promise<void> => {
+  if (closing || quitting) return;
+  const generation = memoryGeneration;
+  await openFeedbackWindow(
+    mainWindow,
+    () => !closing && !quitting && !glasshouseShown && generation === memoryGeneration,
+  );
+};
+
 const refreshMenu = (): void => {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
@@ -333,12 +349,7 @@ const refreshMenu = (): void => {
         appName: app.name,
         feedbackEnabled: !glasshouseShown,
         sendFeedback: () => {
-          if (closing || quitting) return;
-          const generation = memoryGeneration;
-          void openFeedbackWindow(
-            mainWindow,
-            () => !closing && !quitting && !glasshouseShown && generation === memoryGeneration,
-          );
+          void openFeedback();
         },
       }),
     ),
@@ -480,6 +491,7 @@ function startApp(): void {
       address: feedbackAddress(process.env),
       readName: readFullName,
     });
+    ipcMain.handle(FEEDBACK_OPEN_CHANNEL, () => openFeedback());
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
     ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => feedbackPicture());
     ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) =>
@@ -504,6 +516,11 @@ function startApp(): void {
       (result) => {
         collectionTray?.seen(result);
       },
+      (progress) => {
+        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(MEMORY_CHECK_PROGRESS_CHANNEL, progress);
+        }
+      },
     );
     // Only the main window's page shows the target: the feedback window has the same preload.
     ipcMain.handle(TRAY_LISTENING_CHANNEL, (event) =>
@@ -513,6 +530,10 @@ function startApp(): void {
     ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
     ipcMain.handle(SETTINGS_TEST_CHANNEL, (_event, input: unknown) => settings.test(input));
     ipcMain.handle(SETTINGS_REMOVE_KEY_CHANNEL, () => settings.removeKey());
+    ipcMain.handle(MEMORY_CHECK_CHANNEL, () => settings.memoryCheck());
+    ipcMain.handle(MEMORY_CHECK_CANCEL_CHANNEL, () => {
+      settings.cancelMemoryCheck();
+    });
     // The answer's events go to the window that is open; with no window there is no one to tell.
     const chat = createChatHandlers({ env: process.env, platform: process.platform }, (event) => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) {

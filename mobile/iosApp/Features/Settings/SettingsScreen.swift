@@ -9,10 +9,11 @@ struct SettingsActions {
     let reload: () -> Void
 }
 
-/// The Settings list: the Construct group (collection, model, dashboard setup, the status of the computer's agent) and
-/// the App group (appearance), each row a page one step down, and under them a line with the app's version and whether
-/// the computer answers. `extras` holds what no copy holds yet; without it the collection and dashboard rows are
-/// hidden. The app does not know the person's name, so the list has no profile card.
+/// The Settings list: the Construct group (collection, model, dashboard setup, the status of the computer's agent), the
+/// App group (appearance), each row a page one step down, the Help group (feedback, the sheet a shake opens), and under
+/// them a line with the app's version and whether the computer answers. `extras` holds what no copy holds yet; without
+/// it the collection and dashboard rows are hidden. The app does not know the person's name, so the list has no profile
+/// card.
 struct SettingsScreen<Computer: View>: View {
     @ObservedObject var state: FlowState<SettingsState>
     let actions: SettingsActions
@@ -39,6 +40,7 @@ struct SettingsScreen<Computer: View>: View {
                             }
                             construct
                             app
+                            help
                             footer
                         }
                         .padding(.horizontal, ConstructTheme.Space.large)
@@ -99,6 +101,21 @@ struct SettingsScreen<Computer: View>: View {
                     row("Appearance", nil, .catBrown, "circle.lefthalf.filled", trail: appearance.title)
                 }
                 .accessibilityIdentifier("open-appearance")
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var help: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+            SectionLabel("Help")
+            DesignCard {
+                Button {
+                    NotificationCenter.default.post(name: .constructFeedbackAsked, object: nil)
+                } label: {
+                    row("Send feedback", "Tell us what works and what doesn’t", .catTeal, "bubble.left")
+                }
+                .accessibilityIdentifier("open-feedback")
             }
             .buttonStyle(.plain)
         }

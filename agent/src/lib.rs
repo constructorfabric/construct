@@ -73,6 +73,8 @@ pub mod mcp;
 #[cfg(unix)]
 pub mod mcp_app;
 #[cfg(unix)]
+pub mod memory_check;
+#[cfg(unix)]
 pub mod memory_match;
 #[cfg(unix)]
 pub mod memory_tools;

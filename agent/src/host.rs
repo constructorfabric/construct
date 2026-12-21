@@ -669,6 +669,8 @@ mod tests {
         );
         // Over the gear's default of 32 000, which drops a prompt once the profile has grown.
         assert_eq!(construct["processing"]["max_tokens"], 256_000);
+        // The gear's own promotion rule applies: the agent sets no value for it.
+        assert!(construct["processing"].get("promotion_signals").is_none());
         assert_eq!(construct["processing_identity"], PROCESSING_IDENTITY);
     }
 

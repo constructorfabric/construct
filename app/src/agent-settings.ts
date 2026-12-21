@@ -1,5 +1,6 @@
 import { isRecord, parseLine, replyError } from './agent-json';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
+import type { MemoryCheckProgress, MemoryCheckResult } from './memory-check-protocol';
 /** What the window sees of the model settings. The API key is never part of it. */
 export interface ModelSettings {
   readonly baseUrl: string;
@@ -200,6 +201,12 @@ export interface ModelSettingsApi {
   readonly testModel: (input: ModelInput) => Promise<ModelTestResult>;
   /** Calls `listener` with the progress of each Test; returns the way to stop listening. */
   readonly onTestProgress: (listener: (progress: TestProgress) => void) => () => void;
+  /** Runs the memory check on the connected model; it takes minutes, and only one runs at a time. */
+  readonly runMemoryCheck: () => Promise<MemoryCheckResult>;
+  /** Stops the run under way; its `runMemoryCheck` answers `cancelled`. */
+  readonly cancelMemoryCheck: () => Promise<void>;
+  /** Calls `listener` with the progress of each run; returns the way to stop listening. */
+  readonly onMemoryCheckProgress: (listener: (progress: MemoryCheckProgress) => void) => () => void;
   readonly removeKey: () => Promise<SettingsResult>;
   /** Chooses what the chat runs on; it applies from the next answer. */
   readonly saveHarness: (harness: Harness) => Promise<SettingsResult>;

@@ -22,6 +22,7 @@ import {
   Globe,
   Lightbulb,
   Lock,
+  MessageSquareWarning,
   Plus,
   Settings,
 } from 'lucide-react';
@@ -504,6 +505,19 @@ function Workspace({
             </div>
           )}
           <AgentStatusLine state={state} compact={compact} />
+          {page === 'glasshouse' && !chatIsPage ? null : (
+            <SidebarMenu>
+              <MenuItem
+                id="sidebar-feedback"
+                icon={<MessageSquareWarning aria-hidden />}
+                label={t('Feedback.SidebarItem')}
+                compact={compact}
+                onSelect={() => {
+                  void window.constructAgent.openFeedback();
+                }}
+              />
+            </SidebarMenu>
+          )}
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>

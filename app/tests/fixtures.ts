@@ -305,7 +305,7 @@ export async function windowText(page: Page): Promise<string> {
  */
 export async function withStandIn(
   session: Session,
-  answer: string | ((line: string) => string | Promise<string>),
+  answer: string | ((line: string, send: (text: string) => void) => string | Promise<string>),
   check: (page: Page, app: ElectronApplication) => Promise<void>,
   options: LaunchOptions & { readonly allowWindowClose?: boolean } = {},
 ): Promise<void> {
@@ -324,7 +324,11 @@ export async function withStandIn(
     }
     socket.setEncoding('utf8');
     socket.once('data', (data: string) => {
-      void Promise.resolve(answer(data.trim())).then((reply) => {
+      // `send` writes a line now, for an answer of many lines that is still going on.
+      const send = (text: string): void => {
+        socket.write(`${text}\n`);
+      };
+      void Promise.resolve(answer(data.trim(), send)).then((reply) => {
         socket.end(`${reply}\n`);
       });
     });

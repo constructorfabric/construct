@@ -1,0 +1,227 @@
+{
+  "name": "pm",
+  "roles": [
+    "product manager",
+    "program manager",
+    "business analyst"
+  ],
+  "labels": {
+    "project": "project",
+    "product": "product",
+    "activity": "recurring meeting or interview round",
+    "ticket": "ticket",
+    "person": "person",
+    "team": "team",
+    "customer": "customer",
+    "competitor": "competitor",
+    "commitment": "commitment"
+  },
+  "counts": {
+    "project": [
+      2,
+      3
+    ],
+    "product": [
+      2,
+      3
+    ],
+    "activity": [
+      3,
+      4
+    ],
+    "person": [
+      2,
+      3
+    ],
+    "team": [
+      4,
+      5
+    ],
+    "customer": [
+      2,
+      3
+    ],
+    "competitor": [
+      2,
+      3
+    ],
+    "commitment": [
+      3,
+      4
+    ]
+  },
+  "tracker": true,
+  "parts": [
+    {
+      "kinds": [
+        "deployment"
+      ],
+      "parent": "customer",
+      "shape": "{core} {kind}",
+      "per_parent": [
+        1,
+        1
+      ]
+    },
+    {
+      "kinds": [
+        "steering meeting",
+        "kickoff meeting"
+      ],
+      "parent": "project",
+      "shape": "{core} {kind}",
+      "per_parent": [
+        1,
+        1
+      ]
+    }
+  ],
+  "request_types": [
+    "project",
+    "product"
+  ],
+  "tools": [
+    {
+      "name": "planning assistant",
+      "text": "a request to draft or summarise a document, with the stakeholders named"
+    },
+    {
+      "name": "meeting notes chat",
+      "text": "notes after a call, with owners and dates"
+    }
+  ],
+  "styles": [
+    {
+      "name": "stakeholder brief",
+      "description": "full sentences naming who is involved and why, the date stated"
+    },
+    {
+      "name": "quick note",
+      "description": "a few fragments after a meeting, names shortened"
+    },
+    {
+      "name": "request for a draft",
+      "description": "an ask for a plan, an agenda or a message, with the context in one line"
+    }
+  ],
+  "folders": [
+    "/home/eval/workspace",
+    "/home/eval/notes",
+    "/home/eval/second-brain"
+  ],
+  "teams": [
+    "Finance",
+    "Support",
+    "Marketing",
+    "Engineering",
+    "Legal",
+    "Sales",
+    "Security",
+    "Operations"
+  ],
+  "vocabulary": {
+    "goals": [
+      "replace the old import flow",
+      "bring the partner portal to every region",
+      "cut the support backlog in half",
+      "launch self-service onboarding",
+      "move every account to the new engine",
+      "give every team one reporting tool"
+    ],
+    "regular": [
+      "a weekly status review",
+      "a fortnightly demo for the stakeholders",
+      "a weekly planning session"
+    ],
+    "project_words": [
+      "migration",
+      "rollout",
+      "pilot",
+      "relaunch",
+      "study"
+    ],
+    "activities": [
+      [
+        "Customer interview round",
+        "every Tuesday"
+      ],
+      [
+        "Estimation session",
+        "every Thursday"
+      ],
+      [
+        "Roadmap sync",
+        "every Monday"
+      ],
+      [
+        "Release notes",
+        "every second Friday"
+      ],
+      [
+        "Backlog grooming",
+        "every Wednesday"
+      ]
+    ],
+    "routines": [
+      [
+        "Keeping the shared knowledge base up to date",
+        "every week"
+      ],
+      [
+        "Weekly sales report",
+        "every Monday"
+      ],
+      [
+        "Updating the onboarding checklist",
+        "every month"
+      ]
+    ],
+    "one_offs": [
+      "Convert the old slides to the new template",
+      "Fix the typo on the pricing page",
+      "Write one summary for a visiting guest"
+    ],
+    "docs": [
+      "pricing sheet",
+      "release summary",
+      "budget draft",
+      "requirements list"
+    ],
+    "verbs": [
+      "Send",
+      "Review",
+      "Prepare",
+      "Share"
+    ],
+    "commitment_shape": "{verb} the {doc} to {team} by {due}",
+    "ticket_titles": [
+      "export fails for large accounts",
+      "login page loses the session",
+      "report totals do not add up",
+      "search is slow for long queries",
+      "email digest repeats items"
+    ],
+    "work": [
+      "invoice export",
+      "tenant import",
+      "access report",
+      "billing sync",
+      "onboarding emails",
+      "audit trail",
+      "partner API",
+      "usage dashboard",
+      "search ranking",
+      "permission checks"
+    ],
+    "customer_suffixes": [
+      "Group",
+      "Holdings",
+      "Partners"
+    ],
+    "competitor_suffixes": [
+      "Systems",
+      "Cloud",
+      "Software"
+    ]
+  }
+}

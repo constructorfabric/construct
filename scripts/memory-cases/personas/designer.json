@@ -1,0 +1,195 @@
+{
+  "name": "designer",
+  "roles": [
+    "product designer",
+    "design system designer",
+    "ux researcher"
+  ],
+  "labels": {
+    "project": "project",
+    "product": "design system or product",
+    "activity": "activity",
+    "ticket": "ticket",
+    "person": "person",
+    "team": "team",
+    "customer": "customer",
+    "competitor": "competitor",
+    "commitment": "handoff or review I owe"
+  },
+  "counts": {
+    "project": [
+      1,
+      1
+    ],
+    "product": [
+      2,
+      3
+    ],
+    "activity": [
+      2,
+      3
+    ],
+    "person": [
+      2,
+      3
+    ],
+    "team": [
+      3,
+      4
+    ],
+    "customer": [
+      0,
+      1
+    ],
+    "competitor": [
+      1,
+      2
+    ],
+    "commitment": [
+      3,
+      4
+    ]
+  },
+  "tracker": true,
+  "parts": [
+    {
+      "kinds": [
+        "design file",
+        "component"
+      ],
+      "parent": "product",
+      "shape": "{core} {kind}",
+      "per_parent": [
+        1,
+        2
+      ]
+    }
+  ],
+  "request_types": [
+    "project",
+    "product"
+  ],
+  "tools": [
+    {
+      "name": "design assistant",
+      "text": "a question about a screen, a component or a handoff"
+    },
+    {
+      "name": "review chat",
+      "text": "feedback on a mock-up with the screen and the state named"
+    }
+  ],
+  "styles": [
+    {
+      "name": "visual",
+      "description": "describes the screen and the state, spacing and colour in words"
+    },
+    {
+      "name": "handoff",
+      "description": "a checklist for the developer: states, sizes, behaviour"
+    },
+    {
+      "name": "critique",
+      "description": "what works, what does not, what to try next"
+    }
+  ],
+  "folders": [
+    "/home/eval/design",
+    "/home/eval/figures",
+    "/home/eval/work"
+  ],
+  "teams": [
+    "Design",
+    "Engineering",
+    "Marketing",
+    "Support",
+    "Research"
+  ],
+  "vocabulary": {
+    "goals": [
+      "redesign the onboarding flow",
+      "unify the settings screens",
+      "bring the app to the new visual language",
+      "make the checkout accessible"
+    ],
+    "regular": [
+      "a weekly design critique",
+      "a fortnightly review with the developers",
+      "a weekly planning session"
+    ],
+    "project_words": [
+      "redesign",
+      "refresh",
+      "rollout",
+      "study"
+    ],
+    "activities": [
+      [
+        "Design critique",
+        "every Wednesday"
+      ],
+      [
+        "Accessibility audit",
+        "every second Friday"
+      ],
+      [
+        "User testing day",
+        "every Thursday"
+      ],
+      [
+        "Handoff review",
+        "every Monday"
+      ]
+    ],
+    "routines": [
+      [
+        "Keeping the component library tidy",
+        "every week"
+      ],
+      [
+        "Exporting the icon set",
+        "every month"
+      ]
+    ],
+    "one_offs": [
+      "Resize one banner for a campaign",
+      "Fix the colour of one icon",
+      "Prepare one slide for a visitor"
+    ],
+    "docs": [
+      "handoff note",
+      "spec sheet",
+      "usability summary",
+      "style guide update"
+    ],
+    "verbs": [
+      "Send",
+      "Review",
+      "Prepare",
+      "Share"
+    ],
+    "commitment_shape": "{verb} the {doc} to {team} by {due}",
+    "ticket_titles": [
+      "button states are missing",
+      "spacing is off on small screens",
+      "dark theme loses contrast",
+      "icon set has duplicates"
+    ],
+    "work": [
+      "checkout screens",
+      "settings page",
+      "empty states",
+      "navigation bar",
+      "form fields",
+      "onboarding screens"
+    ],
+    "customer_suffixes": [
+      "Group",
+      "Partners"
+    ],
+    "competitor_suffixes": [
+      "Systems",
+      "Studio"
+    ]
+  }
+}

@@ -50,6 +50,17 @@ final class MovingBetweenPagesTests: XCTestCase {
         }
     }
 
+    /// Send feedback at the bottom of Settings opens the sheet a shake opens, and closing it goes back to Settings.
+    func testSendFeedbackInSettingsOpensTheFeedbackSheet() {
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["open-feedback"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Settings has no Send feedback")
+        row.tap()
+        XCTAssertTrue(app.textFields["feedback-text"].waitForExistence(timeout: 5), "the feedback sheet did not open")
+        app.buttons["feedback-close"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "closing the sheet did not go back to Settings")
+    }
+
     /// A thing's page is pushed over the list as any iPhone page is: the bar's Memory button and a swipe from the left
     /// edge both go back to the list.
     func testAThingIsPushedOverTheListAndGoesBackWithTheBarOrASwipe() {

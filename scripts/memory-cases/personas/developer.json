@@ -1,0 +1,203 @@
+{
+  "name": "developer",
+  "roles": [
+    "backend developer",
+    "frontend developer",
+    "platform engineer"
+  ],
+  "labels": {
+    "project": "project",
+    "product": "component",
+    "activity": "activity",
+    "ticket": "ticket",
+    "person": "person",
+    "team": "team",
+    "customer": "customer",
+    "competitor": "competitor",
+    "commitment": "review or fix I owe"
+  },
+  "counts": {
+    "project": [
+      1,
+      1
+    ],
+    "product": [
+      3,
+      4
+    ],
+    "activity": [
+      2,
+      3
+    ],
+    "person": [
+      2,
+      3
+    ],
+    "team": [
+      3,
+      4
+    ],
+    "customer": [
+      0,
+      1
+    ],
+    "competitor": [
+      0,
+      1
+    ],
+    "commitment": [
+      3,
+      4
+    ]
+  },
+  "tracker": true,
+  "parts": [
+    {
+      "kinds": [
+        "service",
+        "repository"
+      ],
+      "parent": "product",
+      "shape": "{core}-{kind}",
+      "per_parent": [
+        1,
+        2
+      ]
+    }
+  ],
+  "request_types": [
+    "project",
+    "product"
+  ],
+  "tools": [
+    {
+      "name": "terminal assistant",
+      "text": "a short prompt typed in a terminal, with code and file names"
+    },
+    {
+      "name": "code review chat",
+      "text": "a note about a diff or a pull request"
+    }
+  ],
+  "styles": [
+    {
+      "name": "terse",
+      "description": "short lowercase prompts, no greeting, file names and error text inline"
+    },
+    {
+      "name": "precise",
+      "description": "full sentences with the exact component and ticket named, a clear acceptance line"
+    },
+    {
+      "name": "thinking aloud",
+      "description": "a short story of what failed, then the ask"
+    }
+  ],
+  "folders": [
+    "/home/eval/src",
+    "/home/eval/code",
+    "/home/eval/work"
+  ],
+  "teams": [
+    "Engineering",
+    "Security",
+    "Operations",
+    "Support",
+    "Finance"
+  ],
+  "vocabulary": {
+    "goals": [
+      "replace the old import flow",
+      "bring the partner portal to every region",
+      "cut the support backlog in half",
+      "launch self-service onboarding",
+      "move every account to the new engine",
+      "give every team one reporting tool"
+    ],
+    "regular": [
+      "a weekly status review",
+      "a fortnightly demo for the stakeholders",
+      "a weekly planning session"
+    ],
+    "project_words": [
+      "migration",
+      "rollout",
+      "pilot",
+      "relaunch",
+      "study"
+    ],
+    "activities": [
+      [
+        "On-call handover",
+        "every Monday"
+      ],
+      [
+        "Code review hour",
+        "every Wednesday"
+      ],
+      [
+        "Incident review",
+        "every Thursday"
+      ],
+      [
+        "Dependency updates",
+        "every second Friday"
+      ]
+    ],
+    "routines": [
+      [
+        "Keeping the shared runbook up to date",
+        "every week"
+      ],
+      [
+        "Rotating the staging data",
+        "every month"
+      ]
+    ],
+    "one_offs": [
+      "Rename the exported files with a small script",
+      "Fix the typo in the readme",
+      "Bump one library in a side tool"
+    ],
+    "docs": [
+      "release summary",
+      "audit checklist",
+      "migration note",
+      "runbook update"
+    ],
+    "verbs": [
+      "Send",
+      "Review",
+      "Prepare",
+      "Finish"
+    ],
+    "commitment_shape": "{verb} the {doc} to {team} by {due}",
+    "ticket_titles": [
+      "export fails for large accounts",
+      "login page loses the session",
+      "report totals do not add up",
+      "search is slow for long queries",
+      "email digest repeats items"
+    ],
+    "work": [
+      "invoice export",
+      "tenant import",
+      "access report",
+      "billing sync",
+      "onboarding emails",
+      "audit trail",
+      "partner API",
+      "usage dashboard",
+      "search ranking",
+      "permission checks"
+    ],
+    "customer_suffixes": [
+      "Group",
+      "Holdings"
+    ],
+    "competitor_suffixes": [
+      "Systems",
+      "Cloud"
+    ]
+  }
+}
