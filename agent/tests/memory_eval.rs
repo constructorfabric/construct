@@ -925,6 +925,55 @@ impl Stand {
         held
     }
 
+    /// What the memory holds back: the candidates the gear keeps in the root of the profile until a
+    /// second message says them or one is sure. The gear has no call that lists them, so they are
+    /// read from the root node in the agent's own PostgreSQL.
+    fn candidates(&self) -> Vec<Held> {
+        use sqlx::{Connection, Row};
+        let options = sqlx::postgres::PgConnectOptions::new()
+            .socket(self.root.join("run/construct/pg"))
+            .port(construct_agent::database::SOCKET_PORT)
+            .username(construct_agent::database::SUPERUSER)
+            .database(construct_agent::host::GRAPH_DBNAME);
+        let rows = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut connection = sqlx::PgConnection::connect_with(&options).await.unwrap();
+                let rows = sqlx::query(
+                    "SELECT payload -> 'candidates' AS candidates FROM node \
+                     WHERE payload ? 'subject_id' AND jsonb_typeof(payload -> 'candidates') = 'array'",
+                )
+                .fetch_all(&mut connection)
+                .await
+                .unwrap();
+                rows.iter()
+                    .map(|row| row.get::<Value, _>("candidates"))
+                    .collect::<Vec<_>>()
+            });
+        let mut held = Vec::new();
+        for candidate in rows.iter().filter_map(Value::as_array).flatten() {
+            let value = &candidate["value"];
+            held.push(Held {
+                kind: candidate["kind"].as_str().unwrap_or_default().to_owned(),
+                value: value["name"]
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+                text: value.to_string(),
+            });
+        }
+        held
+    }
+
+    /// What the memory has: what the person sees and what it holds back. A held candidate counts as
+    /// found; the checks of "not shown yet" read [`Stand::memory`] alone.
+    fn memory_and_candidates(&self) -> Vec<Held> {
+        let mut held = self.memory();
+        held.extend(self.candidates());
+        held
+    }
+
     fn postmaster_pid(&self) -> Option<u32> {
         let file = self.root.join("data/construct/postgres/postmaster.pid");
         std::fs::read_to_string(file)
@@ -1011,7 +1060,7 @@ fn run_case(
         }
     }
     let held: Vec<Held> = stand
-        .memory()
+        .memory_and_candidates()
         .into_iter()
         .filter(|h| scored.contains(&h.kind))
         .collect();
