@@ -27,7 +27,12 @@
 //! when the key goes in a header of its own instead of `Authorization: Bearer`. `CONSTRUCT_EVAL_PRICE_IN` and
 //! `CONSTRUCT_EVAL_PRICE_OUT` (dollars for a million tokens) make the run print its cost. A planner
 //! call costs about $0.2 on Sonnet and $0.36 on Opus, so the set stays small.
-#![cfg(target_os = "linux")]
+//!
+//! On macOS, run it with a short `TMPDIR` (for example `TMPDIR=/tmp`): PostgreSQL refuses a socket
+//! path over 103 bytes, and the default temporary folder makes a case's path longer. The scratch
+//! `claude` does not find a keychain login under the scratch home, so set `CLAUDE_CODE_OAUTH_TOKEN`
+//! (from `claude setup-token`).
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod common;
@@ -848,6 +853,7 @@ impl Stand {
                 .env("XDG_DATA_HOME", self.root.join("data"))
                 .env("XDG_CONFIG_HOME", self.root.join("config"))
                 .env("XDG_RUNTIME_DIR", self.root.join("run"))
+                .env("TMPDIR", self.root.join("run"))
                 .env_remove("CODEX_HOME")
                 .stdout(Stdio::null())
                 .stderr(std::fs::File::create(self.root.join("agent.log")).unwrap())
