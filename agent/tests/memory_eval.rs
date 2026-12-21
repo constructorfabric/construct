@@ -962,15 +962,10 @@ impl Stand {
         });
         let status = self.status().unwrap();
         let backfill = &status["facts"]["backfill"];
-        writeln!(
-            std::io::stderr(),
+        eprintln!(
             "backfill: total {} sent {} stored {} failed {}",
-            backfill["total"],
-            backfill["sent"],
-            backfill["stored"],
-            backfill["failed"]
-        )
-        .unwrap();
+            backfill["total"], backfill["sent"], backfill["stored"], backfill["failed"]
+        );
     }
 
     /// Waits until the host has handled `total` prompts (sent to the planner or failed).
