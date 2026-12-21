@@ -261,6 +261,9 @@ jobs:
       - name: Test the agent with the real PostgreSQL and the Construct gear
         env: *postgresql-download
         run: cargo test --locked -p construct-agent --test manage_host --test screen_records_host -- --ignored
+      - name: Test that cases of the memory check run side by side
+        env: *postgresql-download
+        run: cargo test --locked -p construct-agent --test memory_eval -- --ignored three_stands_run_at_once_and_count_their_failed_planner_calls
 
   feedback-server-tests:
     name: Feedback server tests
