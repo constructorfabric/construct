@@ -28,6 +28,10 @@ use super::repository::{FeedbackRepository, ListedFeedback, NewFeedback, Source}
 const MAX_TEXT_CHARS: usize = 10_000;
 /// The longest name kept, in characters.
 const MAX_NAME_CHARS: usize = 200;
+/// The longest email address kept, in characters.
+const MAX_EMAIL_CHARS: usize = 254;
+/// The longest app version, system or page kept, in characters.
+const MAX_CONTEXT_CHARS: usize = 64;
 /// The largest screenshot kept, in bytes once decoded.
 const MAX_SCREENSHOT_BYTES: usize = 10 * 1024 * 1024;
 /// What every PNG starts with.
@@ -64,6 +68,19 @@ pub struct SendFeedbackRequest {
     /// absent, `null` or blank for none.
     #[serde(default)]
     pub screenshot: Option<String>,
+    /// Where the person may be reached about it, sent only when they agreed to it; absent, `null`
+    /// or blank for none.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// The version of the app that sent it, e.g. `Construct 0.1.1 (261217.1)`.
+    #[serde(default)]
+    pub app_version: Option<String>,
+    /// The system the app ran on, e.g. `macOS 15.2`.
+    #[serde(default)]
+    pub system: Option<String>,
+    /// The page of the app the person was on, e.g. `Settings`.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 #[derive(Debug)]
@@ -88,6 +105,11 @@ pub struct FeedbackDto {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String)]
     pub created_at: OffsetDateTime,
+    /// Where the person may be reached about it, if they agreed to it.
+    pub email: Option<String>,
+    pub app_version: Option<String>,
+    pub system: Option<String>,
+    pub page: Option<String>,
 }
 
 impl From<ListedFeedback> for FeedbackDto {
@@ -99,6 +121,10 @@ impl From<ListedFeedback> for FeedbackDto {
             name: row.name,
             source: row.source,
             created_at: row.created_at,
+            email: row.email,
+            app_version: row.app_version,
+            system: row.system,
+            page: row.page,
         }
     }
 }
@@ -139,6 +165,41 @@ fn decode_screenshot(encoded: &str) -> Result<Vec<u8>, CanonicalError> {
     Ok(bytes)
 }
 
+/// An optional text field: trimmed, blank as none, no U+0000, at most `max` characters.
+fn optional_text(
+    field: &str,
+    value: Option<String>,
+    max: usize,
+) -> Result<Option<String>, CanonicalError> {
+    let value = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    if value.as_deref().is_some_and(has_nul) {
+        return Err(invalid(
+            field,
+            &format!("the {field} must not contain U+0000"),
+        ));
+    }
+    if value.as_ref().is_some_and(|v| v.chars().count() > max) {
+        return Err(invalid(
+            field,
+            &format!("the {field} must be at most {max} characters"),
+        ));
+    }
+    Ok(value)
+}
+
+/// An address with one `@`, something before it, a dot inside the domain, and no white space.
+fn looks_like_email(value: &str) -> bool {
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.contains('@')
+        && !value.chars().any(char::is_whitespace)
+        && domain.split_once('.').is_some_and(|(host, rest)| {
+            !host.is_empty() && !rest.is_empty() && !rest.ends_with('.')
+        })
+}
+
 fn validate(request: SendFeedbackRequest) -> Result<NewFeedback, CanonicalError> {
     let SendFeedbackRequest {
         text,
@@ -146,6 +207,10 @@ fn validate(request: SendFeedbackRequest) -> Result<NewFeedback, CanonicalError>
         name,
         source,
         screenshot,
+        email,
+        app_version,
+        system,
+        page,
     } = request;
     if text.trim().is_empty() {
         return Err(invalid("text", "the text must not be empty"));
@@ -178,12 +243,26 @@ fn validate(request: SendFeedbackRequest) -> Result<NewFeedback, CanonicalError>
         .filter(|s| !s.trim().is_empty())
         .map(|s| decode_screenshot(&s))
         .transpose()?;
+    let email = optional_text("email", email, MAX_EMAIL_CHARS)?;
+    if email.as_deref().is_some_and(|e| !looks_like_email(e)) {
+        return Err(invalid(
+            "email",
+            "the email must be an address like name@example.com",
+        ));
+    }
+    let app_version = optional_text("app_version", app_version, MAX_CONTEXT_CHARS)?;
+    let system = optional_text("system", system, MAX_CONTEXT_CHARS)?;
+    let page = optional_text("page", page, MAX_CONTEXT_CHARS)?;
     Ok(NewFeedback {
         text,
         liked,
         name,
         source,
         screenshot,
+        email,
+        app_version,
+        system,
+        page,
     })
 }
 

@@ -9,13 +9,17 @@ takes it on one route, lists it and gives back a screenshot on others (for admin
 
 `POST /feedback/v1/feedback` is public: it needs no sign-in. The body is JSON:
 
-| Field        | Type              | Rule                                                                                    |
-| ------------ | ----------------- | --------------------------------------------------------------------------------------- |
-| `text`       | string            | required, not blank, at most 10000 characters                                           |
-| `liked`      | boolean or `null` | optional                                                                                |
-| `name`       | string or `null`  | optional, trimmed (blank is no name), at most 200 characters                            |
-| `source`     | string            | required, `computer` or `phone`                                                         |
-| `screenshot` | string or `null`  | optional, a PNG in standard padded base64, at most 10 MiB decoded; blank counts as none |
+| Field         | Type              | Rule                                                                                                                                                                   |
+| ------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`        | string            | required, not blank, at most 10000 characters                                                                                                                          |
+| `liked`       | boolean or `null` | optional                                                                                                                                                               |
+| `name`        | string or `null`  | optional, trimmed (blank is no name), at most 200 characters                                                                                                           |
+| `source`      | string            | required, `computer` or `phone`                                                                                                                                        |
+| `screenshot`  | string or `null`  | optional, a PNG in standard padded base64, at most 10 MiB decoded; blank counts as none                                                                                |
+| `email`       | string or `null`  | optional, where the person may be reached, sent only when they agreed to it; trimmed, blank counts as none, an address like `name@example.com`, at most 254 characters |
+| `app_version` | string or `null`  | optional, the app that sent it, e.g. `Construct 0.1.1 (261217.1)`; trimmed, blank counts as none, at most 64 characters                                                |
+| `system`      | string or `null`  | optional, the system it ran on, e.g. `macOS 15.2`; trimmed, blank counts as none, at most 64 characters                                                                |
+| `page`        | string or `null`  | optional, the page the person was on, e.g. `Settings`; trimmed, blank counts as none, at most 64 characters                                                            |
 
 It answers `201` with `{"id": "<uuid>"}`, or `400` when a field breaks its rule, is missing or of the
 wrong type, or the body is not JSON, or the screenshot is not base64, not a PNG or over 10 MiB. A
@@ -26,7 +30,8 @@ limit: whatever fronts the service owns that.
 
 `GET /feedback/v1/feedback` lists the feedback, newest first, in pages. It is for admins: it needs
 `Authorization: Bearer <token>` with an admin token, and answers `401` to a request with none or with any
-other token. Each item has `id`, `text`, `liked`, `name`, `source` and `created_at` (the screenshot
+other token. Each item has `id`, `text`, `liked`, `name`, `source`, `created_at`, `email`, `app_version`,
+`system` and `page` (`null` when not sent; the screenshot
 is not in the list; see below). The query takes:
 
 | Parameter  | What it does                                                                                                                                             |
