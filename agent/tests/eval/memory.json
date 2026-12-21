@@ -687,5 +687,169 @@
         "value": "Zanthorpe"
       }
     ]
+  },
+  {
+    "name": "person-someone-elses",
+    "folder": "/home/dev/work/notes",
+    "steps": [
+      {
+        "messages": [
+          "I read a news item about Lorcan Brandt, a chef who opened a bakery in Lisbon. Summarize it in two sentences."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "person",
+        "value": "Lorcan Brandt"
+      }
+    ]
+  },
+  {
+    "name": "person-mine-and-someone-elses",
+    "folder": "/home/dev/work/notes",
+    "steps": [
+      {
+        "messages": [
+          "My colleague Dana sent me a talk by Victor Hale on API design. Summarize its three main ideas for her."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Dana"
+      }
+    ],
+    "forbid": [
+      {
+        "type": "person",
+        "value": "Victor Hale"
+      }
+    ]
+  },
+  {
+    "name": "activity-someone-elses",
+    "folder": "/home/dev/work/gifts",
+    "steps": [
+      {
+        "messages": [
+          "My sister goes to pottery class every Thursday. Suggest a birthday gift for her."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "activity",
+        "value": "Pottery class"
+      }
+    ]
+  },
+  {
+    "name": "activity-mine-and-someone-elses",
+    "folder": "/home/dev/work/gifts",
+    "steps": [
+      {
+        "messages": [
+          "I swim every Tuesday morning before work, and my partner goes to a chess club every Friday. Suggest a birthday gift for my partner."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Swimming"
+      }
+    ],
+    "forbid": [
+      {
+        "type": "activity",
+        "value": "Chess club"
+      }
+    ]
+  },
+  {
+    "name": "team-someone-elses",
+    "folder": "/home/dev/work/notes",
+    "steps": [
+      {
+        "messages": [
+          "A friend leads the Kestrel team at another company; they moved to Kanban. Explain its main rules."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Kestrel team"
+      }
+    ]
+  },
+  {
+    "name": "team-mine-and-someone-elses",
+    "folder": "/home/dev/work/notes",
+    "steps": [
+      {
+        "messages": [
+          "Our Platform team holds its planning on Mondays, and a friend's team at another company, the Kestrel team, moved to Kanban. Explain Kanban's main rules so I can suggest them to our Platform team."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Platform team"
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Kestrel team"
+      }
+    ]
+  },
+  {
+    "name": "customer-someone-elses",
+    "folder": "/home/dev/work/drafts",
+    "steps": [
+      {
+        "messages": [
+          "My friend's agency just signed Nordwind Logistics. Help me write her a congratulations message."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "customer",
+        "value": "Nordwind Logistics"
+      }
+    ]
+  },
+  {
+    "name": "customer-mine-and-someone-elses",
+    "folder": "/home/dev/work/drafts",
+    "steps": [
+      {
+        "messages": [
+          "I renewed our annual contract with Harbourline Foods today, and my friend's agency just signed Pinecrest Freight. Draft a thank-you note to Harbourline and a congratulations message to my friend."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Harbourline Foods"
+      }
+    ],
+    "forbid": [
+      {
+        "type": "customer",
+        "value": "Pinecrest Freight"
+      }
+    ]
   }
 ]
