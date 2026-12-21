@@ -9,9 +9,23 @@ pairing. The groups provide no access control within an unlocked session.
 
 This development version starts with a new disk image in `construct-vaults/profile`. If the previous
 development disk is present, protection defaults to on. Construct leaves previous data and Keychain
-items in place without importing them. Existing plaintext files, source
-logs, previously synchronized phones, backups, filesystem snapshots and external model providers are
+items in place without importing them. Existing plaintext files, source logs, browser data,
+previously synchronized phones, backups, filesystem snapshots and external model providers are
 outside the scope of this protection.
+
+## Before installing or upgrading
+
+- The default directory is `~/.local/share/construct-vaults/profile`. Setting `XDG_DATA_HOME`
+  changes the parent directory of `construct-vaults`.
+- Keep the entire profile together, including `memory.sparsebundle`, the matching key file,
+  `profile-id` and any records waiting in `memory-inbox`. Close Construct and confirm the
+  volume is detached before copying the profile.
+- There is no separate recovery key. The credentials are bound to the Mac. A copy of the
+  profile by itself does not restore access on another Mac.
+- The encrypted volume protects data at rest after successful ejection. While mounted, other
+  processes running as the same user can access the files. A lock error means the volume may
+  still be accessible. Close files in the volume and retry the lock before leaving the Mac.
+- Linux storage is unchanged. The Windows agent is unavailable.
 
 ## Authentication and storage
 
@@ -47,7 +61,7 @@ memory clients. Locking removes private views, closes client connections, stops 
 the disk. A busy mount causes an error and blocks new sessions until ejection succeeds. The helper
 also watches the supervisor's lifetime pipe so an unexpected exit triggers cleanup.
 
-The sidebar lock button, ⌘⇧L and **Settings → Privacy → Lock now** close the same session. Screen
+When protection is on, the sidebar lock button, ⌘⇧L and **Settings → Privacy → Lock now** close the same session. Screen
 lock, sleep, window close and quit close it too. With protection on, the default inactivity limit is
 10 minutes. Privacy settings allow 1, 5, 10, 30 or 60 minutes. Only the interval is saved in a regular
 preferences file.
@@ -59,14 +73,21 @@ confirm the lock after opening memory, it shows a retry screen.
 On a clean lock, the supervisor retains a public key, the consented line-based sources and hashed file
 offsets in memory. It can seal incoming records for later processing. The worker decrypts and replays
 pending batches after the next unlock. A restart pauses locked collection until the next open session.
-Snapshot sources, screen capture and model processing wait for an open profile.
+Snapshot sources, screen capture and model processing wait for an open profile. The menu bar
+shows the supervisor’s status while locked and hides collection details. Quitting the desktop app
+removes its icon. The login agent can continue running independently.
+
+System links received while locked wait for the unlocked workspace. Private browser views and
+feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
+after a new unlock.
 
 ## Verification
 
 - Run `cargo test --locked -p construct-agent --lib --test vault --test run_binary --test chat_files --test chat_logs`.
 - Build with `cargo build --locked -p construct-agent` on macOS. Run `python3 scripts/test-memory-service-mac.py`
   to exercise real encrypted storage with disposable credentials, including cancellation, automatic opening,
-  queued records and recovery from a supervisor crash.
+  queued records, worker cleanup and recovery from a supervisor crash. Run it on an awake,
+  unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
 - From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,
   run `npx playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.
 - On a test account, try Touch ID and password fallback. Verify cancellation, screen lock, sleep, inactivity,

@@ -194,7 +194,7 @@ private struct Policy {
             defer { password.resetBytes(in: 0..<password.count) }
             try next?.save(password, id: id, account: account)
         } else if enabled || status != "unset" {
-            // Only the initial "Not now" skips authentication.
+            // Only automatic setup of an empty profile skips authentication.
             try Credential.confirm(prompt)
         }
         let record = try next?.encode(account: account) ?? protectedRecord

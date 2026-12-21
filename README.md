@@ -101,8 +101,8 @@ The default is 10 minutes. Memory also closes when you close the window, quit, l
 your Mac to sleep. The lock screen covers the entire app. While locked, the menu bar icon shows
 the agent’s status and lets you reopen or quit Construct without showing private details. Quitting
 removes the icon. The background agent stays running, but chat, profile processing, backfill,
-MCP memory tools and phone sync require unlocked memory. If a file prevents
-ejection, close that file and retry locking. Wait for the lock to finish before leaving the Mac.
+MCP memory tools and phone sync require unlocked memory. If a file prevents ejection, close
+that file and retry locking. Wait for the lock to finish before leaving the Mac.
 
 Choose sources on first use or in Settings. After an open session the running agent can encrypt new
 Claude Code, Codex and ChatGPT log records from the sources you enabled while Construct is locked.
@@ -112,6 +112,7 @@ Claude app snapshots, screen capture and model processing also wait for you to u
 This development build starts a fresh profile. If the previous development disk is present,
 Touch ID protection starts on. Construct leaves the old files in place without importing them.
 Files from builds that stored data in plain text remain outside this protection.
+See [Encrypted memory](docs/encrypted-memory.md) for storage locations, limits and verification steps.
 
 ## Your profile from past prompts
 
@@ -356,8 +357,8 @@ which creates the database, takes about 100 MB for the agent.
 
 On Apple Silicon Macs the agent stores memory in an AES-256 encrypted APFS disk image at
 `~/.local/share/construct-vaults/profile/memory.sparsebundle` by default. Keep the matching
-`memory-<disk UUID>.key` file alongside it. It holds an encrypted Secure Enclave key representation bound
-to this Mac. Losing access to the Mac or its keys can make the image
+`memory-<disk UUID>.key` and `profile-id` files alongside it. The key file holds a Secure Enclave
+key representation bound to this Mac. Losing access to the Mac or its keys can make the image
 permanently unreadable. There is no separate recovery key. The image size and timestamps are visible
 on disk. Other programs running as you can access the contents while the volume is mounted.
 
@@ -378,12 +379,12 @@ by default. Use operating system disk encryption there. The Windows agent is sti
 | Log readers (Claude Code, Codex), settings, model test, chat | yes                  | yes (no database needed) | no: the agent does not start                                           |
 | Embedded PostgreSQL with pgvector                            | yes                  | yes                      | no                                                                     |
 | Construct gear                                               | yes                  | yes                      | no                                                                     |
-| Encrypted memory                                              | no                   | yes                      | no                                                                     |
+| Encrypted memory                                             | no                   | yes                      | no                                                                     |
 | Chat tools for your other apps (Accessibility)               | no                   | yes                      | no                                                                     |
 
 `make smoke` installs the Linux package in a clean Ubuntu 24.04 container and starts it there. Tested on Linux x86_64 (Ubuntu 24.04).
 
-The macOS cells for the database and the Construct gear rest on a manual run on an Apple Silicon Mac (macOS 27.2): the packaged agent reported the database and the gear `ready`, and `create extension vector` with the `<->` operator worked. The integration test that starts PostgreSQL (`agent/tests/database.rs`) runs on Linux only. On macOS the agent does not yet recognise a PostgreSQL left running by an agent that was killed outside launchd (it looks the process up in `/proc`), so that case is untested there.
+The macOS cells for the database and the Construct gear rest on a manual run on an Apple Silicon Mac (macOS 27.2): the packaged agent reported the database and the gear `ready`, and `create extension vector` with the `<->` operator worked. The integration test that starts PostgreSQL (`agent/tests/database.rs`) runs on Linux only. On macOS, `scripts/test-memory-service-mac.py` starts PostgreSQL on a disposable encrypted disk and checks recovery after a worker crash.
 
 ## Build and test
 
@@ -407,8 +408,10 @@ window, takes a screenshot of each page in both themes and fails on any content 
 `make smoke` checks that the installed agent answers `status` with `running` and that the app is still alive
 after 15 seconds.
 
-The Electron tests (Playwright, `app/tests`) are safe to run on your own machine, a Mac included: they never touch
-the agent you have installed. The Playwright config sets `CONSTRUCT_TEST_RUN=1`, and in such a run the app refuses to
+The Electron tests (Playwright, `app/tests`) use temporary homes and sockets. On macOS the shared
+fixture uses Cargo to build a test-only worker with a disposable profile. Tests of the lock screen
+use a stand-in for the supervisor so they never request a fingerprint or a password.
+The Playwright config sets `CONSTRUCT_TEST_RUN=1`, and in such a run the app refuses to
 register the agent as a login service unless the folder that holds the service file (on a Mac `HOME`, on Linux the
 systemd user folder) and the service tool (`launchctl` on a Mac, `systemctl` on Linux) are inside the temporary
 directory. The test that makes the app register the agent (`app/tests/register-agent.spec.ts`) gives it a private
@@ -479,7 +482,8 @@ The script does the following, in this order, and stops at the first step that f
 On first launch, the app registers the agent in `~/Library/LaunchAgents/cf.construct.agent.plist`. The Status
 page shows `running` once the agent starts.
 
-Unlock a space to start its database and Construct gear. The Apple Silicon agent bundles pgvector. If pgvector is unavailable in a build, the database on the
+Opening memory starts the database and Construct gear. The Apple Silicon agent bundles pgvector.
+If pgvector is unavailable in a build, the database on the
 Status page shows `failed` with the reason `pgvector is not built for this platform yet`.
 
 The app declares why it sends Apple Events (`NSAppleEventsUsageDescription` in its `Info.plist`), which macOS needs
