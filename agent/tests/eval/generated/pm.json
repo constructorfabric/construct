@@ -2196,5 +2196,441 @@
         }
       }
     ]
+  },
+  {
+    "name": "s4-pm-w0-partial-name-project-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft a checklist for Vloxzhaxpi? Marketing and Security are the two teams on it, so split the items between them."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vloxzhaxpi rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Vloxzhaxpi"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-passing-name-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you put together a status table for the Troltrinnum pilot, since Support and Finance both need to see where things stand before we meet? We are running it on Drexdrektrin, and I need it today, 21 December 2026."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Troltrinnum pilot",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Drexdrektrin",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Troltrinnum pilot"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-passing-work-project-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a checklist for the invoice export, short one. we use Mekskonkram for it."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vloxzhaxpi rollout",
+        "details": [
+          "invoice export"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Mekskonkram",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "invoice export"
+      },
+      {
+        "type": "project",
+        "value": "Mekskonkram"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vloxzhaxpi rollout",
+          "summary": "The invoice export is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w1-partial-name-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Make me a status table for Duxskellin from the call notes, with owners split between our Operations and Support teams. Skip the goal and the date columns."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Duxskellin migration",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Duxskellin"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w1-passing-name-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a status table for Vleltrunskel, Legal and Operations are the two teams on it. Vektrixbur is what we're using for it. keep it short"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vleltrunskel",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Vektrixbur",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Vleltrunskel"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w1-passing-work-project-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after standup, can you do a quick status table for the onboarding emails? Vlumskunran is what we send them through, nothing else needed"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Duxskellin migration",
+        "details": [
+          "onboarding emails"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Vlumskunran",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding emails"
+      },
+      {
+        "type": "project",
+        "value": "Vlumskunran"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Duxskellin migration",
+          "summary": "The onboarding emails is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w2-partial-name-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a status table for Delzhamkra, rows per workstream, owner + status cols. Marketing, Engineering, Security all in it. no goal or date yet, leave those blank"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Delzhamkra study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Delzhamkra"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w2-passing-name-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you put together a checklist for the Delzhamkra study, which brings in Marketing, Engineering and Security, and which relies on Zhirskikzo? I haven't set a goal or a date for it yet."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Delzhamkra study",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Zhirskikzo",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Delzhamkra study"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w2-passing-work-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please draft a plan for the partner API, since I need to share it with Marta Ilves and the platform team by Friday 8 January 2027. The work runs on Zhirskikzo."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Delzhamkra study",
+        "details": [
+          "partner API"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zhirskikzo",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "partner API"
+      },
+      {
+        "type": "project",
+        "value": "Zhirskikzo"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Delzhamkra study",
+          "summary": "The partner API is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w3-partial-name-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you put together a status table for Sandrikle? I'm sharing it today, 21 December 2026, with the Security, Marketing and Support teams, since all three depend on where it stands. Per team, show what they are waiting on from us and what is done so far."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Sandrikle pilot",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Sandrikle"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w3-passing-name-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a plan for Tixkrildra, Sales and Security are both on it, using Krikskexlim. no goal or date yet, just rough it out"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Tixkrildra",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Krikskexlim",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Tixkrildra"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w3-passing-work-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call with the content team, I need a one-page brief for the onboarding emails, since Dana owns the copy and the Krikskexlim integration is what sends them. Please date it 2026-12-21 so the stakeholders see when it was written."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Sandrikle pilot",
+        "details": [
+          "onboarding emails"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Krikskexlim",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding emails"
+      },
+      {
+        "type": "project",
+        "value": "Krikskexlim"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Sandrikle pilot",
+          "summary": "The onboarding emails is a piece of its work."
+        }
+      }
+    ]
   }
 ]

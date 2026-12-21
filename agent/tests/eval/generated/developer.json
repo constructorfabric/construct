@@ -2191,5 +2191,413 @@
       }
     ],
     "forbid": []
+  },
+  {
+    "name": "s4-developer-w0-passing-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Kroxzhorze kept timing out in the last diff and I'm still not sure why, so before I touch more of it: can you sketch a short plan for the Nixzhirpox relaunch? Engineering and Security both need to sign off on it."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nixzhirpox relaunch",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Kroxzhorze",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Nixzhirpox relaunch"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w0-passing-work-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a short plan for the billing sync, it pulls from Tremskumdru so keep that in mind"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nixzhirpox relaunch",
+        "details": [
+          "billing sync"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Tremskumdru",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "billing sync"
+      },
+      {
+        "type": "project",
+        "value": "Tremskumdru"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Nixzhirpox relaunch",
+          "summary": "The billing sync is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-partial-name-project-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "write me a script for Temtremkrik, finance, engineering and ops all need to sign off on the diff before merge so i want to ping those 3 teams from the pr"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Temtremkrik pilot",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Temtremkrik"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-passing-name-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Nenzhexran is the thing Operations and Finance both keep asking me about, and last time I just started coding and it got messy. It uses the Pexzhaxpen component all over the place. Can you give me a short plan for it? No goal or deadline yet, just something to start from."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nenzhexran",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Pexzhaxpen",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Nenzhexran"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-passing-work-project-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you draft a short plan for the audit trail in this diff? It renders through Krilvlerkir, so the plan should keep that component's props untouched, and the acceptance line is that the existing snapshot tests still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Temtremkrik pilot",
+        "details": [
+          "audit trail"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Krilvlerkir",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "audit trail"
+      },
+      {
+        "type": "project",
+        "value": "Krilvlerkir"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Temtremkrik pilot",
+          "summary": "The audit trail is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w2-partial-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Girtruxdran keeps stalling because Finance wants sign-off first, Security keeps reopening the access review, and Operations still hasn't given us a cutover window. I'm not sure where to even start, can you sketch a short plan for Girtruxdran?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Girtruxdran migration",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Girtruxdran"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w2-passing-name-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Girtruxdran migration keeps stalling because Finance, Security and Operations each want their own sign-off first, and the Dramskamdon component is in the middle of it all. Can you give me a short checklist for the work?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Girtruxdran migration",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Dramskamdon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Girtruxdran migration"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w2-passing-work-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ugh, been poking at the partner API all morning and half the endpoints have no docs or tests, i keep forgetting what's left. can you write me a short checklist for it? Dramskamdon is in there too btw"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Girtruxdran migration",
+        "details": [
+          "partner API"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Dramskamdon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "partner API"
+      },
+      {
+        "type": "project",
+        "value": "Dramskamdon"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Girtruxdran migration",
+          "summary": "The partner API is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w3-partial-name-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please put together a review checklist for the Traxvlontrik diff, covering what Engineering, Support and Security each need to sign off on before we merge."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Traxvlontrik relaunch",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Traxvlontrik"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w3-passing-name-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Going through the diff for the Traxvlontrik relaunch, Engineering, Support and Security all have to sign off and nobody has a list of what each of them needs. Trumdralkrul is touched in the changes too. Can you put together a checklist for it? No goal and no date yet, just the checklist."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Traxvlontrik relaunch",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Trumdralkrul",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Traxvlontrik relaunch"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w3-passing-work-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "write a query for the access report, it joins on Zaktromgon"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Traxvlontrik relaunch",
+        "details": [
+          "access report"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zaktromgon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "access report"
+      },
+      {
+        "type": "project",
+        "value": "Zaktromgon"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Traxvlontrik relaunch",
+          "summary": "The access report is a piece of its work."
+        }
+      }
+    ]
   }
 ]

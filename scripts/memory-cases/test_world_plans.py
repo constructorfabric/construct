@@ -291,6 +291,37 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(len(plan["expect"]), 1)
         self.assertTrue({"project", "product", "person"} <= {p["recipe"][11:] for p in self.plans if p["recipe"].startswith("short-form-")})
 
+    def test_hard_shapes_of_a_short_request_for_an_artifact(self):
+        # One word of the name, the full name with little said, and a piece of work beside a product.
+        for plan in self.of("partial-name-project"):
+            (m,) = self.mentions(plan)
+            value = plan["expect"][0]["value"]
+            self.assertEqual(m["mode"], "short")
+            self.assertEqual(m["surface"], value.split()[0])
+            self.assertIn(value, m["avoid"])
+            self.assertEqual(plan["profile"]["links"], [])
+        for plan in self.of("passing-name-project"):
+            by_type = {m["type"]: m for m in self.mentions(plan)}
+            self.assertEqual({m["mode"] for m in by_type.values()}, {"plain"})
+            self.assertEqual(by_type["project"]["surface"], by_type["project"]["value"])
+            self.assertEqual(len(by_type["project"]["states"]), 1)  # no goal, no date
+            self.assertEqual({e["type"] for e in plan["expect"]}, {"project", "product"})
+            self.assertNotEqual(by_type["project"]["value"], by_type["product"]["value"])
+        for plan in self.of("passing-work-project"):
+            by_type = {m["type"]: m for m in self.mentions(plan)}
+            self.assertEqual(by_type["project"]["mode"], "request")
+            self.assertIn(plan["expect"][0]["value"], by_type["project"]["avoid"])
+            self.assertEqual(by_type["product"]["mode"], "plain")
+            (link,) = plan["profile"]["links"]
+            self.assertEqual(link["from"]["value"], by_type["project"]["surface"])
+
+    def test_every_persona_has_the_artifacts_a_request_asks_for(self):
+        for name, persona in wp.load_personas().items():
+            self.assertGreaterEqual(len(persona["vocabulary"]["artifacts"]), 3, name)
+        for persona in {p["persona"] for p in self.plans}:
+            mine = {p["recipe"] for p in self.plans if p["persona"] == persona}
+            self.assertTrue({"partial-name-project", "passing-name-project", "passing-work-project"} <= mine, persona)
+
     def test_ticket_id_names_only_the_id(self):
         (plan, *_) = self.of("ticket-id-project")
         project = plan["entities"][0]

@@ -2188,5 +2188,271 @@
         "value": "Keeping the study notes in order"
       }
     ]
+  },
+  {
+    "name": "s4-learner-w0-passing-name-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a checklist for the Gilvlexrul capstone, Faculty and Mentors both review it, and I'm doing it all in Femdronnim"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gilvlexrul capstone",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Femdronnim",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Gilvlexrul capstone"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w0-passing-work-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you make me a plan for the week three exercises, what to cover each day and done by Friday? I'm doing them in Femdronnim again"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gilvlexrul capstone",
+        "details": [
+          "week three exercises"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Femdronnim",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "week three exercises"
+      },
+      {
+        "type": "project",
+        "value": "Femdronnim"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Gilvlexrul capstone",
+          "summary": "The week three exercises is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-partial-name-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you make me a study plan for Mokvlukska? my study group and the mentors both want to see where I am with it, I'm stuck on the cleaning part and don't know where to start"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mokvlukska capstone",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Mokvlukska"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-passing-name-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you make a summary sheet for Fulskamrur? I keep wondering why the Mentors and the Study group both need to see it, and how I should split it up. It all runs on Trumdraxpar."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Fulskamrur",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Trumdraxpar",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Fulskamrur"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-passing-work-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you make me a checklist for the data cleaning lab? I'm doing it in Trumdraxpar again, so keep the steps short."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mokvlukska capstone",
+        "details": [
+          "data cleaning lab"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Trumdraxpar",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "data cleaning lab"
+      },
+      {
+        "type": "project",
+        "value": "Trumdraxpar"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Mokvlukska capstone",
+          "summary": "The data cleaning lab is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w2-passing-work-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you make me a checklist for the data cleaning lab? I'm doing it in Zirkrerla and I'm not sure why my steps keep ending up in the wrong order."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Skumkroldror capstone",
+        "details": [
+          "data cleaning lab"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zirkrerla",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "data cleaning lab"
+      },
+      {
+        "type": "project",
+        "value": "Zirkrerla"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Skumkroldror capstone",
+          "summary": "The data cleaning lab is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w3-partial-name-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Stuck on how to plan Zerskardrel, no goal and no deadline yet. Study group and Lab group both want me to take part, so can you give me a study plan for it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Zerskardrel thesis",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Zerskardrel"
+      }
+    ]
   }
 ]

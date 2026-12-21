@@ -414,7 +414,7 @@ class StartingProfile(unittest.TestCase):
             recipes[meta["case"]] = meta["recipe"]
         for persona in ("designer", "developer", "pm", "learner"):
             for case in json.loads((directory / f"{persona}.json").read_text()):
-                implied = recipes[case["name"]].startswith(("context-", "ticket-id-", "request-"))
+                implied = recipes[case["name"]].startswith(("context-", "ticket-id-", "request-", "passing-work-"))
                 self.assertEqual("profile" in case, implied, case["name"])
 
 

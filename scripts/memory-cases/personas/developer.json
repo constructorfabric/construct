@@ -198,6 +198,12 @@
     "competitor_suffixes": [
       "Systems",
       "Cloud"
+    ],
+    "artifacts": [
+      "a query",
+      "a script",
+      "a checklist",
+      "a short plan"
     ]
   }
 }
