@@ -7,6 +7,12 @@ use std::sync::OnceLock;
 #[cfg(test)]
 mod tests;
 
+/// The policy the storage provider actually observed while opening this lease.
+pub struct Mount {
+    pub path: PathBuf,
+    pub protection_enabled: bool,
+}
+
 /// Backends enforce authentication according to the protected policy and
 /// never return an unencrypted root. Default to requiring authentication.
 pub trait Storage: Send + Sync {
@@ -33,9 +39,17 @@ pub trait Storage: Send + Sync {
     /// Whether the authenticated lease, including its crash watcher, is still live.
     fn healthy(&self, root: &Path) -> bool;
 
+    /// Require authentication if the supervisor or the current platform policy
+    /// requires it. The latter can change while the profile is locked.
+    /// Release the lease if a lock request supersedes this operation.
     /// # Errors
     /// Authentication was cancelled or the protected directory could not be opened.
-    fn open(&self, root: &Path) -> io::Result<PathBuf>;
+    fn open(
+        &self,
+        root: &Path,
+        require_authentication: bool,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<Mount>;
     /// Must be idempotent, including after a partial open or an earlier crash.
     /// # Errors
     /// The volume could not be proven closed.
@@ -59,13 +73,20 @@ impl<S: Storage> Vault<S> {
 
     /// # Errors
     /// Refuses overlapping leases, including one whose cleanup failed.
-    pub fn open(&mut self) -> io::Result<PathBuf> {
+    pub fn open(
+        &mut self,
+        require_authentication: bool,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<Mount> {
         if self.active {
             return Err(io::Error::other("memory is already open"));
         }
         self.active = true;
-        match self.storage.open(&self.root) {
-            Ok(path) => Ok(path),
+        match self
+            .storage
+            .open(&self.root, require_authentication, current)
+        {
+            Ok(mount) => Ok(mount),
             Err(error) => {
                 self.close()?;
                 Err(error)
@@ -118,6 +139,7 @@ pub mod service;
 #[cfg(unix)]
 pub mod worker;
 
+#[cfg(unix)]
 #[must_use]
 pub(crate) fn worker_mount() -> Option<PathBuf> {
     worker_root().map(|root| root.join("memory"))

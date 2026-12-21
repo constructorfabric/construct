@@ -1,12 +1,12 @@
 //! Attach one encrypted APFS sparse bundle. A native helper watches the lease,
 //! performs authentication and supplies the secret directly to hdiutil.
-use super::Storage;
+use super::{Mount, Storage};
 use crate::sync::lock;
 use std::fs::{self, Permissions};
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -46,12 +46,31 @@ fn helper(root: &Path, target: &str) -> io::Result<Command> {
     Ok(helper)
 }
 
-fn authenticate(root: &Path) -> io::Result<Child> {
-    let mut child = helper(root, "memory")?
-        .arg("open")
+fn authenticate(
+    root: &Path,
+    require_authentication: bool,
+    current: &dyn Fn() -> bool,
+) -> io::Result<(Child, bool)> {
+    if !current() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let child = helper(root, "memory")?
+        .arg(if require_authentication {
+            "open"
+        } else {
+            "open-automatic"
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
+    wait_for_ready(child, Duration::from_secs(90), current)
+}
+
+fn wait_for_ready(
+    mut child: Child,
+    timeout: Duration,
+    current: &dyn Fn() -> bool,
+) -> io::Result<(Child, bool)> {
     let mut ready = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
@@ -60,24 +79,37 @@ fn authenticate(root: &Path) -> io::Result<Child> {
             let _ = tx.send(byte[0]);
         }
     });
-    match rx.recv_timeout(Duration::from_secs(90)) {
-        Ok(1) => Ok(child),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let _ = child.kill();
-            child.wait()?;
-            Err(io::ErrorKind::TimedOut.into())
-        }
-        _ => {
-            drop(child.stdin.take());
-            if child.wait()?.code() == Some(77) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "memory authentication did not succeed",
-                ));
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let reply = rx.recv_timeout(remaining.min(Duration::from_millis(50)));
+        let interrupted = !current();
+        if interrupted || Instant::now() >= deadline {
+            // An in-flight hdiutil attach can outlive its parent. Close the
+            // lease pipe and let the watcher hold the lock through detach.
+            wait_for_eject(child)?;
+            return Err(if interrupted {
+                io::ErrorKind::Interrupted
+            } else {
+                io::ErrorKind::TimedOut
             }
-            Err(io::Error::other("could not open encrypted memory"))
+            .into());
+        }
+        match reply {
+            Ok(1) => return Ok((child, true)),
+            Ok(2) => return Ok((child, false)),
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
+            _ => break,
         }
     }
+    drop(child.stdin.take());
+    if child.wait()?.code() == Some(77) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "memory authentication did not succeed",
+        ));
+    }
+    Err(io::Error::other("could not open encrypted memory"))
 }
 
 fn wait_for_eject(mut child: Child) -> io::Result<()> {
@@ -160,7 +192,12 @@ impl Storage for MacStorage {
                 .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
-    fn open(&self, root: &Path) -> io::Result<PathBuf> {
+    fn open(
+        &self,
+        root: &Path,
+        require_authentication: bool,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<Mount> {
         let mount = root.join("memory");
         if mounted(root, &mount)? {
             return Err(io::Error::other("memory already mounted"));
@@ -175,7 +212,8 @@ impl Storage for MacStorage {
         if watcher.is_some() {
             return Err(io::Error::other("memory is already open"));
         }
-        *watcher = Some(authenticate(root)?);
+        let (child, protection_enabled) = authenticate(root, require_authentication, current)?;
+        *watcher = Some(child);
         if !mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory did not mount"));
         }
@@ -185,7 +223,10 @@ impl Storage for MacStorage {
         if !marker.try_exists()? {
             fs::File::create_new(marker)?;
         }
-        Ok(mount)
+        Ok(Mount {
+            path: mount,
+            protection_enabled,
+        })
     }
 
     fn close(&self, root: &Path) -> io::Result<()> {
@@ -193,7 +234,11 @@ impl Storage for MacStorage {
         let mut watcher = lock(&self.0);
         if let Some(child) = watcher.take() {
             wait_for_eject(child)?;
-        } else if mounted(root, &mount)? || root.join("memory.sparsebundle").try_exists()? {
+        } else if mounted(root, &mount)?
+            || root.join("memory.sparsebundle").try_exists()?
+            // A timed-out helper may still be creating its first image.
+            || root.join("memory.lock").try_exists()?
+        {
             wait_for_eject(helper(root, "memory")?.arg("close").spawn()?)?;
         }
         if mounted(root, &mount)? {
@@ -208,6 +253,44 @@ impl Storage for MacStorage {
 mod tests {
     use super::*;
 
+    fn interrupted_attach(timeout: Duration, current: &dyn Fn() -> bool) -> io::ErrorKind {
+        // The watcher finishes a delayed operation and observes EOF before
+        // writing the marker. Killing it on timeout would skip that cleanup.
+        let marker = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"sleep 0.1; read -r input || echo detached > "$1""#,
+                "watcher",
+            ])
+            .arg(&marker)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let error = wait_for_ready(child, timeout, current).unwrap_err();
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "detached\n");
+        fs::remove_file(marker).unwrap();
+        error.kind()
+    }
+
+    #[test]
+    fn timeout_releases_lease_and_waits_for_late_attach_cleanup() {
+        assert_eq!(
+            interrupted_attach(Duration::ZERO, &|| true),
+            io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    fn lock_during_attach_releases_the_lease_before_readiness() {
+        let first = std::cell::Cell::new(true);
+        assert_eq!(
+            interrupted_attach(Duration::from_secs(2), &|| first.replace(false)),
+            io::ErrorKind::Interrupted
+        );
+    }
+
     #[test]
     fn close_is_idempotent_and_does_not_accept_a_plain_directory_or_link() {
         let root = std::env::temp_dir().join(format!("memory-close-{}", std::process::id()));
@@ -219,11 +302,11 @@ mod tests {
             storage.close(&root).unwrap();
         }
         fs::create_dir(&mount).unwrap();
-        assert!(storage.open(&root).is_err());
+        assert!(storage.open(&root, true, &|| true).is_err());
         assert!(storage.close(&root).is_err());
         fs::remove_dir(&mount).unwrap();
         std::os::unix::fs::symlink(&root, &mount).unwrap();
-        assert!(storage.open(&root).is_err());
+        assert!(storage.open(&root, true, &|| true).is_err());
         assert!(storage.close(&root).is_err());
         fs::remove_file(&mount).unwrap();
         fs::remove_dir(&root).unwrap();

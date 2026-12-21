@@ -1446,8 +1446,8 @@ fn mcp(args: &[String]) -> ExitCode {
     // The server of the chat is started with the token the agent wants in each of its commands.
     let token = (set == Set::Chat)
         .then(|| std::env::var(construct_agent::mcp::TOKEN_VAR).unwrap_or_default());
-    // Bind the external MCP server to its first worker, so a switch cannot
-    // silently put the other space's records in the same model context.
+    // Bind an external MCP conversation to one worker. A later unlock
+    // must not silently restore access to a client from the last session.
     #[cfg(target_os = "macos")]
     let bound = std::sync::OnceLock::<std::path::PathBuf>::new();
     let ask = |line: &str| {

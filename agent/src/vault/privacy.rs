@@ -51,7 +51,7 @@ impl Update {
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub(super) struct Privacy {
-    enabled: bool,
+    pub(super) enabled: bool,
     minutes: u8,
     pub(super) asked: bool,
 }

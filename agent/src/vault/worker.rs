@@ -31,6 +31,30 @@ fn mounted(root: &Path) -> bool {
 }
 
 impl Worker {
+    /// A crash or a forced stop can leave the worker's separate PostgreSQL
+    /// process holding the volume open. Only signal a postmaster whose command
+    /// line and PID file agree on this mounted profile's data directory.
+    pub(super) fn stop_leftover_database(root: &Path) {
+        if !mounted(root) {
+            return;
+        }
+        let data = root.join("memory/data/construct/postgres");
+        let Some(pid) = crate::database::running_postmaster(&data) else {
+            return;
+        };
+        if let Some(process) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+            let _ = kill_process(process, Signal::INT);
+            // Leave time for normal detach and its retries. A longer shutdown
+            // will keep the supervisor in the error state until a retry succeeds.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline
+                && crate::database::running_postmaster(&data) == Some(pid)
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
     pub(super) fn start(root: &Path, current: impl Fn() -> bool) -> io::Result<Self> {
         let mount = root.join("memory");
         if !mounted(root) {

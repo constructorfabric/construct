@@ -10,6 +10,8 @@ This never accesses a user's Keychain or registers a login agent.
 from datetime import datetime, timezone
 import json
 import mmap
+import os
+import signal
 from pathlib import Path
 import secrets
 import shutil
@@ -314,6 +316,19 @@ def exercise(temp, agent):
         log.unlink()  # Only the encrypted queue can now provide the record.
         assert not public.exists() and detached()
         check_ciphertext(data, marker)
+        # The saved policy is automatic, but the Keychain goes away. A denied
+        # prompt must refresh the displayed policy and never mount the disk.
+        (temp / "policy-blocked").touch()
+        refused = request(control, "memory-unlock")
+        assert refused["state"] == "locked" and refused.get("error") and detached(), refused
+        assert refused["privacy"]["enabled"], refused
+        # Even if the Keychain recovers, this unlock was requested with
+        # authentication enabled. Honor it and refresh the next attempt.
+        (temp / "policy-blocked").unlink()
+        refused = request(control, "memory-unlock")
+        assert refused["state"] == "locked" and refused.get("error") and detached(), refused
+        assert not refused["privacy"]["enabled"], refused
+        print("Opening honors both current and previously displayed protection", flush=True)
         # Automatic access must work with all authorization requests refused.
         unlock()
         assert not old_socket.exists()
@@ -343,6 +358,19 @@ def exercise(temp, agent):
         assert sum(path.read_bytes().count(marker)
                    for path in (profile / "records/codex").glob("*.jsonl")) == 1
         print("Locked Codex queue replayed once", flush=True)
+        # A dead worker cannot stop PostgreSQL. Verify the supervisor can still
+        # eject the disk, then start a clean worker on the next unlock.
+        worker_pid = request(public, "status")["pid"]
+        parent = subprocess.check_output(
+            ["/bin/ps", "-p", str(worker_pid), "-o", "ppid="], text=True)
+        assert int(parent) == proc.pid
+        os.kill(worker_pid, signal.SIGKILL)
+        wait_for(lambda: request(control, "memory-lock-status")["state"] == "locked",
+                 "Worker death did not lock the profile")
+        assert detached() and not public.exists()
+        unlock()
+        assert (profile / "sample").read_bytes() == marker
+        print("Worker crash stopped PostgreSQL and allowed a clean reopen", flush=True)
         proc.kill()
         proc.wait()
         wait_for(detached, "Watcher did not eject after supervisor death")

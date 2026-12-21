@@ -202,8 +202,8 @@ private struct Policy {
         try Keychain.write(record, id: account, replace: exists)
     }
 
-    func password(root: URL, id: String) throws -> Data {
-        if let automatic, let account {
+    func password(root: URL, id: String, requireAuthentication: Bool) throws -> Data {
+        if !requireAuthentication, let automatic, let account {
             return try automatic.password(id: id, account: account)
         }
         return try credential(root, id).password()
@@ -231,20 +231,29 @@ private func exclusive<T>(_ root: URL, _ operation: () throws -> T) throws -> T 
     return try operation()
 }
 
-private func unlock(root: URL) throws {
+// A timeout closes the supervisor's lease pipe even if it is still running.
+// A simultaneous close during attach is handled by serve() after it finishes.
+private func leaseActive() -> Bool {
+    var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    return getppid() == supervisor && poll(&input, 1, 0) == 0
+}
+
+private func unlock(root: URL, requireAuthentication: Bool) throws -> Bool {
     let fm = FileManager.default
     let image = root.appendingPathComponent(imageName)
     let mount = root.appendingPathComponent("memory")
     let policy = try Policy(root: root, prepare: true)
+    let protected = policy.status != "disabled"
     var password = Data()
     defer { password.resetBytes(in: 0..<password.count) }
     let id: String
     if fm.fileExists(atPath: image.path) {
         id = try encryptedID(image)
-        password = try policy.password(root: root, id: id)
+        password = try policy.password(root: root, id: id, requireAuthentication: requireAuthentication)
     } else {
         let credential: Credential
-        (credential, password) = try Credential.create(automatic: policy.status == "disabled")
+        (credential, password) = try Credential.create(automatic: !requireAuthentication && !protected)
+        guard leaseActive() else { throw VaultError.image }
         // Publish the empty image only after key storage succeeds. An interrupted
         // create can never replace an existing image or contain a user's data.
         let staging = root.appendingPathComponent("\(UUID().uuidString).sparsebundle")
@@ -261,10 +270,11 @@ private func unlock(root: URL) throws {
     }
     guard try encryptedID(image) == id else { throw VaultError.image }
     // Do not attach if the supervisor has gone away during the system dialog.
-    guard getppid() == supervisor else { throw VaultError.image }
+    guard leaseActive() else { throw VaultError.image }
     _ = try disk(["attach", "-quiet", "-stdinpass", "-owners", "on", "-nobrowse",
                   "-noautoopen", "-mountpoint", mount.path, image.path], password: password)
     try Data(id.utf8).write(to: mount.appendingPathComponent(".image-id"), options: .atomic)
+    return protected
 }
 
 // An unmounted APFS volume may still have an attached, unlocked backing
@@ -300,7 +310,7 @@ private func detach(_ image: URL) throws {
     if try device(image) != nil { throw VaultError.image }
 }
 
-private func serve(root: URL, opening: Bool) throws {
+private func serve(root: URL, action: String) throws {
     let image = root.appendingPathComponent(imageName)
     // A replacement supervisor must wait for the old watcher to finish
     // ejecting its disk before another unlock can attach the same image.
@@ -314,15 +324,18 @@ private func serve(root: URL, opening: Bool) throws {
         Thread.sleep(forTimeInterval: 0.1)
     }
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw VaultError.image }
-    if !opening { return try detach(image) }
+    if action == "close" { return try detach(image) }
     guard try device(image) == nil else { throw VaultError.image }
     do {
-        try exclusive(root) { try unlock(root: root) }
-        // Send only readiness, then watch the supervisor's lifetime pipe.
+        let protected = try exclusive(root) {
+            try unlock(root: root, requireAuthentication: action != "open-automatic")
+        }
+        // Report readiness with the policy observed under the lock. The
+        // supervisor uses it for the settings display and inactivity timer.
         // Ignore EPIPE on an interrupted unlock so we still reach detach.
         signal(SIGPIPE, SIG_IGN)
-        guard getppid() == supervisor else { throw VaultError.image }
-        try FileHandle.standardOutput.write(contentsOf: Data([1]))
+        guard leaseActive() else { throw VaultError.image }
+        try FileHandle.standardOutput.write(contentsOf: Data([protected ? 1 : 2]))
         _ = try FileHandle.standardInput.read(upToCount: 1)
     } catch {
         try detach(image)
@@ -354,8 +367,9 @@ struct Memory {
                 default: exit(EX_USAGE)
                 }
             } else {
-                guard args[2] == "memory", ["open", "close"].contains(args[3]) else { exit(EX_USAGE) }
-                try serve(root: root, opening: args[3] == "open")
+                guard args[2] == "memory", ["open", "open-automatic", "close"].contains(args[3])
+                else { exit(EX_USAGE) }
+                try serve(root: root, action: args[3])
             }
         } catch VaultError.image {
             exit(EX_IOERR)

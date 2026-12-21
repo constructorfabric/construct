@@ -36,10 +36,15 @@ fn inbox(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn excluded_folders(root: &Path) -> Vec<PathBuf> {
-    // Never import the agent's own Claude sessions, including older sessions
-    // recorded at its pre-encryption working directory.
+    // Claude's project logs outlive the working folders. Skip sessions from
+    // before encryption and from previous development mounts as well.
+    let vaults = root.parent().unwrap_or(root);
     [
-        root.with_file_name("construct"),
+        vaults.with_file_name("construct"),
+        vaults.join("work/data/construct"),
+        vaults.join("personal/data/construct"),
+        vaults.join("review/data/construct"),
+        vaults.join("memory/data/construct"),
         root.join("memory/data/construct"),
     ]
     .into_iter()
@@ -238,7 +243,7 @@ fn permitted(records: &[Record], enabled: impl Fn(&str) -> bool) -> bool {
 /// stays inside the vault for review, never entering the profile.
 /// # Errors
 /// A failed write or missing key preserves the external envelopes for retry.
-pub(super) fn prepare(root: &Path, mount: &Path) -> io::Result<()> {
+pub(super) fn prepare(root: &Path, mount: &Path, current: impl Fn() -> bool) -> io::Result<()> {
     let dir = inbox(root);
     let sources = sources(mount)?;
     private_dir(&dir)?;
@@ -253,6 +258,9 @@ pub(super) fn prepare(root: &Path, mount: &Path) -> io::Result<()> {
     }
     let key = secret(mount)?;
     for file in files {
+        if !current() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let bytes = read(&file, MAX_BATCH)?;
         let unlocked = key.unseal(&bytes).ok().map(Zeroizing::new);
         let allowed = unlocked
@@ -319,8 +327,17 @@ pub(crate) fn erase(data: &Path) -> io::Result<()> {
     }
     rotate(mount)?;
     for dir in [data.join(PENDING), data.join(REVIEW)] {
-        for file in batches(&dir)? {
-            fs::remove_file(file)?;
+        // Include temporary files left behind if a write was interrupted
+        // before the rename.
+        private_dir(&dir)?;
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext == "box" || ext == "tmp")
+            {
+                fs::remove_file(path)?;
+            }
         }
         sync_dir(&dir)?;
     }

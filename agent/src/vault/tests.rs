@@ -16,12 +16,20 @@ impl Storage for Fake {
         self.mounted.load(Ordering::SeqCst)
     }
 
-    fn open(&self, root: &Path) -> io::Result<PathBuf> {
+    fn open(
+        &self,
+        root: &Path,
+        require_authentication: bool,
+        _: &dyn Fn() -> bool,
+    ) -> io::Result<Mount> {
         if self.deny {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         assert!(!self.mounted.swap(true, Ordering::SeqCst));
-        Ok(root.join("memory"))
+        Ok(Mount {
+            path: root.join("memory"),
+            protection_enabled: require_authentication,
+        })
     }
     fn close(&self, _: &Path) -> io::Result<()> {
         if self.busy {
@@ -41,20 +49,23 @@ fn failed_authentication_closes_any_partial_mount() {
             ..Fake::default()
         },
     );
-    assert!(vault.open().is_err());
+    assert!(vault.open(true, &|| true).is_err());
     assert!(!vault.active);
 }
 
 #[test]
 fn unmount_failure_blocks_reopening_until_cleanup() {
     let mut vault = Vault::new("test".into(), Fake::default());
-    vault.open().unwrap();
+    vault.open(true, &|| true).unwrap();
     vault.storage.busy = true;
     assert!(vault.close().is_err());
-    assert!(vault.open().is_err());
+    assert!(vault.open(true, &|| true).is_err());
     vault.storage.busy = false;
     vault.close().unwrap();
-    assert_eq!(vault.open().unwrap(), Path::new("test/memory"));
+    assert_eq!(
+        vault.open(true, &|| true).unwrap().path,
+        Path::new("test/memory")
+    );
 }
 
 #[test]
@@ -64,6 +75,6 @@ fn recovery_ejects_a_stale_volume_even_without_an_active_lease() {
     let mut vault = Vault::new("test".into(), storage);
     vault.recover().unwrap();
     assert!(!vault.storage.healthy(&vault.root));
-    assert!(vault.open().is_ok());
-    assert!(vault.open().is_err());
+    assert!(vault.open(true, &|| true).is_ok());
+    assert!(vault.open(true, &|| true).is_err());
 }

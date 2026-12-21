@@ -90,6 +90,7 @@ impl<S: Storage> Service<S> {
                 }
             }
         }
+        Worker::stop_leftover_database(&self.vault.root);
         if let Err(e) = self.vault.recover() {
             self.publish(
                 "error",
@@ -103,15 +104,33 @@ impl<S: Storage> Service<S> {
 
     fn open(&mut self, epoch: u64) -> io::Result<()> {
         self.publish("unlocking", None);
-        let mount = self.vault.open()?;
-        lock(&self.control.privacy).asked = true;
+        let require_authentication = lock(&self.control.privacy).enabled;
+        let opened = match self
+            .vault
+            .open(require_authentication, &|| self.control.current(epoch))
+        {
+            Ok(opened) => opened,
+            Err(error) => {
+                let saved = Privacy::load(&self.vault.storage, &self.vault.root);
+                *lock(&self.control.privacy) = saved;
+                return Err(error);
+            }
+        };
+        // Use the policy observed during this very unlock. The Keychain may
+        // have become available or locked since the supervisor started.
+        {
+            let mut privacy = lock(&self.control.privacy);
+            privacy.enabled = opened.protection_enabled;
+            privacy.asked = true;
+        }
+        let mount = opened.path;
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         // Stop the locked reader and wait for the last sealed write before
         // draining its inbox and starting the ordinary follower.
         *lock(&self.control.pending) = None;
-        queue::prepare(&self.vault.root, &mount)?;
+        queue::prepare(&self.vault.root, &mount, || self.control.current(epoch))?;
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }

@@ -431,6 +431,9 @@ pub fn spawn_observed(
             }
             #[cfg(unix)]
             if crate::vault::worker_root().is_some() {
+                // IPC is already live. Serialize replay with erasure just
+                // like a normal follower pass, including its progress save.
+                let _pass = erase.as_ref().map(|e| crate::sync::lock(&e.0.pass));
                 crate::vault::queue::replay(&data, &mut sink, |source| {
                     gate.as_ref()
                         .is_some_and(|g| !(g.hold)() && (g.switch)(source))
