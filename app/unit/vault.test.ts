@@ -79,6 +79,37 @@ describe('memory lock controls', () => {
     expect(lines).toEqual(['memory-unlock']);
   });
 
+  it('shares one lock across simultaneous requests and permits a later lock', async () => {
+    const calls: string[] = [];
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        return locked;
+      },
+      () => {},
+    );
+    await Promise.all([vault.run({ action: 'lock' }), vault.run({ action: 'lock' })]);
+    expect(calls).toEqual(['memory-lock']);
+    await vault.run({ action: 'lock' });
+    expect(calls).toEqual(['memory-lock', 'memory-lock']);
+  });
+
+  it('waits for agent registration before showing a lock error', async () => {
+    let available = false;
+    const vault = new Vault(
+      async () => {
+        if (!available) throw new Error('registering');
+        return locked;
+      },
+      () => {},
+    );
+    await vault.poll();
+    expect(vault.current.state).toBe('starting');
+    available = true;
+    await vault.poll();
+    expect(vault.current).toEqual(locked);
+  });
+
   it('discards an old unlock response arriving after a screen lock', async () => {
     let finish!: (value: VaultStatus) => void;
     const pending = new Promise<VaultStatus>((resolve) => {

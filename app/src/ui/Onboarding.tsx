@@ -484,12 +484,14 @@ export function Onboarding({
   status,
   onOpenMemory,
   onOpenTracker,
+  onOpenSettings,
   onClose,
 }: {
   readonly onboarding: OnboardingState;
   readonly status: AgentStatus | null;
   readonly onOpenMemory: () => void;
   readonly onOpenTracker: () => void;
+  readonly onOpenSettings: () => void;
   /** The walk-through ended without going on: the person declined or chose Later. */
   readonly onClose: () => void;
 }): ReactNode {
@@ -549,7 +551,20 @@ export function Onboarding({
           <Connect onboarding={onboarding} status={status} />
         </>
       ) : null}
-      {stage === 'read' ? <Read onOpenMemory={onOpenMemory} onOpenTracker={onOpenTracker} /> : null}
+      {stage === 'read' &&
+        (status?.state === 'running' && status.model === 'not set' ? (
+          <div id="onboarding-model" className={styles.onboardingStep}>
+            <Say>{t('Onboarding.Model')}</Say>
+            <div className={styles.onboardingActions}>
+              <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
+                {t('Onboarding.Read.Skip')}
+              </Button>
+              <Button onClick={onOpenSettings}>{t('NoModel.OpenSettings')}</Button>
+            </div>
+          </div>
+        ) : (
+          <Read onOpenMemory={onOpenMemory} onOpenTracker={onOpenTracker} />
+        ))}
     </div>
   );
 }

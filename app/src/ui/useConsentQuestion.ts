@@ -19,12 +19,14 @@ const retries = 10;
  * read, `asking` while the question is up, `none` once there is nothing to ask.
  */
 export function useConsentQuestion(agentPid: number | null): {
+  readonly pending: boolean;
   readonly sources: readonly string[] | null;
   readonly switchOn: boolean;
   readonly done: () => void;
 } {
   const [sources, setSources] = useState<readonly string[] | null>(null);
   const [switchOn, setSwitchOn] = useState(true);
+  const [pending, setPending] = useState(true);
   const [looked, setLooked] = useState(false);
   // The failed reads of this agent process: a new process starts again at 0.
   const [failed, setFailed] = useState<{ readonly pid: number | null; readonly count: number }>({
@@ -38,20 +40,24 @@ export function useConsentQuestion(agentPid: number | null): {
     }
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    void window.constructAgent.getSettings().then((result) => {
-      if (!live) {
-        return;
-      }
-      if (result.ok) {
-        setLooked(true);
-        if (!result.answered && result.notice === null) {
-          setSwitchOn(result.collection.enabled);
-          setSources(result.sources);
+    void window.constructAgent
+      .getSettings()
+      .catch(() => null)
+      .then((result) => {
+        if (!live) {
+          return;
         }
-        return;
-      }
-      timer = setTimeout(() => setFailed({ pid: agentPid, count: attempt + 1 }), retryMs);
-    });
+        setPending(false);
+        if (result?.ok) {
+          setLooked(true);
+          if (!result.answered && result.notice === null) {
+            setSwitchOn(result.collection.enabled);
+            setSources(result.sources);
+          }
+          return;
+        }
+        timer = setTimeout(() => setFailed({ pid: agentPid, count: attempt + 1 }), retryMs);
+      });
     return () => {
       live = false;
       clearTimeout(timer);
@@ -64,5 +70,5 @@ export function useConsentQuestion(agentPid: number | null): {
         ? 'none'
         : 'asking';
   }, [looked, sources]);
-  return { sources, switchOn, done: () => setSources(null) };
+  return { pending, sources, switchOn, done: () => setSources(null) };
 }

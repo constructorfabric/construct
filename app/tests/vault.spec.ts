@@ -3,19 +3,24 @@ import net from 'node:net';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { appDir, recordPolicyViolations, runningReply, stringEnv } from './fixtures';
+import { appDir, gate, recordPolicyViolations, runningReply, stringEnv } from './fixtures';
 import { settingsReply } from './dashboard-shared';
 import { fillOnboarding, newHost, openMemory } from './memory-host';
 import type { VaultStatus } from '../src/vault-protocol';
 
 test.skip(process.platform !== 'darwin', 'The encrypted memory backend currently ships on macOS.');
 
-function listen(file: string, reply: (line: string) => string): Promise<net.Server> {
+function listen(
+  file: string,
+  reply: (line: string) => string | Promise<string>,
+): Promise<net.Server> {
   return new Promise((resolve, reject) => {
     const server = net.createServer((socket) => {
       socket.on('error', () => undefined);
       socket.setEncoding('utf8');
-      socket.once('data', (data: string) => socket.end(reply(data.trim()) + '\n'));
+      socket.once('data', (data: string) => {
+        void Promise.resolve(reply(data.trim())).then((line) => socket.end(line + '\n'));
+      });
     });
     server.once('error', reject);
     server.listen(file, () => resolve(server));
@@ -39,7 +44,12 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     privacy: { enabled: true, asked: false, minutes: 10 },
   };
   let deny = mode !== 'fresh';
-  const control = await listen(path.join(sockets, 'vault.sock'), (line) => {
+  const startup = gate();
+  const opening = gate();
+  const settings = gate();
+  const control = await listen(path.join(sockets, 'vault.sock'), async (line) => {
+    if (mode === 'fresh' && line === 'memory-lock-status') await startup.promise;
+    if (mode === 'fresh' && line === 'memory-unlock') await opening.promise;
     calls.push(line);
     if (deny && (line === 'memory-unlock' || line.startsWith('memory-privacy '))) {
       deny = false;
@@ -66,10 +76,11 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     return JSON.stringify(state);
   });
   const reads: string[] = [];
-  let answered = mode !== 'protected';
-  const worker = await listen(path.join(sockets, 'agent.sock'), (line) => {
+  let answered = mode === 'upgrade';
+  const worker = await listen(path.join(sockets, 'agent.sock'), async (line) => {
     reads.push(line);
-    if (line === 'status') return runningReply({});
+    if (mode === 'fresh' && line === 'settings-get') await settings.promise;
+    if (line === 'status') return runningReply(mode === 'fresh' ? { model: 'not set' } : {});
     if (line.startsWith('settings-set')) answered = true;
     if (line.startsWith('settings-'))
       return settingsReply(true, { supported: true, on: false }, false, { answered });
@@ -94,13 +105,36 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
       const violations = await recordPolicyViolations(app);
       const page = await app.firstWindow();
       const welcome = page.getByRole('dialog', { name: 'Keep your memory private' });
+      const starting = page.getByRole('status', { name: 'Starting Construct…' });
+      if (mode === 'fresh') {
+        await expect(starting).toBeVisible();
+        await expect(page.getByRole('alert')).toHaveCount(0);
+        startup.release();
+      }
       await expect(welcome).toBeVisible();
       host.announce();
       expect(reads).toEqual([]);
       if (mode === 'fresh') {
         await welcome.getByRole('button', { name: 'Not now' }).click();
-        await expect(page.locator('#sidebar')).toBeVisible();
-        await expect(page.locator('#memory-lock')).toHaveCount(0);
+        await expect(starting).toBeVisible();
+        await expect(page.getByText('Unlocking memory…')).toHaveCount(0);
+        await expect(page.locator('#unlock-construct')).toHaveCount(0);
+        opening.release();
+        await expect.poll(() => reads.includes('settings-get')).toBe(true);
+        await expect(starting).toBeVisible();
+        await expect(page.locator('#sidebar')).toHaveCount(0);
+        settings.release();
+        await expect(page.locator('#onboarding-start')).toBeVisible();
+        await expect(page.locator('#memory-lock, #chat-no-model')).toHaveCount(0);
+        expect(host.urls.some((url) => url.includes('/profile'))).toBe(false);
+        await page.locator('label#onboarding-start-yes').click();
+        await page.locator('#onboarding-start-continue').click();
+        await page.locator('label#consent-codex').click();
+        await page.locator('#consent-allow').click();
+        await expect(page.locator('#onboarding-model')).toBeVisible();
+        expect(reads.some((line) => line.startsWith('dashboard-setup-start'))).toBe(false);
+        await page.locator('#onboarding-skip-read').click();
+        await expect(page.locator('#memory-cards')).toContainText('Q1 roadmap');
         expect(calls.filter((line) => line !== 'memory-lock-status')).toEqual([
           'memory-privacy {"enabled":false,"minutes":10}',
           'memory-unlock',
@@ -218,6 +252,9 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     }
     expect(state.state).toBe('locked');
   } finally {
+    startup.release();
+    opening.release();
+    settings.release();
     await host.stop();
     control.close();
     worker.close();

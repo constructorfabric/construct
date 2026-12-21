@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { t } from '../translation';
 import type { VaultAction, VaultStatus } from '../vault-protocol';
 import { App } from './App';
+import { StartingConstruct } from './StartingConstruct';
 import symbol from './components/construct-symbol.png';
 import { ActiveVault } from './VaultSettings';
 import { VaultBackdrop, VaultWelcome } from './VaultWelcome';
@@ -36,7 +37,15 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
       (input.action === 'privacy' &&
         (!result.privacy?.asked || result.privacy.enabled !== input.enabled))
     ) {
-      setFailure(t(input.action === 'privacy' ? 'Privacy.Failed' : 'Vault.UnlockFailed'));
+      setFailure(
+        t(
+          input.action === 'privacy'
+            ? 'Privacy.Failed'
+            : protectedMemory
+              ? 'Vault.UnlockFailed'
+              : 'Vault.OpenFailed',
+        ),
+      );
     }
   };
   if (status.state === 'error')
@@ -82,9 +91,10 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
       />
     );
   }
-  const alert = failure && (
+  const message = failure || (!protectedMemory && status.error && t('Vault.OpenFailed'));
+  const alert = message && (
     <Alert variant="destructive" role="alert">
-      {failure}
+      {message}
     </Alert>
   );
   return (
@@ -125,30 +135,36 @@ function GateContent({ status }: { readonly status: VaultStatus }): ReactNode {
 
 export function VaultGate(): ReactNode {
   const [status, setStatus] = useState<VaultStatus | null>();
-  const opened = useRef(false);
-  useEffect(() => {
-    if (status?.state === 'unlocked') opened.current = true;
-    // Only auto-open on a fresh window or after initial setup. Never retry a
-    // failed unlock or undo an explicit lock when a status poll arrives.
-    if (
-      status?.state === 'locked' &&
-      status.privacy?.asked &&
-      !status.privacy.enabled &&
-      !opened.current
-    ) {
-      opened.current = true;
-      void window.constructAgent.memoryVault({ action: 'unlock' });
-    }
-  }, [status]);
   useEffect(() => {
     let fresh = true;
+    let canAutoOpen = true;
+    const receive = (next: VaultStatus | null): void => {
+      if (next?.state === 'unlocked' || next?.state === 'locking') canAutoOpen = false;
+      // Consume the automatic open before rendering a manual Open button.
+      // An explicit lock or a failed attempt must never trigger another try.
+      if (
+        canAutoOpen &&
+        next?.state === 'locked' &&
+        next.privacy?.asked &&
+        !next.privacy.enabled &&
+        !next.error
+      ) {
+        canAutoOpen = false;
+        setStatus({ state: 'starting' });
+        void window.constructAgent
+          .memoryVault({ action: 'unlock' })
+          .catch(() => setStatus({ state: 'error' }));
+        return;
+      }
+      setStatus(next);
+    };
     const remove = window.constructAgent.onVaultChanged((next) => {
       fresh = false;
-      setStatus(next);
+      receive(next);
     });
     void window.constructAgent.memoryVault({ action: 'status' }).then(
       (value) => {
-        if (fresh) setStatus(value);
+        if (fresh) receive(value);
       },
       () => {
         if (fresh) setStatus({ state: 'error' });
@@ -159,7 +175,12 @@ export function VaultGate(): ReactNode {
       remove();
     };
   }, []);
-  if (status === undefined) return null;
+  if (
+    status === undefined ||
+    status?.state === 'starting' ||
+    (status?.state === 'unlocking' && status.privacy?.enabled === false)
+  )
+    return <StartingConstruct />;
   if (status === null) return <App />;
   if (status.state === 'unlocked') {
     return (

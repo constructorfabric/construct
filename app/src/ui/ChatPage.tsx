@@ -303,12 +303,12 @@ export function ChatPage({
         </MessageScroller>
       </MessageScrollerProvider>
       <div className={styles.composerArea}>
-        {profileAvailable ? null : (
+        {profileAvailable || onboarding !== null ? null : (
           <Alert id="chat-no-profile" role="status">
             {t('NoProfile.Text')}
           </Alert>
         )}
-        {!modelSet && !noModelFailure ? (
+        {onboarding === null && !modelSet && !noModelFailure ? (
           <Alert id="chat-no-model">
             <span className={styles.alertContent}>
               {t('NoModel.Text')}

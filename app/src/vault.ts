@@ -75,8 +75,11 @@ export async function callVault(command: string): Promise<VaultStatus> {
 export class Vault {
   private version = 0;
   private pending = false;
+  private lockRequest: Promise<VaultStatus> | null = null;
   private polling = false;
-  current: VaultStatus = unavailable;
+  // Registration can finish after the renderer's first status request.
+  private readonly startupDeadline = Date.now() + 3000;
+  current: VaultStatus = { state: 'starting' };
   constructor(
     private readonly call: (line: string) => Promise<VaultStatus>,
     private readonly changed: (next: VaultStatus, previous: VaultStatus) => void,
@@ -103,14 +106,25 @@ export class Vault {
         this.publish(next);
       }
     } catch {
-      if (version === this.version) this.publish(unavailable);
+      if (version !== this.version) return;
+      if (this.current.state === 'starting' && Date.now() < this.startupDeadline) return;
+      this.publish(unavailable);
     } finally {
       this.polling = false;
     }
   }
 
-  async run(input: unknown): Promise<VaultStatus> {
+  run(input: unknown): Promise<VaultStatus> {
     const line = vaultCommand(input);
+    // Closing a window, quitting and a system lock can happen together.
+    if (line !== 'memory-lock') return this.execute(line);
+    this.lockRequest ??= this.execute(line).finally(() => {
+      this.lockRequest = null;
+    });
+    return this.lockRequest;
+  }
+
+  private async execute(line: string | null): Promise<VaultStatus> {
     if (line === null || line === 'memory-lock-status' || (this.pending && line !== 'memory-lock'))
       return this.current;
     const wasOpen = this.current.state === 'unlocked';
@@ -122,7 +136,10 @@ export class Vault {
     const version = ++this.version;
     this.pending = true;
     if (!privacy) {
-      this.publish({ state: line === 'memory-lock' ? 'locking' : 'unlocking' });
+      this.publish({
+        state: line === 'memory-lock' ? 'locking' : 'unlocking',
+        privacy: this.current.privacy,
+      });
     }
     try {
       const next = await this.call(line);

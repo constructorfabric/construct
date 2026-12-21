@@ -141,3 +141,22 @@
   padding-top: var(--space-3);
   font-size: var(--text-meta-size);
 }
+
+.starting {
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: var(--background);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .starting img {
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes breathe {
+    to {
+      opacity: 0.55;
+    }
+  }
+}

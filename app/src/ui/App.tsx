@@ -53,6 +53,7 @@ import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
 import { SettingsPage } from './SettingsPage';
+import { StartingConstruct } from './StartingConstruct';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
 import { useAgentStatus } from './useAgentStatus';
@@ -88,6 +89,24 @@ const pages = [
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
 export function App(): ReactNode {
+  const vault = useContext(ActiveVault);
+  const agent = useAgentStatus();
+  const { status } = agent;
+  const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
+  // Choose the first page before mounting it. If the first read fails, let
+  // the workspace open while the normal background retries continue.
+  if (vault && (status === null || (status.state === 'running' && consent.pending)))
+    return <StartingConstruct />;
+  return <Workspace agent={agent} consent={consent} />;
+}
+
+function Workspace({
+  agent: { status, refresh },
+  consent,
+}: {
+  readonly agent: ReturnType<typeof useAgentStatus>;
+  readonly consent: ReturnType<typeof useConsentQuestion>;
+}): ReactNode {
   // Unlock opens Memory with the sidebar expanded. Other platforms start on the
   // Browser page with the saved chat preference. Choosing a chat opens it as a page.
   const vault = useContext(ActiveVault);
@@ -95,7 +114,11 @@ export function App(): ReactNode {
   const narrow = useNarrow();
   const [dockPrefs, setDockPrefs] = useState<DockPrefs>(readDockPrefs);
   const [chatMode, setChatMode] = useState<ChatMode>(() =>
-    vault || isNarrow() || !readDockPrefs().open ? 'closed' : 'side',
+    consent.sources !== null
+      ? 'page'
+      : vault || isNarrow() || !readDockPrefs().open
+        ? 'closed'
+        : 'side',
   );
   const rememberDock = (change: Partial<DockPrefs>): void => {
     const next = { ...dockPrefs, ...change };
@@ -182,7 +205,6 @@ export function App(): ReactNode {
   const openChat = (): void => {
     showChat(chatMode === 'closed' ? 'side' : chatMode);
   };
-  const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
   // The list is dropped only when the agent is known to be stopped. Before the first status, and
@@ -257,15 +279,14 @@ export function App(): ReactNode {
   }, [linkPanel.open]);
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
-  const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   const onboarding = useOnboarding(consent.sources, consent.switchOn, status);
   // The first-run walk-through is the chat's, and wants the room of a page.
   const onboardingUp = consent.sources !== null;
   useEffect(() => {
-    if (onboardingUp) {
+    if (onboardingUp && !vault) {
       setChatMode('page');
     }
-  }, [onboardingUp]);
+  }, [onboardingUp, vault]);
   // An item of the menu bar icon's menu shows its page wherever the window was; the question is
   // the chat's. A target that is not known is left alone.
   const showFromTray = useRef<(target: TrayTarget) => void>(() => undefined);
@@ -316,10 +337,12 @@ export function App(): ReactNode {
   // Only an agent that says so has no model; one that cannot be reached is not "without a model".
   const modelSet = status?.state !== 'running' || status.model !== 'not set';
   // Only an agent that tells the gear's state and says it is not ready has no profile to give.
+  const profileStarting = status?.state === 'running' && status.construct?.state === 'starting';
   const profileAvailable =
     status?.state !== 'running' ||
     status.construct === undefined ||
-    status.construct.state === 'ready';
+    status.construct.state === 'ready' ||
+    (vault !== null && profileStarting);
   const [needsMove, setNeedsMove] = useState(false);
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
   useEffect(() => {
@@ -528,7 +551,11 @@ export function App(): ReactNode {
                   }}
                 />
               ) : page === 'memory' ? (
-                <MemoryPage onOpenSettings={() => openPage('settings')} thing={memoryThing} />
+                <MemoryPage
+                  starting={vault !== null && profileStarting}
+                  onOpenSettings={() => openPage('settings')}
+                  thing={memoryThing}
+                />
               ) : (
                 <SettingsPage
                   chat={chat}
@@ -593,6 +620,7 @@ export function App(): ReactNode {
                 consent.sources === null ? null : (
                   <Onboarding
                     onboarding={onboarding}
+                    onOpenSettings={() => openPage('settings')}
                     status={status}
                     onOpenMemory={openMemory}
                     onOpenTracker={openTracker}

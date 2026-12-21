@@ -8,7 +8,7 @@ export interface VaultPrivacy {
   readonly minutes: number;
 }
 export interface VaultStatus {
-  readonly state: 'locked' | 'unlocking' | 'unlocked' | 'locking' | 'error';
+  readonly state: 'starting' | 'locked' | 'unlocking' | 'unlocked' | 'locking' | 'error';
   readonly privacy?: VaultPrivacy;
   readonly existing?: boolean;
   readonly error?: string;

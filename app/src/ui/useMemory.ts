@@ -113,7 +113,7 @@ const maxCardReads = 4;
  * leaves `state` only once the gear has said it is gone, and a read that began before the forget is
  * dropped, so it cannot bring the node back.
  */
-export function useMemory(): Memory {
+export function useMemory(starting = false): Memory {
   const [state, setState] = useState<MemoryState>({ kind: 'reading' });
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -223,6 +223,7 @@ export function useMemory(): Memory {
     [],
   );
   useEffect(() => {
+    if (starting) return;
     let cancelled = false;
     let version: number | null = null;
     /** What the Time tracker last counted; a read that fails leaves it as it was. */
@@ -410,6 +411,6 @@ export function useMemory(): Memory {
       cancelled = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [starting]);
   return { state, notice, deleting, remove, readNode };
 }
