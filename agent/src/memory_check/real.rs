@@ -392,6 +392,57 @@ impl Live {
     }
 }
 
+/// What the memory says of the links of one fact, as the app shows them on the fact's card: each
+/// neighbour one link away, with the way the link goes. Empty when the fact has none.
+#[must_use]
+pub fn links_text(root: &Path, fact_id: &str) -> String {
+    let read = || -> Option<String> {
+        let connection: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("run/construct/connection.json")).ok()?,
+        )
+        .ok()?;
+        let subject = toolkit_security::constants::DEFAULT_SUBJECT_ID;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get(&format!(
+                "http://127.0.0.1:{}/construct/v1/subjects/{subject}/profile/nodes/{fact_id}",
+                connection["port"]
+            ))
+            .header(
+                "Authorization",
+                format!("Bearer {}", connection["token"].as_str()?),
+            )
+            .call()
+            .ok()?;
+        if response.status().as_u16() != 200 {
+            return None;
+        }
+        let node: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
+        let mut said = Vec::new();
+        for group in node["neighbours"].as_array().into_iter().flatten() {
+            let link = group["link"].as_str().unwrap_or_default();
+            for neighbour in group["neighbours"].as_array().into_iter().flatten() {
+                let value = &neighbour["node"]["value"];
+                let name = value["name"]
+                    .as_str()
+                    .or_else(|| value["id"].as_str())
+                    .map_or_else(|| value.to_string(), str::to_owned);
+                said.push(if neighbour["direction"] == "in" {
+                    format!("{name} {link} it")
+                } else {
+                    format!("it {link} {name}")
+                });
+            }
+        }
+        Some(said.join("; "))
+    };
+    read().unwrap_or_default()
+}
+
 /// Adds the facts of a starting profile to the memory of the scratch agent whose files are
 /// under `root`, in order; a link of a fact points to one added before it.
 ///
@@ -436,6 +487,10 @@ fn add_fact(root: &Path, fact: &Fact, links: &[Value]) -> Result<String, String>
         .http_status_as_error(false)
         .build()
         .into();
+    let mut body = json!({ "property": fact.property, "value": fact.value });
+    if !links.is_empty() {
+        body["links"] = Value::Array(links.to_vec());
+    }
     let mut response = agent
         .post(&format!(
             "http://127.0.0.1:{}/construct/v1/admin/subjects/{subject}/facts",
@@ -443,7 +498,7 @@ fn add_fact(root: &Path, fact: &Fact, links: &[Value]) -> Result<String, String>
         ))
         .header("Authorization", format!("Bearer {token}"))
         .header("Content-Type", "application/json")
-        .send(json!({ "property": fact.property, "value": fact.value, "links": links }).to_string())
+        .send(body.to_string())
         .map_err(|_| "the starting profile could not be sent".to_owned())?;
     match response.status().as_u16() {
         201 => response
@@ -506,12 +561,14 @@ impl Session for Live {
             for category in profile["categories"].as_array().into_iter().flatten() {
                 for fact in category["facts"].as_array().into_iter().flatten() {
                     let value = &fact["value"];
+                    let links =
+                        links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
                     held.push(Held {
                         kind: fact["property"].as_str().unwrap_or_default().to_owned(),
                         value: value["name"]
                             .as_str()
                             .map_or_else(|| value.to_string(), str::to_owned),
-                        text: value.to_string(),
+                        text: format!("{value} {links}").trim_end().to_owned(),
                     });
                 }
             }
