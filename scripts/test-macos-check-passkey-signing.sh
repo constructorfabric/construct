@@ -113,7 +113,7 @@ good_profile_entitlements=$(entitlements_xml "$team.$bundle_id" "$team" "$team.*
 app() {
   # Made in a subshell by the caller, so each app has a directory of its own from mktemp, not from a counter.
   local dir
-  dir="$(mktemp -d "$base/app.XXXXXX")/Construct Browser.app"
+  dir="$(mktemp -d "$base/app.XXXXXX")/Construct.app"
   mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Frameworks/Helper.app/Contents/MacOS" "$dir/Contents/Resources"
   cp /bin/echo "$dir/Contents/MacOS/construct-browser"
   cp /bin/echo "$dir/Contents/Resources/construct-agent"

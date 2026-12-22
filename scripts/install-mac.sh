@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Construct Browser on an Apple Silicon Mac from a disk image: the newest snapshot release of this
+# Installs Construct on an Apple Silicon Mac from a disk image: the newest snapshot release of this
 # repository (the default), a given release, or a .dmg on this Mac. It replaces the app as a whole, gives the app
 # and its agent the signature identity that macOS keeps its permissions and keychain access under, and starts the app.
 #
@@ -20,7 +20,9 @@
 # holds the requirement. A build signed with a Developer ID is left as it is: its requirement names the team.
 set -euo pipefail
 
-app_name='Construct Browser'
+app_name='Construct'
+# Builds made before the app was renamed hold it under this name; installing either kind replaces the other.
+old_app_name='Construct Browser'
 app_identifier='cf.construct.browser'
 agent_identifier='cf.construct.agent'
 apps_dir=/Applications
@@ -75,8 +77,8 @@ newest_snapshot() {
     | awk -F'\t' '$2 ~ /^snapshot-/ && $1 > newest { newest = $1; tag = $2 } END { print tag }'
 }
 
-# The SHA-256 a release lists for its Apple Silicon disk image. The list names the file as it was built, with a
-# space, and the release asset has a dot there, so the line is found by its ending.
+# The SHA-256 a release lists for its Apple Silicon disk image. The list names the file as it was built, and a release
+# made before the rename has a space in it where the asset has a dot, so the line is found by its ending.
 listed_checksum() {
   awk '$NF ~ /-arm64\.dmg$/ { print $1; exit }' "$1"
 }
@@ -113,10 +115,10 @@ same_program() {
   cmp -s "$copies/a" "$copies/b"
 }
 
-# The process id the agent reports, empty when it does not answer.
+# The process id the agent of the app $1 reports, empty when it does not answer.
 agent_pid() {
   local out
-  out=$("$dest/$agent_path" status 2>/dev/null) || return 0
+  out=$("$1/$agent_path" status 2>/dev/null) || return 0
   status_number "$out" pid
 }
 
@@ -135,21 +137,22 @@ cleanup() {
 # question that nobody answers (whether this shell may control the app), and the app is stopped after 20 seconds
 # whatever came of it.
 stop_app() {
-  if pgrep -f "$dest/Contents/MacOS/" >/dev/null; then
+  local app=$1
+  if pgrep -f "$app/Contents/MacOS/" >/dev/null; then
     osascript -e "tell application id \"$app_identifier\" to quit" >/dev/null 2>&1 &
     local asking=$!
     for _ in $(seq 1 40); do
-      pgrep -f "$dest/Contents/MacOS/" >/dev/null || break
+      pgrep -f "$app/Contents/MacOS/" >/dev/null || break
       sleep 0.5
     done
     kill "$asking" 2>/dev/null || true
     wait "$asking" 2>/dev/null || true
-    pkill -f "$dest/Contents/MacOS/" 2>/dev/null || true
+    pkill -f "$app/Contents/MacOS/" 2>/dev/null || true
   fi
   launchctl bootout "gui/$(id -u)/$agent_identifier" 2>/dev/null || true
-  pkill -f "$dest/$agent_path" 2>/dev/null || true
+  pkill -f "$app/$agent_path" 2>/dev/null || true
   for _ in $(seq 1 20); do
-    pgrep -f "$dest/$agent_path" >/dev/null || return 0
+    pgrep -f "$app/$agent_path" >/dev/null || return 0
     sleep 0.5
   done
   die 'the old agent did not stop'
@@ -219,12 +222,18 @@ main() {
   local opened
   opened=$(hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$dmg" 2>&1 >/dev/null) \
     || die "cannot open $dmg: $opened"
-  local source="$mounted/$app_name.app"
+  local name=$app_name other_name=$old_app_name
+  if [ ! -d "$mounted/$app_name.app" ] && [ -d "$mounted/$old_app_name.app" ]; then
+    name=$old_app_name other_name=$app_name
+  fi
+  local source="$mounted/$name.app"
   [ -d "$source" ] || die "$tag holds no $app_name.app"
+  dest="$apps_dir/$name.app"
+  local other="$apps_dir/$other_name.app"
 
   # The new app is made whole beside the old one, and replaces it only when it checks out.
   stage=$(mktemp -d "$apps_dir/.construct-install.XXXXXX")
-  local staged="$stage/$app_name.app" staged_agent="$stage/$app_name.app/$agent_path"
+  local staged="$stage/$name.app" staged_agent="$stage/$name.app/$agent_path"
   ditto "$source" "$staged"
   xattr -dr com.apple.quarantine "$staged" 2>/dev/null || true
 
@@ -244,15 +253,18 @@ main() {
   same_program "$source/$agent_path" "$staged_agent" || die 'the agent in the new app is not the one on the disk image'
 
   local old_pid
-  old_pid=$(agent_pid)
-  say "Stopping $app_name${old_pid:+ (agent $old_pid)}"
-  stop_app
+  old_pid=$(agent_pid "$dest")
+  [ -n "$old_pid" ] || old_pid=$(agent_pid "$other")
+  say "Stopping $name${old_pid:+ (agent $old_pid)}"
+  stop_app "$other"
+  stop_app "$dest"
 
   if [ -e "$dest" ]; then mv "$dest" "$stage/previous.app"; fi
   if ! mv "$staged" "$dest"; then
     [ ! -e "$stage/previous.app" ] || mv "$stage/previous.app" "$dest"
     die "cannot put the new app in place; the previous one is back"
   fi
+  if [ -e "$other" ]; then mv "$other" "$stage/other.app"; fi
   say "Installed $tag in $dest"
 
   if [ "$open_app" = 1 ]; then

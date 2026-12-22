@@ -1,6 +1,6 @@
 # Passkeys on macOS
 
-This page says how the pages of the Construct Browser app (the tabs of the Browser page and the link panel) use
+This page says how the pages of the Construct app (the tabs of the Browser page and the link panel) use
 passkeys on macOS, what has been tried and what has not, what the signed build needs from the Apple developer team,
 and what the Account Holder of that team does to give it. Developers read the first sections; the Account Holder
 reads the rest.
@@ -144,7 +144,7 @@ export MAC_SIGN_IDENTITY="Developer ID Application: Your Team (ABCDE12345)"
 export MAC_PROVISIONING_PROFILE=$HOME/construct-browser.provisionprofile
 export APPLE_TEAM_ID=ABCDE12345
 (cd app && npm run package)
-scripts/macos-check-passkey-signing.sh "app/out/Construct Browser-darwin-arm64/Construct Browser.app"
+scripts/macos-check-passkey-signing.sh "app/out/Construct-darwin-arm64/Construct.app"
 ```
 
 The release workflow does the same in the signed job, from the `release` environment, and fails the job when
@@ -216,7 +216,7 @@ Keychain or a passkey app, and a phone or a security key, are served to a web br
 the site itself names, which no site does for this one. Apple says the entitlement lets an app make passkey
 requests for any relying party, and grants it to a team on request, to apps that are web browsers. Its page lists
 the criteria: among them, the app declares the HTTP and HTTPS schemes in its `Info.plist`, offers a field for a URL,
-search or bookmarks when it starts, and opens a URL it is given by showing that page. Construct Browser declares
+search or bookmarks when it starts, and opens a URL it is given by showing that page. Construct declares
 `http` and `https` (`app/mac-bundle.mts`) and has an address field and bookmarks in its Browser page; whether Apple
 counts it as a web browser is for the Account Holder to judge against the page, and Apple's answer may be no.
 Nothing in this repository depends on the answer: the build and the app work with the switch off.
@@ -245,11 +245,11 @@ app (see what is proven above). To turn the switch off again, run the script wit
 
 - The app is killed when it starts, and the system log (Console, search `amfid` or `taskgated`) names a restricted
   entitlement: the profile inside the app does not allow what the signature claims. Compare
-  `codesign -d --entitlements - --xml "Construct Browser.app"` with
-  `security cms -D -i "Construct Browser.app/Contents/embedded.provisionprofile"`, and run
+  `codesign -d --entitlements - --xml "Construct.app"` with
+  `security cms -D -i "Construct.app/Contents/embedded.provisionprofile"`, and run
   `scripts/macos-check-passkey-signing.sh`.
 - The app starts but Touch ID is not offered: look for `Passkeys of macOS are off` in the output of
-  `"Construct Browser.app/Contents/MacOS/construct-browser"` run from a terminal. Its reason says whether the
+  `"Construct.app/Contents/MacOS/construct-browser"` run from a terminal. Its reason says whether the
   signature lacks the keychain group (an ad hoc build, or no profile), the macOS is older than 13, or Electron
   refused the call.
 - A site says no passkey was found: Touch ID passkeys exist only for sites where one was made in this app. Use the

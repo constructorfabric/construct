@@ -2,7 +2,7 @@
   "name": "construct-browser-app",
   "productName": "Construct Browser",
   "version": "1.0.0",
-  "description": "Construct Browser app: shows whether the Construct agent is running",
+  "description": "Construct app: shows whether the Construct agent is running",
   "keywords": [],
   "license": "Apache-2.0",
   "main": ".vite/build/main.cjs",

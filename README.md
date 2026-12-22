@@ -1,12 +1,12 @@
-# Construct Browser
+# Construct
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Construct Browser is a desktop app that runs your personal Construct on your own computer, under your control.**
+**Construct is a desktop app that runs your personal Construct on your own computer, under your control.**
 
 It is part of [Constructor Fabric](http://www.constructorfabric.com/). The Construct gear of
 [Constructor Fabric Gears](https://github.com/constructorfabric/gears-rust) builds a living profile of a
-person from the tools they already use. Construct Browser is where that gear runs for one person: an
+person from the tools they already use. Construct is where that gear runs for one person: an
 Electron window you open and close, and a Rust agent that keeps working in the background. The agent, the
 data it collects and the settings stay on your machine. The only service the agent calls is the model you
 configure yourself.
@@ -320,13 +320,13 @@ build and publishes nothing. A demo build hides the page until the setting is tu
 Protection off (the page shows in a screen share):
 
 ```bash
-defaults write cf.construct.browser GlasshouseAllowsCapture -bool true && osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+defaults write cf.construct.browser GlasshouseAllowsCapture -bool true && osascript -e 'quit app "Construct"' && sleep 2 && open -a "Construct"
 ```
 
 Protection on again:
 
 ```bash
-defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit app "Construct"' && sleep 2 && open -a "Construct"
 ```
 
 The app reads the setting once, when it starts, so it is restarted after each line.
@@ -452,7 +452,7 @@ make build app-deps
 sudo apt install ./app/out/make/deb/x64/*.deb
 ```
 
-Start **Construct Browser** from your application menu, or run `construct-browser`. The installed app
+Start **Construct** from your application menu, or run `construct-browser`. The installed app
 registers the agent to start at login. `make smoke` builds the package and installs it in a clean container.
 
 ### macOS (Apple Silicon)
@@ -508,7 +508,7 @@ The app declares why it sends Apple Events (`NSAppleEventsUsageDescription` in i
 before it asks you to let the agent read the tab of your browser.
 
 To grant Accessibility access, open **System Settings > Privacy & Security > Accessibility**, click **+**,
-choose `/Applications/Construct Browser.app/Contents/Resources/construct-agent` and turn it on.
+choose `/Applications/Construct.app/Contents/Resources/construct-agent` and turn it on.
 macOS keeps the grants of Accessibility and Automation under the requirement of the agent, and the keychain
 entry "Construct Browser Safe Storage" under the requirement of the app. An ad hoc signature without them holds
 the hash of that one build, so every update lost the grants (the switch in System Settings stays on, and the
@@ -536,4 +536,4 @@ Contribution rules and how to report a security issue are in the
 [CONTRIBUTING.md](https://github.com/constructorfabric/governance/blob/main/CONTRIBUTING.md). Commits are
 signed off, as the [DCO](https://github.com/constructorfabric/governance/blob/main/DCO.md) asks.
 
-Construct Browser is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Construct is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -330,7 +330,7 @@ const moveToApplications = (): Promise<boolean> => {
     ask: async () => {
       const { response } = await dialog.showMessageBox({
         type: 'question',
-        message: 'Move Construct Browser to the Applications folder?',
+        message: 'Move Construct to the Applications folder?',
         detail: 'The agent starts at login only when the app is installed in Applications.',
         buttons: ['Move to Applications', 'Not now'],
         defaultId: 0,
@@ -430,7 +430,7 @@ const refreshMenu = (): void => {
     Menu.buildFromTemplate(
       appMenuTemplate({
         platform: process.platform,
-        appName: app.name,
+        appName: t('App.Name'),
         feedbackEnabled: workspaceOpen() && !glasshouseShown,
         sendFeedback: () => {
           void openFeedback();
@@ -552,6 +552,7 @@ function startApp(): void {
   });
 
   void app.whenReady().then(async () => {
+    app.setAboutPanelOptions({ applicationName: t('App.Name') });
     // Touch ID passkeys, and the system's with Apple's browser entitlement, as far as the signature of this
     // build allows; first, so that the sessions of the pages made later have the chooser (native-passkeys.ts).
     void startNativePasskeys({ window: () => mainWindow });

@@ -82,7 +82,7 @@ pub const LABELLING: &str = labelling!();
 /// What the setup is and what it reads, for every model of it.
 macro_rules! sources {
     () => {
-        "You are the setup of a person's dashboard in their Construct Browser. You run alone: nobody reads \
+        "You are the setup of a person's dashboard in their Construct app. You run alone: nobody reads \
 your messages or answers a question while you work, so decide for yourself. \
 Work out four things about this user's work: which task trackers they use, which of their repositories \
 and folders belong to which project of which tracker, which of those projects matter to them, and which \

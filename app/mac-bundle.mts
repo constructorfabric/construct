@@ -12,8 +12,11 @@ export const agentRequirement = `designated => identifier "${agentIdentifier}"`;
 /** The identity of the app in the system's lists: the bundle identifier, and the owner of its keychain entry. */
 export const appIdentifier = 'cf.construct.browser';
 
-/** The name of the app's bundle, which the packager makes from `productName`. */
-export const appBundleName = 'Construct Browser.app';
+/** The name the person sees: the app's bundle and its menus. `productName` stays the old name (forge.config.mts). */
+export const appDisplayName = 'Construct';
+
+/** The name of the app's bundle, which the packager makes from `appDisplayName`. */
+export const appBundleName = `${appDisplayName}.app`;
 
 /** The name of the app's main program in `Contents/MacOS`, which the packager takes from `executableName`. */
 export const appExecutableName = 'construct-browser';
@@ -33,7 +36,7 @@ export const appRequirement = `designated => identifier "${appIdentifier}"`;
  */
 export const macInfoPlist = {
   NSAppleEventsUsageDescription:
-    'Construct Browser reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
+    'Construct reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
   CFBundleURLTypes: [
     {
       CFBundleURLName: 'Web address',

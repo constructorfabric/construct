@@ -8,6 +8,7 @@ import {
   agentIdentifier,
   agentRequirement,
   appBundleName,
+  appDisplayName,
   appIdentifier,
   appRequirement,
   entitlementsFile,
@@ -86,6 +87,21 @@ describe('what macOS needs from the app', () => {
     expect(config.packagerConfig?.appBundleId).toBe(appIdentifier);
   });
 
+  it('shows the name Construct, and keeps the product name that its data folder and keychain entry follow', () => {
+    expect(config.packagerConfig?.name).toBe(appDisplayName);
+    expect(appDisplayName).toBe('Construct');
+    const packageJson = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as {
+      productName: string;
+    };
+    expect(packageJson.productName).toBe('Construct Browser');
+  });
+
+  it.skipIf(packagedInfoPlists().length === 0)('names a packaged bundle Construct', () => {
+    for (const path of packagedInfoPlists()) {
+      expect(readPlist(path)['CFBundleName']).toBe(appDisplayName);
+    }
+  });
+
   it.skipIf(!adHocOnMac)(
     'gives the agent and the app of an ad hoc build the requirements that keep their grants',
     () => {
@@ -102,9 +118,17 @@ describe('what macOS needs from the app', () => {
         requirements: `=${appRequirement}`,
         additionalArguments: ['--identifier', appIdentifier],
       });
+      expect(
+        sign.optionsForFile(`/Out/${appBundleName}/Contents/Resources/Construct.app`, {
+          platform: 'darwin',
+        }),
+      ).toMatchObject({
+        requirements: '=designated => identifier "cf.construct.memory"',
+        additionalArguments: ['--identifier', 'cf.construct.memory'],
+      });
       for (const other of [
         '/App/Contents/MacOS/construct-browser',
-        '/App/Contents/Frameworks/Construct Browser Helper.app',
+        '/App/Contents/Frameworks/Construct Helper.app',
         '/App/Contents/Frameworks/Electron Framework.framework',
       ])
         expect(sign.optionsForFile(other, { platform: 'darwin' })).not.toHaveProperty(
@@ -118,11 +142,8 @@ describe('what macOS needs from the app', () => {
     expect(appRequirement).not.toBe(agentRequirement);
   });
 
-  it('names the bundle like the packager does, from the product name', () => {
-    const { productName } = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as {
-      productName: string;
-    };
-    expect(appBundleName).toBe(`${productName}.app`);
+  it('names the bundle like the packager does, from the name the person sees', () => {
+    expect(appBundleName).toBe(`${String(config.packagerConfig?.name)}.app`);
   });
 
   it.skipIf(!adHocOnMac || packagedInfoPlists().length === 0)(

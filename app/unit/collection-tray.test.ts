@@ -115,13 +115,13 @@ describe('trayView', () => {
     const view = trayView(input('on'));
     expect(view.paused).toBe(false);
     expect(view.attention).toBe(false);
-    expect(view.tooltip).toBe('Construct Browser: Collecting');
+    expect(view.tooltip).toBe('Construct: Collecting');
     expect(labels(view)).toEqual([
       '(Collecting)',
       pauseMenu,
       '-',
-      'Open Construct Browser',
-      'Quit Construct Browser',
+      'Open Construct',
+      'Quit Construct',
     ]);
   });
 
@@ -145,8 +145,8 @@ describe('trayView', () => {
       '(The agent does not answer)',
       'Open Status',
       '-',
-      'Open Construct Browser',
-      'Quit Construct Browser',
+      'Open Construct',
+      'Quit Construct',
     ]);
   });
 
@@ -256,7 +256,7 @@ describe('trayView problems', () => {
   it('shows each problem as a line and its action', () => {
     const view = trayView(input('on', { problems: many.slice(0, 1) }));
     expect(labels(view).slice(0, 3)).toEqual(['(Collecting)', '(A is not allowed)', 'Allow A…']);
-    expect(view.tooltip).toBe('Construct Browser: Collecting. A is not allowed');
+    expect(view.tooltip).toBe('Construct: Collecting. A is not allowed');
   });
 
   it('shows three problems and then how many more, leading to Status', () => {
@@ -322,7 +322,7 @@ describe('trayView problems', () => {
       'Choose what to collect…',
     ]);
     expect(view.attention).toBe(true);
-    expect(view.tooltip).toBe('Construct Browser: Not collecting until you choose what to collect');
+    expect(view.tooltip).toBe('Construct: Not collecting until you choose what to collect');
   });
 });
 
@@ -527,14 +527,14 @@ describe('trayView of collection that collects nothing', () => {
     const view = trayView(input('on', { idle: 'all_off' }));
     expect(view.paused).toBe(true);
     expect(view.attention).toBe(false);
-    expect(view.tooltip).toBe('Construct Browser: Nothing is collected: every source is off');
+    expect(view.tooltip).toBe('Construct: Nothing is collected: every source is off');
     expect(labels(view)).toEqual([
       '(Nothing is collected: every source is off)',
       'Choose what to collect…',
       pauseMenu,
       '-',
-      'Open Construct Browser',
-      'Quit Construct Browser',
+      'Open Construct',
+      'Quit Construct',
     ]);
     expect(view.items[1]).toEqual({
       kind: 'action',

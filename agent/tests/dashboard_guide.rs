@@ -161,7 +161,7 @@ fn the_tool_names_both_files_and_the_instruction_does_not_change() {
 
     assert_eq!(
         INSTRUCTION,
-        "You are the chat of a person's Construct, the assistant that lives in their Construct Browser. \
+        "You are the chat of a person's Construct, the assistant that lives in their Construct app. \
 You cannot save anything yourself. Whatever the user tells you is remembered later by the system, on its own, \
 unless the `recall_facts` tool returns the error that memory is off. So when the user tells you something worth \
 keeping, say that you will remember it, and never say that you have saved it. If `recall_facts` returns the error \

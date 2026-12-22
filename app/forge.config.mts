@@ -11,6 +11,7 @@ import {
   agentIdentifier,
   agentRequirement,
   appBundleName,
+  appDisplayName,
   appExecutableName,
   appIdentifier,
   appRequirement,
@@ -77,16 +78,18 @@ const developerIdSign: OsxSignOptions = {
 // only (Accessibility and Automation for the agent, the keychain entry "Construct Browser Safe Storage" for the
 // app). A Developer ID signature needs none, as its requirement names the team.
 const fixedRequirement = (file: string) => {
+  // The memory helper has the same bundle name as the app, so it is told apart by its place in the app.
+  if (file.endsWith(path.join('Contents', 'Resources', 'Construct.app'))) {
+    return {
+      requirements: '=designated => identifier "cf.construct.memory"',
+      additionalArguments: ['--identifier', 'cf.construct.memory'],
+    };
+  }
   switch (path.basename(file)) {
     case agentName:
       return {
         requirements: `=${agentRequirement}`,
         additionalArguments: ['--identifier', agentIdentifier],
-      };
-    case 'Construct.app':
-      return {
-        requirements: '=designated => identifier "cf.construct.memory"',
-        additionalArguments: ['--identifier', 'cf.construct.memory'],
       };
     case appBundleName:
       return {
@@ -127,6 +130,9 @@ const config: ForgeConfig = {
     ...(process.platform === 'darwin'
       ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize }
       : {}),
+    // The name the person sees. `productName` in package.json stays "Construct Browser": Electron keeps the app's
+    // data folder and its keychain entry "Construct Browser Safe Storage" under it, so renaming it would lose both.
+    name: appDisplayName,
     // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
     executableName: appExecutableName,
     // Only macOS reads these keys; the other systems ignore them.
@@ -169,7 +175,13 @@ const config: ForgeConfig = {
       ['darwin'],
     ),
     new MakerDeb({
-      options: { name: 'construct-browser', bin: 'construct-browser', icon: 'assets/icon.png' },
+      options: {
+        name: 'construct-browser',
+        bin: 'construct-browser',
+        productName: appDisplayName,
+        genericName: appDisplayName,
+        icon: 'assets/icon.png',
+      },
     }),
   ],
   plugins: [

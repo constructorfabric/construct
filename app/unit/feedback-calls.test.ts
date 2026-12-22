@@ -203,4 +203,23 @@ describe('appMenuTemplate', () => {
   it('turns the item off when asked', () => {
     expect(find('darwin', false)?.enabled).toBe(false);
   });
+
+  it('names About, Hide and Quit after the app on macOS', () => {
+    const [own] = appMenuTemplate({
+      platform: 'darwin',
+      appName: 'Construct',
+      feedbackEnabled: true,
+      sendFeedback: () => undefined,
+      checkForUpdates: null,
+    });
+    const items = Array.isArray(own?.submenu) ? own.submenu : [];
+    expect(own?.label).toBe('Construct');
+    expect(
+      Object.fromEntries(items.filter((item) => item.role).map((item) => [item.role, item.label])),
+    ).toMatchObject({
+      about: 'About Construct',
+      hide: 'Hide Construct',
+      quit: 'Quit Construct',
+    });
+  });
 });

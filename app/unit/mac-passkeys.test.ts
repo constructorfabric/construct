@@ -169,14 +169,14 @@ describe('the entitlements of the main program', () => {
 });
 
 describe('which files are the main program', () => {
-  const bundle = `/out/Construct Browser-darwin-arm64/${appBundleName}`;
+  const bundle = `/out/Construct-darwin-arm64/${appBundleName}`;
   // [file, whether it is the main program]
   const files: [string, boolean][] = [
     [bundle, true],
     [`${bundle}/Contents/MacOS/${appExecutableName}`, true],
-    [`${bundle}/Contents/Frameworks/Construct Browser Helper.app`, false],
+    [`${bundle}/Contents/Frameworks/Construct Helper.app`, false],
     [
-      `${bundle}/Contents/Frameworks/Construct Browser Helper.app/Contents/MacOS/Construct Browser Helper`,
+      `${bundle}/Contents/Frameworks/Construct Helper.app/Contents/MacOS/Construct Helper`,
       false,
     ],
     [`${bundle}/Contents/Frameworks/Electron Framework.framework`, false],
@@ -225,11 +225,11 @@ describe.skipIf(process.platform !== 'darwin')('the signing of the forge config'
   const dir = mkdtempSync(path.join(os.tmpdir(), 'construct-passkey-test-'));
   const profileFile = path.join(dir, 'construct.provisionprofile');
   writeFileSync(profileFile, 'a profile');
-  const bundle = `/out/Construct Browser-darwin-arm64/${appBundleName}`;
+  const bundle = `/out/Construct-darwin-arm64/${appBundleName}`;
   const main = `${bundle}/Contents/MacOS/${appExecutableName}`;
   const others = [
-    `${bundle}/Contents/Frameworks/Construct Browser Helper.app`,
-    `${bundle}/Contents/Frameworks/Construct Browser Helper (Renderer).app/Contents/MacOS/Construct Browser Helper (Renderer)`,
+    `${bundle}/Contents/Frameworks/Construct Helper.app`,
+    `${bundle}/Contents/Frameworks/Construct Helper (Renderer).app/Contents/MacOS/Construct Helper (Renderer)`,
     `${bundle}/Contents/Frameworks/Electron Framework.framework`,
   ];
   const agent = `${bundle}/Contents/Resources/${agentName}`;

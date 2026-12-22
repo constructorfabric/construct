@@ -10,7 +10,7 @@ The run was made on macOS 27.2.1 with Claude Code 2.1.331 and Construct Browser 
 
 ## What you need
 
-- A Mac with Apple Silicon and Construct Browser installed with `scripts/install-mac.sh`, so that the
+- A Mac with Apple Silicon and Construct installed with `scripts/install-mac.sh`, so that the
   Accessibility grant stays between builds (see the README).
 - Accessibility granted to the agent (it reads the text of a window through it), and collection agreed in
   the app.

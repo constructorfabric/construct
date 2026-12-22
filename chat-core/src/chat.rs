@@ -86,7 +86,7 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 #[macro_export]
 macro_rules! instruction_lead_in {
     () => {
-        "You are the chat of a person's Construct, the assistant that lives in their Construct Browser. "
+        "You are the chat of a person's Construct, the assistant that lives in their Construct app. "
     };
 }
 

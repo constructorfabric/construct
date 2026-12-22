@@ -97,6 +97,8 @@ printf '%s  %s\n%s  %s\n' "$a" 'Construct Browser-1.0.0-arm64.dmg' "$b" 'constru
 expect 'checksum of a disk image named with a space' "$a" "$(listed_checksum "$sums")"
 printf '%s  %s\n%s  %s\n' "$b" 'construct-browser_1.0.0_amd64.deb' "$a" 'Construct.Browser-1.0.0-arm64.dmg' >"$sums"
 expect 'checksum of a disk image named with a dot, listed second' "$a" "$(listed_checksum "$sums")"
+printf '%s  %s\n%s  %s\n' "$b" 'construct-browser_1.0.0_amd64.deb' "$a" 'Construct-1.0.0-arm64.dmg' >"$sums"
+expect 'checksum of a disk image of the renamed app' "$a" "$(listed_checksum "$sums")"
 printf '%s  %s\n' "$b" 'construct-browser_1.0.0_amd64.deb' >"$sums"
 expect 'no disk image listed: no checksum' '' "$(listed_checksum "$sums")"
 
