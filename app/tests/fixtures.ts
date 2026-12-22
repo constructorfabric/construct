@@ -38,9 +38,7 @@ export const agentBinary = path.resolve(appDir, '..', 'target', 'release', 'cons
 // The production Mac binary always starts locked. Only the integration test
 // executable can start a worker directly, and it verifies the parent's private
 // directory layout before touching any files (agent/tests/common/service.rs).
-let testWorker: string | undefined;
 function macTestWorker(): string {
-  if (testWorker) return testWorker;
   const output = execFileSync(
     'cargo',
     [
@@ -63,8 +61,7 @@ function macTestWorker(): string {
       artifact.target.name === 'run_binary' &&
       typeof artifact.executable === 'string'
     ) {
-      testWorker = artifact.executable;
-      return testWorker;
+      return artifact.executable;
     }
   }
   throw new Error('Cargo did not produce the Mac test worker');
@@ -388,14 +385,22 @@ export async function withStandIn(
   await expectNoPolicyViolations(page);
 }
 
-export const test = base.extend<{ session: Session; app: ElectronApplication; page: Page }>({
+export const test = base.extend<
+  { session: Session; app: ElectronApplication; page: Page },
+  { sessionBinary: string }
+>({
+  // Build once per worker. A cold Cargo build can outlast the first test's timeout.
+  sessionBinary: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      await use(process.platform === 'darwin' ? macTestWorker() : agentBinary);
+    },
+    { scope: 'worker', timeout: 10 * 60_000 },
+  ],
   // A real agent from this repo, with its socket in a private runtime directory and its settings
-  // in a private home directory. Playwright wants an object pattern here, even when the fixture
-  // needs nothing.
-  // eslint-disable-next-line no-empty-pattern
-  session: async ({}, use) => {
+  // in a private home directory.
+  session: async ({ sessionBinary }, use) => {
     const mac = process.platform === 'darwin';
-    const binary = mac ? macTestWorker() : agentBinary;
     const root = mac
       ? path.join('/private/tmp', `agent-${randomUUID().slice(0, 8)}-${process.pid}`)
       : null;
@@ -447,7 +452,7 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
       const args = mac
         ? ['--exact', '--ignored', '--nocapture', 'service::worker::fixture']
         : ['run'];
-      agent = spawn(binary, args, {
+      agent = spawn(sessionBinary, args, {
         env: mac
           ? { ...env, CONSTRUCT_FIXTURE_TMP: '/private/tmp', RUST_MIN_STACK: '8388608' }
           : env,
@@ -505,7 +510,8 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
         claudeHome,
         ...(root ? [root] : []),
       ]) {
-        rmSync(dir, { recursive: true, force: true });
+        // Chromium can finish a cache write while its temporary profile is being removed.
+        rmSync(dir, { recursive: true, force: true, maxRetries: dir === userDataDir ? 3 : 0 });
       }
     }
   },
