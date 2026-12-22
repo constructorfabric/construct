@@ -16,6 +16,10 @@
 //! and the judge is `claude -p` on the same model; the table counts the judge's tokens, and the
 //! planner's are in the host's own log.
 //!
+//! `CONSTRUCT_EVAL_JOBS` runs that many cases at once (one when unset), each on its own scratch
+//! agent; the report is the same as one at a time. A planner call that fails for good is counted
+//! and fails the run: many cases on one account can reach its rate limit.
+//!
 //! `CONSTRUCT_EVAL_CASES_DIR` names a local folder of case files (the format of `eval/memory.json`)
 //! that the run adds to the committed cases: real data, never committed. `scripts/memory-cases`
 //! makes the cases of a labelled project set there.
@@ -28,10 +32,8 @@
 //! `CONSTRUCT_EVAL_PRICE_OUT` (dollars for a million tokens) make the run print its cost. A planner
 //! call costs about $0.2 on Sonnet and $0.36 on Opus, so the set stays small.
 //!
-//! On macOS, run it with a short `TMPDIR` (for example `TMPDIR=/tmp`): PostgreSQL refuses a socket
-//! path over 103 bytes, and the default temporary folder makes a case's path longer. The scratch
-//! `claude` does not find a keychain login under the scratch home, so set `CLAUDE_CODE_OAUTH_TOKEN`
-//! (from `claude setup-token`).
+//! On macOS the scratch `claude` does not find a keychain login under the scratch home, so set
+//! `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -43,8 +45,8 @@ use std::io::Write as _;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -140,7 +142,8 @@ const COMMITTED: &str = "CONSTRUCT_EVAL_COMMITTED";
 const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
 
 /// A file the run appends one line to for each case it finishes, and reads again at the start: a run
-/// that is stopped (a session that ends, a machine that restarts) goes on from the cases it has not done.
+/// that is stopped (a session that ends, a machine that restarts) goes on from the cases it has not done,
+/// and runs a case again when one of its model calls failed.
 const PROGRESS: &str = "CONSTRUCT_EVAL_PROGRESS";
 
 fn generated_dir() -> PathBuf {
@@ -644,13 +647,6 @@ impl Tokens {
         ]
     }
 
-    fn put(&self, n: [u64; 4]) {
-        self.calls.fetch_add(n[0], Ordering::SeqCst);
-        self.prompt.fetch_add(n[1], Ordering::SeqCst);
-        self.answer.fetch_add(n[2], Ordering::SeqCst);
-        self.cost.fetch_add(n[3], Ordering::SeqCst);
-    }
-
     fn get(&self) -> (u64, u64, u64) {
         (
             self.calls.load(Ordering::SeqCst),
@@ -826,9 +822,10 @@ struct Stand {
 }
 
 impl Stand {
-    fn new(name: &str) -> Self {
+    /// `index` is the case's place in the run: two cases never share a folder, whatever their names.
+    fn new(index: usize) -> Self {
         sweep_old_scratch("cb-me-");
-        let root = std::env::temp_dir().join(format!("cb-me-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cb-me-{index}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::create_dir_all(root.join("home")).unwrap();
@@ -983,6 +980,20 @@ impl Stand {
         });
     }
 
+    /// The prompts whose planner call failed: the host has taken them, and nothing came of them.
+    /// A case's typed prompts are counted as live, its stored session as a backfill.
+    fn failed(&self) -> u64 {
+        let status = self.ask("status");
+        ["live", "backfill"]
+            .iter()
+            .map(|source| {
+                status["facts"][source]["failed"]
+                    .as_u64()
+                    .expect("the status counts the failed prompts")
+            })
+            .sum()
+    }
+
     /// The memory the person sees, as the app reads it.
     fn memory(&self) -> Vec<Held> {
         let connection: Value = serde_json::from_str(
@@ -1095,11 +1106,20 @@ impl Drop for Stand {
     }
 }
 
-/// What a case came to, besides the counts: the calls of the judge that gave no verdict, and for each
-/// entity the case expects whether the memory holds it.
+/// What a case came to: what the report adds up, and its line of the progress file.
+#[derive(Debug, Default, PartialEq)]
 struct CaseResult {
+    own: BTreeMap<String, Count>,
+    /// For each expected entity of a generated case: its way of mention, and whether the memory holds it.
+    hits: Vec<(String, bool)>,
+    /// The calls of the judge that gave no verdict.
     no_verdict: usize,
-    entities: Vec<(String, String, bool)>,
+    planner_failed: u64,
+    /// The case's own tokens: calls, prompt, answer, cost.
+    planner: [u64; 4],
+    judge: [u64; 4],
+    /// The HELD, MISSING and EXTRA lines; a case read from the progress file has none.
+    lines: String,
 }
 
 /// The facts of a case's starting profile that no expected entity names (the earlier ticket of a
@@ -1136,21 +1156,88 @@ fn final_held(stand: &Stand, scored: &BTreeSet<String>, seeded: &[(String, Strin
         .collect()
 }
 
-/// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
-#[allow(clippy::too_many_arguments)]
-fn run_case(
-    case: &Case,
-    eval: &Eval,
-    relay_url: &str,
-    judge: &mut Judge,
-    counts: &mut BTreeMap<String, Count>,
-    report: &mut String,
-    planner_tokens: &Tokens,
-) -> CaseResult {
-    let mut no_verdict = 0;
+impl CaseResult {
+    fn from_row(row: &Value) -> Self {
+        let number = |v: &Value| v.as_u64().unwrap_or(0);
+        let count = |v: &Value| usize::try_from(number(v)).unwrap();
+        Self {
+            own: row["own"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(kind, n)| {
+                    let own = Count {
+                        right: count(&n[0]),
+                        said: count(&n[1]),
+                        wanted: count(&n[2]),
+                    };
+                    (kind.clone(), own)
+                })
+                .collect(),
+            hits: row["hits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| {
+                    let way = h[0].as_str().unwrap_or_default().to_owned();
+                    (way, h[1].as_bool().unwrap_or(false))
+                })
+                .collect(),
+            no_verdict: count(&row["no_verdict"]),
+            planner_failed: number(&row["planner_failed"]),
+            planner: std::array::from_fn(|i| number(&row["planner"][i])),
+            judge: std::array::from_fn(|i| number(&row["judge"][i])),
+            lines: String::new(),
+        }
+    }
+
+    fn row(&self, key: &str) -> Value {
+        json!({
+            "name": key,
+            "own": self.own.iter().map(|(k, c)| (k.clone(), [c.right, c.said, c.wanted])).collect::<BTreeMap<_, _>>(),
+            "hits": self.hits,
+            "no_verdict": self.no_verdict,
+            "planner_failed": self.planner_failed,
+            "planner": self.planner,
+            "judge": self.judge,
+        })
+    }
+}
+
+/// What a thread that runs cases has of its own, so the cases that run at once share no counter.
+struct Worker {
+    /// Empty on Claude Code.
+    relay_url: String,
+    planner: Arc<Tokens>,
+    judge: Judge,
+}
+
+impl Worker {
+    fn new(eval: &Arc<Eval>) -> Self {
+        let planner = Arc::new(Tokens::default());
+        let relay_url = if eval.claude.is_some() {
+            String::new()
+        } else {
+            relay(Arc::clone(eval), Arc::clone(&planner))
+        };
+        Self {
+            relay_url,
+            planner,
+            judge: Judge::new(eval, &Arc::new(Tokens::default())),
+        }
+    }
+}
+
+/// Runs a case to its final memory. `index` is its place in the run, which names its scratch folder.
+#[allow(clippy::too_many_lines)]
+fn run_case(labelled: &Labelled, index: usize, eval: &Eval, worker: &mut Worker) -> CaseResult {
+    let case = &labelled.case;
+    let planner_before = worker.planner.all();
+    let judge_before = worker.judge.tokens.all();
+    let mut result = CaseResult::default();
     let scored = case.covers();
-    let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
-    let _agent = stand.start(eval, relay_url);
+    let stand = Stand::new(index);
+    let _agent = stand.start(eval, &worker.relay_url);
     add_facts(&stand.root, &case.profile).expect("the facts of the starting profile");
     let mut sent = 0;
     if let Some(records) = &case.records {
@@ -1159,7 +1246,12 @@ fn run_case(
             construct_agent::memory_check::records_lines(&text, records.user_only).unwrap();
         stand.play_records(&lines, &id);
         for h in stand.memory().iter().filter(|h| scored.contains(&h.kind)) {
-            writeln!(report, "SHOWN {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+            writeln!(
+                result.lines,
+                "SHOWN {}: {} {:?}",
+                case.name, h.kind, h.value
+            )
+            .unwrap();
         }
     }
     for step in &case.steps {
@@ -1183,16 +1275,17 @@ fn run_case(
                     details: Vec::new(),
                 })
                 .collect();
-            let outcome = judge::judge(judge, &held, &wanted);
-            no_verdict += outcome.no_verdict;
+            let outcome = judge::judge(&mut worker.judge, &held, &wanted);
+            result.no_verdict += outcome.no_verdict;
             for note in &outcome.extra {
                 if note.reason.starts_with("the case forbids") {
-                    counts
+                    result
+                        .own
                         .entry(note.what.split(' ').next().unwrap().to_owned())
                         .or_default()
                         .said += 1;
                     writeln!(
-                        report,
+                        result.lines,
                         "EXTRA {} (too early): {} - {}",
                         case.name, note.what, note.reason
                     )
@@ -1204,44 +1297,144 @@ fn run_case(
     let wanted = case.wanted();
     let seeded = seeded_but_not_expected(case, &wanted);
     let held = final_held(&stand, &scored, &seeded);
-    let outcome = judge::judge(judge, &held, &wanted);
-    no_verdict += outcome.no_verdict;
-    judge::score(counts, &outcome, &held, &wanted);
+    let outcome = judge::judge(&mut worker.judge, &held, &wanted);
+    result.no_verdict += outcome.no_verdict;
+    judge::score(&mut result.own, &outcome, &held, &wanted);
     for h in &held {
-        writeln!(report, "HELD {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+        writeln!(result.lines, "HELD {}: {} {:?}", case.name, h.kind, h.value).unwrap();
     }
     for (label, notes) in [("MISSING", &outcome.missing), ("EXTRA", &outcome.extra)] {
         for note in notes {
             writeln!(
-                report,
+                result.lines,
                 "{label} {}: {} - {}",
                 case.name, note.what, note.reason
             )
             .unwrap();
         }
     }
+    result.planner_failed = stand.failed();
     // The host's own log of what each Claude Code attempt used (an API run has the relay instead).
     if eval.claude.is_some() {
-        planner_tokens.add_host_log(
+        worker.planner.add_host_log(
             &std::fs::read_to_string(stand.root.join("agent.log")).unwrap_or_default(),
         );
     }
-    let entities = wanted
-        .iter()
-        .filter(|w| !w.forbidden)
-        .map(|w| {
-            let tail = format!(" ~ {:?}", w.value);
-            let right = outcome
-                .right
-                .iter()
-                .any(|n| n.what.starts_with(&format!("{} ", w.kind)) && n.what.ends_with(&tail));
-            (w.kind.clone(), w.value.clone(), right)
-        })
-        .collect();
-    CaseResult {
-        no_verdict,
-        entities,
+    for w in wanted.iter().filter(|w| !w.forbidden) {
+        let Some(ways) = labelled.ways.get(&(w.kind.clone(), w.value.clone())) else {
+            continue;
+        };
+        let tail = format!(" ~ {:?}", w.value);
+        let right = outcome
+            .right
+            .iter()
+            .any(|n| n.what.starts_with(&format!("{} ", w.kind)) && n.what.ends_with(&tail));
+        // The way that makes the entity interesting counts; an entity only named plainly is `named`.
+        let way = ["context", "request", "ticket_id", "short"]
+            .into_iter()
+            .find(|w| ways.iter().any(|x| x == w))
+            .map_or("named", |w| match w {
+                "short" => "short form",
+                "ticket_id" => "ticket id",
+                "request" => "request",
+                _ => "implied by context",
+            });
+        result.hits.push((way.to_owned(), right));
     }
+    let since = |now: [u64; 4], before: [u64; 4]| std::array::from_fn(|i| now[i] - before[i]);
+    result.planner = since(worker.planner.all(), planner_before);
+    result.judge = since(worker.judge.tokens.all(), judge_before);
+    result
+}
+
+/// The setting that says how many cases run at once; unset is one.
+const JOBS: &str = "CONSTRUCT_EVAL_JOBS";
+
+fn jobs(setting: Option<&str>) -> usize {
+    match setting.unwrap_or_default() {
+        "" => 1,
+        n => n
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .unwrap_or_else(|| panic!("{JOBS} is a whole number from 1, not {n:?}")),
+    }
+}
+
+/// Runs `run` for each index of `todo` on `jobs` threads, each with a state of its own from
+/// `worker`, and hands each result to `done` on this thread as it comes.
+fn in_parallel<W, T: Send>(
+    jobs: usize,
+    todo: Vec<usize>,
+    worker: impl Fn() -> W + Sync,
+    run: impl Fn(usize, &mut W) -> T + Sync,
+    mut done: impl FnMut(usize, T),
+) {
+    let queue = Mutex::new(todo.into_iter());
+    let (sender, receiver) = mpsc::channel();
+    thread::scope(|scope| {
+        for _ in 0..jobs {
+            let sender = sender.clone();
+            let (queue, worker, run) = (&queue, &worker, &run);
+            scope.spawn(move || {
+                let mut own = worker();
+                loop {
+                    let next = queue.lock().unwrap().next();
+                    let Some(index) = next else { break };
+                    if sender.send((index, run(index, &mut own))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        for (index, result) in receiver {
+            done(index, result);
+        }
+    });
+}
+
+/// Runs the cases and gives their results in the order of the cases. A case that the progress file
+/// holds has its numbers from there, unless one of its model calls failed.
+fn run_cases<W>(
+    cases: &[Labelled],
+    jobs: usize,
+    progress: Option<&Path>,
+    worker: impl Fn() -> W + Sync,
+    run: impl Fn(usize, &mut W) -> CaseResult + Sync,
+) -> Vec<CaseResult> {
+    let key = |labelled: &Labelled| format!("{}/{}", labelled.set, labelled.case.name);
+    let mut finished: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(path) = progress {
+        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+            if let Ok(row) = serde_json::from_str::<Value>(line)
+                && let Some(name) = row["name"].as_str()
+            {
+                finished.insert(name.to_owned(), row.clone());
+            }
+        }
+    }
+    let mut results: Vec<Option<CaseResult>> = cases
+        .iter()
+        .map(|l| finished.get(&key(l)).map(CaseResult::from_row))
+        .map(|result| result.filter(|r| r.planner_failed == 0 && r.no_verdict == 0))
+        .collect();
+    let todo = (0..cases.len()).filter(|&i| results[i].is_none()).collect();
+    in_parallel(jobs, todo, worker, run, |index, result| {
+        if let Some(path) = progress {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap_or_else(|e| panic!("{PROGRESS}: {e}"));
+            writeln!(file, "{}", result.row(&key(&cases[index]))).unwrap();
+        }
+        results[index] = Some(result);
+    });
+    results
+        .into_iter()
+        .map(|result| result.expect("every case has a result"))
+        .collect()
 }
 
 /// A table of precision and recall: one row for each name.
@@ -1262,21 +1455,18 @@ fn quality_table(title: &str, rows: &BTreeMap<String, Count>) -> String {
     out
 }
 
-#[test]
+/// What a run came to.
+struct Summary {
+    report: String,
+    /// The types under the level.
+    under: Vec<String>,
+    no_verdict: usize,
+    planner_failed: u64,
+}
+
+/// Adds up the results of the cases, given in the order of the cases.
 #[allow(clippy::too_many_lines)]
-#[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
-#[allow(clippy::cast_possible_truncation)]
-fn the_memory_meets_the_level_of_each_type() {
-    let eval = Arc::new(Eval::from_env());
-    let planner_tokens = Arc::new(Tokens::default());
-    let judge_tokens = Arc::new(Tokens::default());
-    let relay_url = if eval.claude.is_some() {
-        String::new()
-    } else {
-        relay(Arc::clone(&eval), Arc::clone(&planner_tokens))
-    };
-    let mut judge = Judge::new(&eval, &judge_tokens);
-    let cases = cases_of_the_run();
+fn summarise(cases: &[Labelled], results: &[CaseResult], claude: bool) -> Summary {
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
     let mut by_set: BTreeMap<String, Count> = BTreeMap::new();
     let mut by_persona: BTreeMap<String, Count> = BTreeMap::new();
@@ -1284,103 +1474,22 @@ fn the_memory_meets_the_level_of_each_type() {
     let mut by_persona_type: BTreeMap<String, Count> = BTreeMap::new();
     // Only the recall: a memory entity that no case expects has no way of mention.
     let mut by_way: BTreeMap<String, Count> = BTreeMap::new();
-    let mut report = String::new();
+    let mut report: String = results.iter().map(|r| r.lines.as_str()).collect();
     let mut no_verdict = 0;
-    let progress_path = std::env::var(PROGRESS).ok();
-    let mut finished: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(path) = &progress_path {
-        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
-            if let Ok(row) = serde_json::from_str::<Value>(line)
-                && let Some(name) = row["name"].as_str()
-            {
-                finished.insert(name.to_owned(), row.clone());
-            }
-        }
-    }
-    for labelled in &cases {
-        let key = format!("{}/{}", labelled.set, labelled.case.name);
-        let mut own: BTreeMap<String, Count> = BTreeMap::new();
-        let mut hits: Vec<(String, bool)> = Vec::new();
-        if let Some(row) = finished.get(&key) {
-            // Done in an earlier run: its numbers come from the file.
-            for (kind, n) in row["own"].as_object().into_iter().flatten() {
-                let n = |i: usize| n[i].as_u64().unwrap_or(0) as usize;
-                own.insert(
-                    kind.clone(),
-                    Count {
-                        right: n(0),
-                        said: n(1),
-                        wanted: n(2),
-                    },
-                );
-            }
-            for h in row["hits"].as_array().into_iter().flatten() {
-                hits.push((
-                    h[0].as_str().unwrap_or_default().to_owned(),
-                    h[1].as_bool().unwrap_or(false),
-                ));
-            }
-            no_verdict += row["no_verdict"].as_u64().unwrap_or(0) as usize;
-            let take = |name: &str| -> [u64; 4] {
-                let v = &row[name];
-                std::array::from_fn(|i| v[i].as_u64().unwrap_or(0))
-            };
-            planner_tokens.put(take("planner"));
-            judge_tokens.put(take("judge"));
-        } else {
-            let (planner_before, judge_before) = (planner_tokens.all(), judge_tokens.all());
-            let result = run_case(
-                &labelled.case,
-                &eval,
-                &relay_url,
-                &mut judge,
-                &mut own,
-                &mut report,
-                &planner_tokens,
-            );
-            no_verdict += result.no_verdict;
-            for (kind, value, right) in &result.entities {
-                if let Some(ways) = labelled.ways.get(&(kind.clone(), value.clone())) {
-                    // The way that makes the entity interesting counts; an entity only named plainly is `named`.
-                    let way = ["context", "request", "ticket_id", "short"]
-                        .into_iter()
-                        .find(|w| ways.iter().any(|x| x == w))
-                        .map_or("named", |w| match w {
-                            "short" => "short form",
-                            "ticket_id" => "ticket id",
-                            "request" => "request",
-                            _ => "implied by context",
-                        });
-                    hits.push((way.to_owned(), *right));
-                }
-            }
-            if let Some(path) = &progress_path {
-                let diff = |after: [u64; 4], before: [u64; 4]| -> Vec<u64> {
-                    (0..4).map(|i| after[i] - before[i]).collect()
-                };
-                let row = serde_json::json!({
-                    "name": key,
-                    "own": own.iter().map(|(k, c)| (k.clone(), [c.right, c.said, c.wanted])).collect::<BTreeMap<_, _>>(),
-                    "hits": hits,
-                    "no_verdict": result.no_verdict,
-                    "planner": diff(planner_tokens.all(), planner_before),
-                    "judge": diff(judge_tokens.all(), judge_before),
-                });
-                let mut file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .unwrap_or_else(|e| panic!("{PROGRESS}: {e}"));
-                writeln!(file, "{row}").unwrap();
-            }
-        }
+    let mut planner_failed = 0;
+    let (mut planner, mut judge_used) = ([0; 4], [0; 4]);
+    for (labelled, result) in cases.iter().zip(results) {
+        no_verdict += result.no_verdict;
+        planner_failed += result.planner_failed;
+        planner = std::array::from_fn(|i| planner[i] + result.planner[i]);
+        judge_used = std::array::from_fn(|i| judge_used[i] + result.judge[i]);
         let add = |into: &mut BTreeMap<String, Count>, key: String, count: Count| {
             let sum = into.entry(key).or_default();
             sum.right += count.right;
             sum.said += count.said;
             sum.wanted += count.wanted;
         };
-        for (kind, count) in &own {
+        for (kind, count) in &result.own {
             add(&mut counts, kind.clone(), *count);
             add(&mut by_set, labelled.set.to_owned(), *count);
             add(
@@ -1397,13 +1506,13 @@ fn the_memory_meets_the_level_of_each_type() {
                 );
             }
         }
-        for (way, right) in hits {
+        for (way, right) in &result.hits {
             let count = Count {
-                right: usize::from(right),
+                right: usize::from(*right),
                 said: 0,
                 wanted: 1,
             };
-            add(&mut by_way, way, count);
+            add(&mut by_way, way.clone(), count);
         }
     }
     writeln!(report, "{:<20} {:>9} {:>7}", "type", "precision", "recall").unwrap();
@@ -1451,17 +1560,21 @@ fn the_memory_meets_the_level_of_each_type() {
         "no verdict (a judge call that failed or could not be read; never a pass): {no_verdict}"
     )
     .unwrap();
-    let (pc, pp, pa) = planner_tokens.get();
-    let (jc, jp, ja) = judge_tokens.get();
+    writeln!(
+        report,
+        "failed planner calls (prompts the agent gave up on): {planner_failed}"
+    )
+    .unwrap();
+    let [pc, pp, pa, planner_cost] = planner;
+    let [jc, jp, ja, _] = judge_used;
     writeln!(
         report,
         "tokens: planner {pc} calls, {pp} in, {pa} out; judge {jc} calls, {jp} in, {ja} out"
     )
     .unwrap();
-    if eval.claude.is_some() {
-        let cost = planner_tokens.cost.load(Ordering::SeqCst);
+    if claude {
         #[allow(clippy::cast_precision_loss)]
-        let cost = cost as f64 / 1e6;
+        let cost = planner_cost as f64 / 1e6;
         writeln!(report, "planner cost as Claude Code reports it: ${cost:.4}").unwrap();
     }
     let price = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
@@ -1479,15 +1592,244 @@ fn the_memory_meets_the_level_of_each_type() {
         )
         .unwrap();
     }
-    println!("{report}");
-    let under: Vec<&String> = counts
-        .iter()
+    let under = counts
+        .into_iter()
         .filter(|(_, count)| !count.meets(judge::LEVEL))
         .map(|(kind, _)| kind)
         .collect();
+    Summary {
+        report,
+        under,
+        no_verdict,
+        planner_failed,
+    }
+}
+
+#[test]
+#[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
+fn the_memory_meets_the_level_of_each_type() {
+    let eval = Arc::new(Eval::from_env());
+    let jobs = jobs(std::env::var(JOBS).ok().as_deref());
+    let cases = cases_of_the_run();
+    let progress = std::env::var(PROGRESS).ok();
+    let results = run_cases(
+        &cases,
+        jobs,
+        progress.as_deref().map(Path::new),
+        || Worker::new(&eval),
+        |index, worker| run_case(&cases[index], index, &eval, worker),
+    );
+    let Summary {
+        report,
+        under,
+        no_verdict,
+        planner_failed,
+    } = summarise(&cases, &results, eval.claude.is_some());
+    println!("{report}");
     assert!(under.is_empty(), "under the level: {under:?}\n{report}");
     assert!(
         no_verdict == 0,
         "{no_verdict} answers of the judge could not be read\n{report}"
     );
+    assert!(
+        planner_failed == 0,
+        "{planner_failed} planner calls failed\n{report}"
+    );
+}
+
+/// A case of one message that states one project, under `name`.
+fn one_message_case(name: &str) -> Labelled {
+    let case = json!({
+        "name": name,
+        "folder": "/home/eval/atlas",
+        "steps": [{ "messages": ["I started a project called Atlas."] }],
+        "expect": [{ "type": "project", "value": "Atlas" }],
+    });
+    Labelled {
+        case: serde_json::from_value(case).unwrap(),
+        set: "committed",
+        persona: String::new(),
+        ways: BTreeMap::new(),
+    }
+}
+
+/// A progress file that does not exist yet, in a folder of its own.
+fn new_progress_file(test: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("cb-me-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.join("progress.jsonl")
+}
+
+/// The names in a progress file, in the order the cases finished.
+fn finished_cases(progress: &Path) -> Vec<String> {
+    std::fs::read_to_string(progress)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_report_is_in_case_order_whatever_order_the_cases_finish_in() {
+    let cases: Vec<Labelled> = ["a", "b", "c"].map(one_message_case).into();
+    let progress = new_progress_file("order");
+    let started = Instant::now();
+    let results = run_cases(
+        &cases,
+        3,
+        Some(&progress),
+        || (),
+        |index, ()| {
+            // The last case finishes first: each waits for the lines of the cases after it.
+            while finished_cases(&progress).len() < 2 - index {
+                assert!(started.elapsed() < Duration::from_mins(1), "case {index}");
+                thread::sleep(Duration::from_millis(5));
+            }
+            let count = Count {
+                right: 1,
+                said: 1,
+                wanted: 1,
+            };
+            CaseResult {
+                own: BTreeMap::from([("project".to_owned(), count)]),
+                planner_failed: u64::from(index == 1),
+                planner: [1, 10, 2, 0],
+                lines: format!("HELD case {index}\n"),
+                ..CaseResult::default()
+            }
+        },
+    );
+    assert_eq!(
+        finished_cases(&progress),
+        ["committed/c", "committed/b", "committed/a"]
+    );
+    let summary = summarise(&cases, &results, false);
+    assert!(
+        summary
+            .report
+            .starts_with("HELD case 0\nHELD case 1\nHELD case 2\ntype"),
+        "{}",
+        summary.report
+    );
+    assert!(summary.report.contains("planner 3 calls, 30 in, 6 out"));
+    assert_eq!(summary.planner_failed, 1);
+    assert!(summary.under.is_empty());
+    let _ = std::fs::remove_dir_all(progress.parent().unwrap());
+}
+
+#[test]
+fn a_resumed_run_runs_again_only_the_cases_whose_calls_failed() {
+    let cases: Vec<Labelled> = ["a", "b", "c"].map(one_message_case).into();
+    let progress = new_progress_file("resume");
+    // Case b loses a planner call and case c a verdict while `failing`.
+    let run = |failing: bool| {
+        let ran = Mutex::new(Vec::new());
+        let results = run_cases(
+            &cases,
+            1,
+            Some(&progress),
+            || (),
+            |index, ()| {
+                ran.lock().unwrap().push(index);
+                CaseResult {
+                    planner_failed: u64::from(failing && index == 1),
+                    no_verdict: usize::from(failing && index == 2),
+                    planner: [1, 10, 2, 0],
+                    ..CaseResult::default()
+                }
+            },
+        );
+        let failed = results
+            .iter()
+            .filter(|r| r.planner_failed > 0 || r.no_verdict > 0);
+        (ran.into_inner().unwrap(), failed.count())
+    };
+    assert_eq!(run(true), (vec![0, 1, 2], 2));
+    assert_eq!(run(false), (vec![1, 2], 0));
+    assert_eq!(run(false), (vec![], 0));
+    let _ = std::fs::remove_dir_all(progress.parent().unwrap());
+}
+
+#[test]
+fn a_progress_line_gives_back_the_result_of_its_case() {
+    let count = Count {
+        right: 1,
+        said: 2,
+        wanted: 3,
+    };
+    let result = CaseResult {
+        own: BTreeMap::from([("team".to_owned(), count)]),
+        hits: vec![("named".to_owned(), true)],
+        no_verdict: 1,
+        planner_failed: 2,
+        planner: [1, 2, 3, 4],
+        judge: [5, 6, 7, 8],
+        lines: String::new(),
+    };
+    assert_eq!(CaseResult::from_row(&result.row("committed/a")), result);
+}
+
+#[test]
+fn two_cases_get_two_scratch_folders() {
+    let first = Stand::new(20_001);
+    std::fs::write(first.root.join("mine"), "").unwrap();
+    let second = Stand::new(20_002);
+    assert_ne!(first.root, second.root);
+    assert_ne!(first.socket(), second.socket());
+    assert!(first.root.join("mine").is_file());
+}
+
+#[test]
+fn the_number_of_jobs_is_one_when_unset() {
+    assert_eq!(jobs(None), 1);
+    assert_eq!(jobs(Some("")), 1);
+    assert_eq!(jobs(Some("4")), 4);
+}
+
+#[test]
+#[should_panic(expected = "is a whole number from 1")]
+fn zero_jobs_are_refused() {
+    jobs(Some("0"));
+}
+
+#[test]
+#[ignore = "starts three PostgreSQL servers and Construct hosts; it calls no model"]
+fn three_stands_run_at_once_and_count_their_failed_planner_calls() {
+    // Nothing listens there: the relay answers 502, so every planner call fails.
+    let eval = Arc::new(Eval {
+        claude: None,
+        url: "http://127.0.0.1:9".into(),
+        model: "none".into(),
+        key: String::new(),
+        key_header: None,
+    });
+    let case = one_message_case("atlas").case;
+    // Each agent comes before its stand, so it is stopped first.
+    let running: Vec<(Worker, Agent, Stand)> = thread::scope(|scope| {
+        let starting = [10_000, 10_001, 10_002].map(|index| {
+            let eval = &eval;
+            scope.spawn(move || {
+                let worker = Worker::new(eval);
+                let stand = Stand::new(index);
+                let agent = stand.start(eval, &worker.relay_url);
+                (worker, agent, stand)
+            })
+        });
+        starting.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let folders: BTreeSet<&PathBuf> = running.iter().map(|(_, _, s)| &s.root).collect();
+    let sockets: BTreeSet<PathBuf> = running.iter().map(|(_, _, s)| s.socket()).collect();
+    let databases: BTreeSet<Option<u32>> =
+        running.iter().map(|(_, _, s)| s.postmaster_pid()).collect();
+    assert_eq!((folders.len(), sockets.len(), databases.len()), (3, 3, 3));
+    for (_, _, stand) in &running {
+        assert!(stand.status().is_some(), "{}", stand.root.display());
+        stand.play(&case, &case.steps[0]);
+    }
+    for (_, _, stand) in &running {
+        stand.wait_taken(1);
+        assert_eq!(stand.failed(), 1, "{}", stand.root.display());
+    }
 }
