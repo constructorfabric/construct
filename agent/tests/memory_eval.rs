@@ -1096,7 +1096,6 @@ struct CaseResult {
     entities: Vec<(String, String, bool)>,
 }
 
-/// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
 /// The facts of a case's starting profile that no expected entity names (the earlier ticket of a
 /// tracker key), as (kind, value): the case's own setting, not something the memory learned, so
 /// it is not an extra.
@@ -1117,6 +1116,21 @@ fn seeded_but_not_expected(case: &Case, wanted: &[Wanted]) -> Vec<(String, Strin
         .collect()
 }
 
+/// The memory a case ends with, in the kinds it scores, without the facts it started with.
+fn final_held(stand: &Stand, scored: &BTreeSet<String>, seeded: &[(String, String)]) -> Vec<Held> {
+    stand
+        .memory_and_candidates()
+        .into_iter()
+        .filter(|h| scored.contains(&h.kind))
+        .filter(|h| {
+            !seeded
+                .iter()
+                .any(|(kind, name)| *kind == h.kind && *name == h.value)
+        })
+        .collect()
+}
+
+/// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
 #[allow(clippy::too_many_arguments)]
 fn run_case(
     case: &Case,
@@ -1183,16 +1197,7 @@ fn run_case(
     }
     let wanted = case.wanted();
     let seeded = seeded_but_not_expected(case, &wanted);
-    let held: Vec<Held> = stand
-        .memory_and_candidates()
-        .into_iter()
-        .filter(|h| scored.contains(&h.kind))
-        .filter(|h| {
-            !seeded
-                .iter()
-                .any(|(kind, name)| *kind == h.kind && *name == h.value)
-        })
-        .collect();
+    let held = final_held(&stand, &scored, &seeded);
     let outcome = judge::judge(judge, &held, &wanted);
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
