@@ -89,16 +89,26 @@ expect 'a newer release that is not a snapshot is skipped' snapshot-aaa1111 \
 expect 'no snapshot: nothing' '' "$(snapshot '2026-12-06T10:00:00Z v1.2.0')"
 expect 'no release: nothing' '' "$(PATH="$base/bin:$PATH" STUB_RELEASES='' newest_snapshot some/repo)"
 
-# --- the checksum of the Apple Silicon disk image: the list names the file with a space, the asset has a dot
+# --- the checksum of current and older Apple Silicon disk images
 sums="$base/SHA256SUMS"
 a=$(printf 'a%.0s' $(seq 1 64))
 b=$(printf 'b%.0s' $(seq 1 64))
-printf '%s  %s\n%s  %s\n' "$a" 'Construct Browser-1.0.0-arm64.dmg' "$b" 'construct-browser_1.0.0_amd64.deb' >"$sums"
-expect 'checksum of a disk image named with a space' "$a" "$(listed_checksum "$sums")"
-printf '%s  %s\n%s  %s\n' "$b" 'construct-browser_1.0.0_amd64.deb' "$a" 'Construct.Browser-1.0.0-arm64.dmg' >"$sums"
+printf '%s  %s\n%s  %s\n' "$a" 'Construct-1.0.0-arm64.dmg' "$b" 'construct_1.0.0_amd64.deb' >"$sums"
+expect 'checksum of a Construct disk image' "$a" "$(listed_checksum "$sums")"
+printf '%s  %s\n%s  %s\n' "$b" 'construct_1.0.0_amd64.deb' "$a" 'Construct.Browser-1.0.0-arm64.dmg' >"$sums"
 expect 'checksum of a disk image named with a dot, listed second' "$a" "$(listed_checksum "$sums")"
-printf '%s  %s\n' "$b" 'construct-browser_1.0.0_amd64.deb' >"$sums"
+printf '%s  %s\n' "$b" 'construct_1.0.0_amd64.deb' >"$sums"
 expect 'no disk image listed: no checksum' '' "$(listed_checksum "$sums")"
+
+# --- upgrade paths must belong to Construct, even when the bundle name matches
+plutil() { printf '%s\n' "$bundle_id"; }
+bundle_id=cf.construct.browser
+check_bundle "$base/$previous_name.app"
+check_bundle "$base/Construct.app"
+ok 'recognises the bundle ID before and after the rename'
+bundle_id=com.example.other
+if (check_bundle "$base/Construct.app") 2>/dev/null; then fail 'accepted a different app'; fi
+ok 'refuses to replace another app named Construct'
 
 # --- a number of the agent's `status` answer
 status='{"status":"running","pid":4242,"uptime":17,"service":"registered","screen":{"grants":["accessibility"]}}'

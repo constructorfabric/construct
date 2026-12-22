@@ -1,13 +1,13 @@
-# Construct Browser
+# Construct
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Construct Browser is a desktop app that runs your personal Construct on your own computer, under your control.**
+**Construct is a personal assistant that runs on your computer.**
 
 It is part of [Constructor Fabric](http://www.constructorfabric.com/). The Construct gear of
 [Constructor Fabric Gears](https://github.com/constructorfabric/gears-rust) builds a living profile of a
-person from the tools they already use. Construct Browser is where that gear runs for one person: an
-Electron window you open and close, and a Rust agent that keeps working in the background. The agent, the
+person from the tools they already use. The desktop app has an Electron window you can open and close
+and a Rust agent that keeps working in the background. The agent, the
 data it collects and the settings stay on your machine. The only service the agent calls is the model you
 configure yourself.
 
@@ -23,7 +23,7 @@ lack an entry. Check that the file lists your package before using it to verify 
 Open a terminal in the download directory and install the package.
 
 ```bash
-sudo apt install ./construct-browser_*.deb
+sudo apt install ./construct_*.deb
 ```
 
 For Apple Silicon Macs, get the `.dmg` from GitHub Releases, or the `macos-arm64-dmg` artifact from the
@@ -31,7 +31,7 @@ For Apple Silicon Macs, get the `.dmg` from GitHub Releases, or the `macos-arm64
 Choose a successful run for a release tag or a reviewed commit on `main`. Check the run's ref and commit
 before downloading, then extract the ZIP and follow the [macOS installation steps](#macos-apple-silicon).
 
-For Windows x64, get `construct-browser-x64-Setup.exe` from GitHub Releases when available.
+For Windows x64, get `Construct-x64-Setup.exe` from GitHub Releases when available.
 The same file is in the `windows-x64-setup` artifact from a successful Desktop release workflow
 for a release tag or a reviewed commit on `main`. SmartScreen may warn about the unsigned installer.
 Open Status in the app to see why the Construct agent is unavailable on Windows.
@@ -320,13 +320,13 @@ build and publishes nothing. A demo build hides the page until the setting is tu
 Protection off (the page shows in a screen share):
 
 ```bash
-defaults write cf.construct.browser GlasshouseAllowsCapture -bool true && osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+defaults write cf.construct.browser GlasshouseAllowsCapture -bool true && osascript -e 'quit app "Construct"' && sleep 2 && open -a "Construct"
 ```
 
 Protection on again:
 
 ```bash
-defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit app "Construct"' && sleep 2 && open -a "Construct"
 ```
 
 The app reads the setting once, when it starts, so it is restarted after each line.
@@ -452,7 +452,7 @@ make build app-deps
 sudo apt install ./app/out/make/deb/x64/*.deb
 ```
 
-Start **Construct Browser** from your application menu, or run `construct-browser`. The installed app
+Start **Construct** from your application menu, or run `construct-browser`. The installed app
 registers the agent to start at login. `make smoke` builds the package and installs it in a clean container.
 
 ### macOS (Apple Silicon)
@@ -493,7 +493,9 @@ The script does the following, in this order, and stops at the first step that f
    their entitlements. The build signs them so already, and the script then leaves them as they are. A build
    signed with a Developer ID is left as it is: its requirement names the team.
 1. It checks the signature of the copy, and that the agent in it is the agent of the disk image.
-1. It quits the app, stops the agent and replaces the app in **Applications** as a whole.
+1. It quits the app, stops the agent and installs `/Applications/Construct.app`. On upgrade it removes
+   the previous `Construct Browser.app` after checking the bundle identifier. Construct reuses the existing
+   desktop profile for bookmarks and settings. The encrypted memory stays in place.
 1. It starts the app, waits for the agent of the new app to report `running`, and prints the permissions the
    agent reports. `--no-open` skips this step. The script ends with the two requirements of the installed app.
 
@@ -508,9 +510,9 @@ The app declares why it sends Apple Events (`NSAppleEventsUsageDescription` in i
 before it asks you to let the agent read the tab of your browser.
 
 To grant Accessibility access, open **System Settings > Privacy & Security > Accessibility**, click **+**,
-choose `/Applications/Construct Browser.app/Contents/Resources/construct-agent` and turn it on.
+choose `/Applications/Construct.app/Contents/Resources/construct-agent` and turn it on.
 macOS keeps the grants of Accessibility and Automation under the requirement of the agent, and the keychain
-entry "Construct Browser Safe Storage" under the requirement of the app. An ad hoc signature without them holds
+entry "Construct Safe Storage" under the requirement of the app. An ad hoc signature without them holds
 the hash of that one build, so every update lost the grants (the switch in System Settings stays on, and the
 Status page shows the permission as missing) and asked for the login password again. Installing with the script
 gives both the same requirement from build to build, so there is no need to remove or add the entry in
@@ -536,4 +538,4 @@ Contribution rules and how to report a security issue are in the
 [CONTRIBUTING.md](https://github.com/constructorfabric/governance/blob/main/CONTRIBUTING.md). Commits are
 signed off, as the [DCO](https://github.com/constructorfabric/governance/blob/main/DCO.md) asks.
 
-Construct Browser is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Construct is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

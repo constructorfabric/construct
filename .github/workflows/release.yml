@@ -98,6 +98,12 @@ jobs:
         name: Package the app
         working-directory: app
         run: npm run make
+      - name: Name the download Construct and keep the Debian package ID for upgrades
+        working-directory: app/out/make/deb/x64
+        run: |
+          for package in construct-browser_*.deb; do
+            mv "$package" "construct_${package#construct-browser_}"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x64-deb
@@ -143,7 +149,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          app='app/out/Construct Browser-darwin-arm64/Construct Browser.app'
+          app='app/out/Construct-darwin-arm64/Construct.app'
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" = Construct
           codesign --verify --deep --strict "$app"
           signature=$(codesign -dv --verbose=4 "$app" 2>&1)
           printf '%s\n' "$signature"
@@ -329,7 +336,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MAC_BROWSER_PASSKEY_ENTITLEMENT: ${{ vars.MAC_BROWSER_PASSKEY_ENTITLEMENT }}
           MAC_KEYCHAIN_ACCESS_GROUP: ${{ vars.MAC_KEYCHAIN_ACCESS_GROUP }}
-        run: scripts/macos-check-passkey-signing.sh 'app/out/Construct Browser-darwin-arm64/Construct Browser.app'
+        run: scripts/macos-check-passkey-signing.sh 'app/out/Construct-darwin-arm64/Construct.app'
       - &sign-disk-image
         name: Sign, notarize and staple the disk image
         shell: bash
@@ -339,7 +346,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          app='app/out/Construct Browser-darwin-arm64/Construct Browser.app'
+          app='app/out/Construct-darwin-arm64/Construct.app'
           dmg=$(ls app/out/make/dmg/arm64/*.dmg)
           # The output is read into a variable first: `grep -q` exits at its first match, and the writer of a pipe
           # then dies of SIGPIPE, which `pipefail` turns into a failed step on a good build.
@@ -433,7 +440,7 @@ jobs:
       installer-url: ${{ steps.installer.outputs.artifact-url }}
     env:
       CARGO_INCREMENTAL: '0'
-      INSTALLER: app/out/make/squirrel.windows/x64/construct-browser-x64-Setup.exe
+      INSTALLER: app/out/make/squirrel.windows/x64/Construct-x64-Setup.exe
     steps:
       - *checkout
       - *rust-cache
@@ -536,7 +543,7 @@ jobs:
           WINDOWS_DOWNLOAD_OUTCOME: ${{ steps.download-windows.outcome }}
         run: |
           set -euo pipefail
-          installer=construct-browser-x64-Setup.exe
+          installer=Construct-x64-Setup.exe
           packages=(*.deb *.dmg)
           windows_available=false
           for file in "${packages[@]}"; do
@@ -598,7 +605,7 @@ jobs:
             exit 0
           fi
 
-          flags=(--repo "$GITHUB_REPOSITORY" --title "Construct Browser $VERSION" --target "$GITHUB_SHA")
+          flags=(--repo "$GITHUB_REPOSITORY" --title "Construct $VERSION" --target "$GITHUB_SHA")
           publish_flags=()
           if [[ "$PRERELEASE" == true ]]; then
             flags+=(--prerelease --notes "Snapshot build from $GITHUB_SHA.")

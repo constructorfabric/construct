@@ -5,12 +5,12 @@ the real Claude Code chat and the real `claude` command. It also records one ful
 the time from a message to a suggestion for each way in, and the two steps that need a ticket skill:
 Create a task, which failed on the first try and worked on the second, and Implement it.
 
-The run was made on macOS 27.2.1 with Claude Code 2.1.331 and Construct Browser build `326f5f3`, on
+The run was made on macOS 27.2.1 with Claude Code 2.1.331 and Construct build `326f5f3`, on
 2026-12-06. The names, the places and the messages in the pictures are made up for the run.
 
 ## What you need
 
-- A Mac with Apple Silicon and Construct Browser installed with `scripts/install-mac.sh`, so that the
+- A Mac with Apple Silicon and Construct installed with `scripts/install-mac.sh`, so that the
   Accessibility grant stays between builds (see the README).
 - Accessibility granted to the agent (it reads the text of a window through it), and collection agreed in
   the app.

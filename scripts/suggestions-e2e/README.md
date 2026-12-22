@@ -131,7 +131,7 @@ The answer must hold one JSON object, `{"reason": "…", "verdict": "pass" or "f
 
 ## What the Mac needs
 
-- Construct Browser installed and its agent running, with Accessibility granted and collection agreed in the app.
+- Construct installed and its agent running, with Accessibility granted and collection agreed in the app.
 
 - Claude Code signed in. Do it and the judge run the real `claude -p`, so a run costs quota.
 
