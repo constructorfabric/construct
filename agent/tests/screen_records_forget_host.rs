@@ -1,5 +1,5 @@
-//! A window text sent to the real Construct host, in this process, becomes facts through the
-//! planner (a fake model), and switching the window's application off makes the gear forget them.
+//! Window texts sent to the real Construct host, in this process, become facts through the
+//! planner (a fake model), and switching the windows' application off makes the gear forget them.
 //! The test starts PostgreSQL and the host, so it is ignored by default:
 //! `cargo test -- --ignored`.
 #![cfg(unix)]
@@ -180,29 +180,34 @@ async fn switching_an_application_off_makes_the_gear_forget_what_it_learned_from
         Arc::new(SystemClock),
     );
 
-    // The person reads a note about a repository, then goes to another window. The calls block,
-    // so they leave the runtime the host runs on.
+    // The person reads two notes about a repository, then goes to another window. The gear holds
+    // what one screen text says until a second one says it too. The calls block, so they leave
+    // the runtime the host runs on.
     let gathering = records.clone();
     tokio::task::spawn_blocking(move || {
         gathering.accept(&notes_window(
             "Plan",
             "I write Rust and my code lives in the gears-rust repository",
         ));
+        gathering.accept(&notes_window(
+            "Review",
+            "Review the Rust changes in the gears-rust repository",
+        ));
         gathering.accept(&notes_window("Shopping", ""));
         gathering.deliver();
     })
     .await
     .unwrap();
-    assert_eq!(*spy.statuses.lock().unwrap(), [202]);
+    assert_eq!(*spy.statuses.lock().unwrap(), [202, 202]);
 
-    // The planner makes facts of the record.
-    wait_for_facts(&connection, "the facts of the record", |facts| {
+    // The planner makes facts of the records.
+    wait_for_facts(&connection, "the facts of the records", |facts| {
         facts.contains(&json!({ "name": "gears-rust" }))
             && facts.contains(&json!({ "name": "Rust" }))
     })
     .await;
 
-    // The person switches Notes off: the gear forgets the record, and the facts leave the profile.
+    // The person switches Notes off: the gear forgets the records, and the facts leave the profile.
     apply(
         &settings,
         r#"{"reads":{"apps":[{"bundle_id":"com.apple.Notes","name":"Notes","on":false}]}}"#,
