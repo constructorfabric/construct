@@ -57,7 +57,7 @@ use crate::settings::{Harness, Settings, Update};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
 use gate::Gate;
-use input::{MESSAGE_LIMIT, input};
+use input::{MESSAGE_LIMIT, input, place};
 use journal::{Journal, days_ago, first_start};
 
 pub const CONTEXT_TURNS: usize = 10;
@@ -176,6 +176,9 @@ struct Prompt {
     session: String,
     time: String,
     text: String,
+    /// Where the session ran: the folder and the branch of the turn.
+    folder: String,
+    branch: String,
 }
 
 impl Prompt {
@@ -185,6 +188,8 @@ impl Prompt {
             session: turn.session.clone(),
             time: turn.time.clone(),
             text: turn.text.clone(),
+            folder: turn.folder.clone(),
+            branch: turn.branch.clone(),
         }
     }
 
@@ -1731,6 +1736,7 @@ impl Inner {
             .map_err(|e| Failure::Unavailable(format!("cannot read the records: {e}")))?;
         before = self.without_refused(before);
         before.drain(..before.len().saturating_sub(CONTEXT_TURNS));
+        let place = place(&first.folder, &first.branch);
         let mut marked: Vec<&Prompt> = Vec::new();
         for prompt in fresh {
             match lock(&self.journal).begin(prompt.key()) {
@@ -1757,7 +1763,7 @@ impl Inner {
             .map(|p| p.text.as_str())
             .collect::<Vec<_>>()
             .join(JOIN);
-        let (message, conversation) = input(&joined, &before);
+        let (message, conversation) = input(&joined, &before, &place);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
         let back = |keys: &[u64]| keys.iter().for_each(|key| self.take_back(*key));
         match self.call_again(connection, &body, Wait::Background) {
@@ -1917,7 +1923,7 @@ impl Inner {
     /// sends it again with the rest, and the route compares what it is sent with the facts it
     /// holds, so a statement it did store is not stored twice.
     fn say(&self, connection: &Connection, message: &str, wait: Wait) -> Result<Said, String> {
-        let (message, conversation) = input(message, &[]);
+        let (message, conversation) = input(message, &[], "");
         let body = json!({ "message": message, "conversation": conversation }).to_string();
         match self.call_again(connection, &body, wait) {
             Reply::Answered(Answer::Stored { added }) => Ok(Said::Stored(added)),
@@ -1972,6 +1978,8 @@ mod tests {
             session: "s".into(),
             time: "2099-01-01T00:00:00Z".into(),
             text: "t".into(),
+            folder: String::new(),
+            branch: String::new(),
         }
     }
 

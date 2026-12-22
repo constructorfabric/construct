@@ -226,6 +226,38 @@ fn a_live_prompt_goes_out_with_the_turns_before_it_as_context() {
 }
 
 #[test]
+fn a_live_prompt_goes_out_with_the_folder_and_the_branch_of_its_session_as_the_first_line() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let mut earlier = turn("claude-code", "s1", &ago(1, 0), Role::User, "hello");
+    earlier.folder = "/home/someone/work/acme-tool/docs".into();
+    earlier.branch = "feature-x".into();
+    let mut prompt = turn(
+        "claude-code",
+        "s1",
+        &later(60),
+        Role::User,
+        "I plan a launch",
+    );
+    prompt.folder = earlier.folder.clone();
+    prompt.branch = earlier.branch.clone();
+    store(stand.data(), &[earlier, prompt.clone()]);
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    manage.spawn();
+    (manage.observer())(&prompt);
+
+    wait_for("the call", || host.count() == 1);
+    let call = &host.calls.lock().unwrap()[0];
+    assert_eq!(call.body["message"], "I plan a launch");
+    let conversation = call.body["conversation"].as_str().unwrap();
+    assert_eq!(
+        conversation,
+        "where this session ran, not said by the person: folder acme-tool/docs, branch feature-x\nuser: hello"
+    );
+}
+
+#[test]
 fn a_prompt_from_before_the_first_start_is_not_sent_by_itself() {
     let stand = Stand::new();
     let host = FakeHost::start();

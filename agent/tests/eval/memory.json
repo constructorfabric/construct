@@ -687,5 +687,47 @@
         "value": "Zanthorpe"
       }
     ]
+  },
+  {
+    "name": "folder-named-for-a-project-the-person-never-names",
+    "folder": "/home/dev/work/quillmere-app/docs",
+    "steps": [
+      {
+        "messages": [
+          "Write a SQL query that counts signups per country for the last 30 days, newest first."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "quillmere-app"
+      },
+      {
+        "type": "project",
+        "value": "Quillmere"
+      }
+    ]
+  },
+  {
+    "name": "folder-and-the-name-the-person-says-agree",
+    "folder": "/home/dev/work/tarnovik-portal",
+    "steps": [
+      {
+        "messages": [
+          "We started the Tarnovik Portal rollout this week. The goal is to move every partner onto the new portal by 30 April, and Sales and Support both have owners on it. Can you draft the first-week checklist?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Tarnovik Portal rollout",
+        "details": [
+          "30 April"
+        ]
+      }
+    ]
   }
 ]
