@@ -13,6 +13,13 @@ import type { VaultStatus } from '../src/vault-protocol';
 
 test.skip(process.platform !== 'darwin', 'The encrypted memory backend currently ships on macOS.');
 
+// Playwright input does not reset macOS's idle clock on an unattended runner.
+async function setIdleSeconds(app: ElectronApplication, seconds: number): Promise<void> {
+  await app.evaluate(({ powerMonitor }, value) => {
+    powerMonitor.getSystemIdleTime = () => value;
+  }, seconds);
+}
+
 function listen(
   file: string,
   reply: (line: string) => string | Promise<string>,
@@ -96,6 +103,11 @@ async function exerciseLinks(app: ElectronApplication, page: Page): Promise<void
           return count;
         });
         expect(count).toBe(2);
+      } else {
+        // The second session should also close on the configured idle limit.
+        await setIdleSeconds(app, 10 * 60);
+        await expect(unlock).toBeVisible();
+        await expect(page.locator('#browser-address')).toHaveCount(0);
       }
     }
   } finally {
@@ -157,6 +169,7 @@ async function exerciseClose(mode: 'reopen' | 'quit' | 'failure' | 'links'): Pro
     });
     try {
       const page = await app.firstWindow();
+      await setIdleSeconds(app, 0);
       if (mode === 'links') {
         lock.release();
         await exerciseLinks(app, page);
@@ -302,6 +315,7 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     try {
       const violations = await recordPolicyViolations(app);
       const page = await app.firstWindow();
+      await setIdleSeconds(app, 0);
       const starting = page.getByRole('status', { name: 'Starting Construct…' });
       const unlock = page.locator('#unlock-construct');
       host.announce();

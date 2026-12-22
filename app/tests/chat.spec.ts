@@ -900,8 +900,8 @@ test('screenshots of the list with two conversations that answer, in the light a
   provider,
 }) => {
   provider.scripts = [
-    { chunks: ['Here is what I know so far:\n', 'never'], pauseMs: 0, holdAt: 1, forever: true },
-    { chunks: ['Rust is a good choice for ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+    { chunks: ['Here is what I know so far:\n', 'You write Rust.'], pauseMs: 0, holdAt: 1 },
+    { chunks: ['Rust is a good choice for ', 'a local agent.'], pauseMs: 0, holdAt: 1 },
   ];
   await configure(page, { address: provider.url });
   await ask(page, 'What do you know about me?');
@@ -911,7 +911,12 @@ test('screenshots of the list with two conversations that answer, in the light a
   await expect(assistant(page)).toContainText('Rust is a good choice');
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator('[data-row-status]')).toHaveText(['Answering', 'Answering']);
-  await screenshotBothThemes(page, 'chat-list-two-answering');
+  try {
+    await screenshotBothThemes(page, 'chat-list-two-answering');
+  } finally {
+    provider.release();
+  }
+  await expect(page.locator('[data-row-status]')).toHaveCount(0);
 });
 
 test('screenshots of a conversation in the light and the dark theme', async ({

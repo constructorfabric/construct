@@ -819,8 +819,13 @@ test('the token and the port of the host never reach the window', async ({ sessi
       'getMemoryProfile',
       'getMemoryVersion',
       'matchMemoryNames',
+      'memoryVault',
       'onMemoryCheckProgress',
       'runMemoryCheck',
     ]);
+    // This worker has no vault supervisor. The bridge must expose no connection details.
+    expect(
+      await page.evaluate(() => window.constructAgent.memoryVault({ action: 'status' })),
+    ).toBeNull();
   });
 });
