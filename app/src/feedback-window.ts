@@ -209,6 +209,7 @@ export async function openFeedbackWindow(
   });
   feedbackWindow = window;
   window.setMenuBarVisibility(false);
+  window.setContentSize(FORM_SIZE.width, FORM_SIZE.height);
   lockNavigation(window);
   window.on('closed', () => {
     feedbackWindow = null;
