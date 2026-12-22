@@ -59,7 +59,7 @@ export function FeedbackEditor({
     }
     const measure = (): void => {
       const aspect = source.width / source.height;
-      const width = Math.min(element.clientWidth, element.clientHeight * aspect);
+      const width = Math.min(element.offsetWidth, element.offsetHeight * aspect);
       setFit({ width, height: width / aspect });
     };
     measure();
