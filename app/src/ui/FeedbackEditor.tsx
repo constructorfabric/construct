@@ -59,12 +59,14 @@ export function FeedbackEditor({
     }
     const measure = (): void => {
       const aspect = source.width / source.height;
-      const width = Math.min(element.clientWidth, element.clientHeight * aspect);
+      // Zoom can add scrollbars. Keep 100% tied to the full box so the
+      // scrollbars cannot shrink the reference size while zooming.
+      const width = Math.min(element.offsetWidth, element.offsetHeight * aspect);
       setFit({ width, height: width / aspect });
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(element, { box: 'border-box' });
     return () => {
       observer.disconnect();
     };

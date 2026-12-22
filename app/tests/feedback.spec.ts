@@ -455,6 +455,12 @@ test.describe('send feedback', () => {
       await expect.poll(() => canvasIsDrawn(window)).toBe(true);
       await window.getByRole('button', { name: 'Edit the screenshot' }).first().click();
       const picture = window.getByRole('img', { name: 'The screenshot, to draw on' });
+      // Exercise scrollbars that take up layout space even on Macs with overlay scrollbars.
+      await app.evaluate(async ({ BrowserWindow }) => {
+        const editor = BrowserWindow.getAllWindows().find((w) => w.isModal());
+        if (!editor) throw new Error('missing feedback editor');
+        await editor.webContents.insertCSS('::-webkit-scrollbar { width: 15px; height: 15px; }');
+      });
       const widthOf = async (): Promise<number> => (await picture.boundingBox())?.width ?? 0;
       const scrolled = (): Promise<number[]> =>
         window.evaluate(() => {
@@ -479,6 +485,7 @@ test.describe('send feedback', () => {
       await expect.poll(widthOf).toBeCloseTo(fit * 1.5, 0);
       await window.getByRole('button', { name: 'Zoom in' }).click();
       await expect(window.getByRole('button', { name: '200%' })).toBeVisible();
+      await expect.poll(widthOf).toBeCloseTo(fit * 2, 0);
       // The middle of the picture stays in the middle of the box, so the picture is scrolled.
       const [left, top] = await scrolled();
       expect(left).toBeGreaterThan(0);
