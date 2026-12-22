@@ -437,6 +437,56 @@ fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
 }
 
 #[test]
+fn a_backfill_the_host_stopped_ends_the_wait_and_is_reported_not_raised() {
+    // A made-up records file of one session with two prompts, played as a stored case.
+    let dir = std::env::temp_dir().join(format!("cb-me-stopped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = |text: &str| {
+        format!(
+            r#"{{"kind":"turn","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:01Z","folder":"/f","role":"user","author":"person","text":"{text}"}}"#
+        )
+    };
+    std::fs::write(
+        dir.join("s.jsonl"),
+        format!("{}\n{}\n", line("one"), line("two")),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.json"),
+        r#"[{"name":"stored","folder":"/f","records":{"file":"s.jsonl"},"expect":[{"type":"project","value":"Q"}]}]"#,
+    )
+    .unwrap();
+    let case = local_cases(&dir).unwrap().remove(0);
+    let records = case.records.unwrap();
+    let text = std::fs::read_to_string(&records.file).unwrap();
+    let (lines, id) =
+        construct_agent::memory_check::records_lines(&text, records.user_only).unwrap();
+    assert_eq!((lines.len(), id.as_str()), (2, "s-1"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Still running: no end yet.
+    let running = json!({"state":"running","total":2,"sent":1,"stored":1,"failed":0,"left":1});
+    assert_eq!(backfill_end(&running), None);
+    // Every prompt out and counted: the end, with nothing stopped.
+    let done = json!({"state":"done","total":2,"sent":2,"stored":1,"failed":0,"left":0});
+    let end = backfill_end(&done).unwrap();
+    assert_eq!((end.sent, end.stored, end.stopped), (2, 1, None));
+    // Stopped by the host after prompts failed in a row: an end that keeps the counts and why.
+    let stopped = json!({"error":"the host stored nothing: timeout","failed":4,"left":0,
+        "sent":17,"state":"stopped","stored":3,"total":21});
+    assert_eq!(
+        backfill_end(&stopped),
+        Some(BackfillEnd {
+            total: 21,
+            sent: 17,
+            stored: 3,
+            failed: 4,
+            stopped: Some("the host stored nothing: timeout".into()),
+        })
+    );
+}
+
+#[test]
 fn the_cases_are_well_formed_and_cover_the_first_set() {
     let cases = cases();
     let mut names = BTreeSet::new();
@@ -932,8 +982,10 @@ impl Stand {
     }
 
     /// Puts a stored session where the host keeps its records and has it planned by a backfill, the
-    /// way a person's earlier sessions are. The lines are already past the connector.
-    fn play_records(&self, lines: &[String], session: &str) {
+    /// way a person's earlier sessions are. The lines are already past the connector. A backfill the
+    /// host stopped (it does after a few prompts that fail in a row) ends the wait like a finished
+    /// one: the case is scored with what was stored.
+    fn play_records(&self, lines: &[String], session: &str) -> BackfillEnd {
         let dir = self.root.join("data/construct/records/claude-code");
         std::fs::create_dir_all(&dir).unwrap();
         let name: String = session
@@ -950,22 +1002,21 @@ impl Stand {
         let reply = self.ask(r#"backfill {"days":20000}"#);
         assert!(reply.get("error").is_none(), "{reply}");
         self.wait("the backfill", Duration::from_mins(60), |s| {
-            let backfill = &s["facts"]["backfill"];
-            assert_ne!(backfill["state"], "stopped", "{backfill}");
-            // A backfill whose last prompt failed stays `running` in the host; every prompt is out
-            // of the queue and counted as sent or failed then, which is the end of the run.
-            let counted =
-                backfill["sent"].as_u64().unwrap_or(0) + backfill["failed"].as_u64().unwrap_or(0);
-            backfill["left"] == 0
-                && (backfill["state"] == "done"
-                    || counted >= backfill["total"].as_u64().unwrap_or(0))
+            backfill_end(&s["facts"]["backfill"]).is_some()
         });
         let status = self.status().unwrap();
-        let backfill = &status["facts"]["backfill"];
+        let end = backfill_end(&status["facts"]["backfill"]).expect("the backfill has ended");
         eprintln!(
-            "backfill: total {} sent {} stored {} failed {}",
-            backfill["total"], backfill["sent"], backfill["stored"], backfill["failed"]
+            "backfill: total {} sent {} stored {} failed {}{}",
+            end.total,
+            end.sent,
+            end.stored,
+            end.failed,
+            end.stopped
+                .as_ref()
+                .map_or(String::new(), |why| format!(" stopped: {why}")),
         );
+        end
     }
 
     /// Waits until the host has handled `total` prompts (sent to the planner or failed).
@@ -1089,10 +1140,46 @@ impl Drop for Stand {
     }
 }
 
+/// How a backfill ended, as the host counts it.
+#[derive(Debug, PartialEq)]
+struct BackfillEnd {
+    total: u64,
+    sent: u64,
+    stored: u64,
+    failed: u64,
+    /// Why the host stopped it before the last prompt, when it did.
+    stopped: Option<String>,
+}
+
+/// The end of a backfill from the host's counts, or `None` while it still runs. The host stops a
+/// backfill after prompts that fail one after the other; that is an end too, never a panic: the
+/// case is scored as it stands and the run goes on to the next one.
+fn backfill_end(backfill: &Value) -> Option<BackfillEnd> {
+    let count = |name: &str| backfill[name].as_u64().unwrap_or(0);
+    let end = |stopped| BackfillEnd {
+        total: count("total"),
+        sent: count("sent"),
+        stored: count("stored"),
+        failed: count("failed"),
+        stopped,
+    };
+    if backfill["state"] == "stopped" {
+        let why = backfill["error"].as_str().unwrap_or("no reason given");
+        return Some(end(Some(why.to_owned())));
+    }
+    // A backfill whose last prompt failed stays `running` in the host; every prompt is out of the
+    // queue and counted as sent or failed then, which is the end of the run.
+    let counted = count("sent") + count("failed");
+    (backfill["left"] == 0 && (backfill["state"] == "done" || counted >= count("total")))
+        .then(|| end(None))
+}
+
 /// What a case came to, besides the counts: the calls of the judge that gave no verdict, and for each
 /// entity the case expects whether the memory holds it.
 struct CaseResult {
     no_verdict: usize,
+    /// The backfill of the case's records, when the host stopped it: what it had sent and failed.
+    stopped: Option<String>,
     entities: Vec<(String, String, bool)>,
 }
 
@@ -1131,7 +1218,7 @@ fn final_held(stand: &Stand, scored: &BTreeSet<String>, seeded: &[(String, Strin
 }
 
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn run_case(
     case: &Case,
     eval: &Eval,
@@ -1142,6 +1229,7 @@ fn run_case(
     planner_tokens: &Tokens,
 ) -> CaseResult {
     let mut no_verdict = 0;
+    let mut stopped = None;
     let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
     let _agent = stand.start(eval, relay_url);
@@ -1151,7 +1239,19 @@ fn run_case(
         let text = std::fs::read_to_string(&records.file).unwrap();
         let (lines, id) =
             construct_agent::memory_check::records_lines(&text, records.user_only).unwrap();
-        stand.play_records(&lines, &id);
+        let end = stand.play_records(&lines, &id);
+        if let Some(why) = &end.stopped {
+            stopped = Some(format!(
+                "{}: backfill stopped with {} of {} prompts sent and {} failed ({why})",
+                case.name, end.sent, end.total, end.failed
+            ));
+            writeln!(
+                report,
+                "NOT STORED {}",
+                stopped.as_deref().unwrap_or_default()
+            )
+            .unwrap();
+        }
         for h in stand.memory().iter().filter(|h| scored.contains(&h.kind)) {
             writeln!(report, "SHOWN {}: {} {:?}", case.name, h.kind, h.value).unwrap();
         }
@@ -1234,6 +1334,7 @@ fn run_case(
         .collect();
     CaseResult {
         no_verdict,
+        stopped,
         entities,
     }
 }
@@ -1280,6 +1381,7 @@ fn the_memory_meets_the_level_of_each_type() {
     let mut by_way: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();
     let mut no_verdict = 0;
+    let mut stopped: Vec<String> = Vec::new();
     let progress_path = std::env::var(PROGRESS).ok();
     let mut finished: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(path) = &progress_path {
@@ -1333,6 +1435,8 @@ fn the_memory_meets_the_level_of_each_type() {
                 &planner_tokens,
             );
             no_verdict += result.no_verdict;
+            let case_stopped = result.stopped.is_some();
+            stopped.extend(result.stopped.clone());
             for (kind, value, right) in &result.entities {
                 if let Some(ways) = labelled.ways.get(&(kind.clone(), value.clone())) {
                     // The way that makes the entity interesting counts; an entity only named plainly is `named`.
@@ -1348,7 +1452,8 @@ fn the_memory_meets_the_level_of_each_type() {
                     hits.push((way.to_owned(), *right));
                 }
             }
-            if let Some(path) = &progress_path {
+            // A case whose backfill was stopped is not kept: a run that resumes plays it again.
+            if let Some(path) = progress_path.as_ref().filter(|_| !case_stopped) {
                 let diff = |after: [u64; 4], before: [u64; 4]| -> Vec<u64> {
                     (0..4).map(|i| after[i] - before[i]).collect()
                 };
@@ -1445,6 +1550,15 @@ fn the_memory_meets_the_level_of_each_type() {
         "no verdict (a judge call that failed or could not be read; never a pass): {no_verdict}"
     )
     .unwrap();
+    writeln!(
+        report,
+        "backfills the host stopped (the case is scored as stored; never a pass): {}",
+        stopped.len()
+    )
+    .unwrap();
+    for line in &stopped {
+        writeln!(report, "  {line}").unwrap();
+    }
     let (pc, pp, pa) = planner_tokens.get();
     let (jc, jp, ja) = judge_tokens.get();
     writeln!(
@@ -1483,5 +1597,10 @@ fn the_memory_meets_the_level_of_each_type() {
     assert!(
         no_verdict == 0,
         "{no_verdict} answers of the judge could not be read\n{report}"
+    );
+    assert!(
+        stopped.is_empty(),
+        "{} backfills were stopped by the host; the cases are scored as they stand\n{report}",
+        stopped.len()
     );
 }
