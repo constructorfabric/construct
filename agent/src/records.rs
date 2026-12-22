@@ -31,6 +31,9 @@ pub(crate) const SCREENSHOT_SOURCE: &str = "screenshots";
 /// The folder of the looks at the screen (the time and the chat each showed), which are not
 /// session records either.
 pub(crate) const LOOK_SOURCE: &str = "looks";
+/// The folder of the ledger of the screen text records sent to the host, which are not session
+/// records either.
+pub(crate) const SENT_SOURCE: &str = "screen-records-sent";
 
 /// `$XDG_DATA_HOME/construct` (default `~/.local/share/construct`), the same root as the
 /// agent's database.
@@ -387,8 +390,8 @@ impl FileSink {
         read_records(&self.session_path(tool, session))
     }
 
-    /// Every session file of every source except the screen, screenshot, look and window-text
-    /// folders, in no particular order. The window texts are left out because no reader of this
+    /// Every session file of every source except the screen, screenshot, look, window-text and
+    /// sent-record folders, in no particular order. The window texts are left out because no reader of this
     /// list has a use for them and a day of them is large. A reader of the texts names the source,
     /// as for any other: [`FileSink::list_sessions`] and [`FileSink::read_session`].
     ///
@@ -403,13 +406,14 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples, the times of the screenshots, the looks and the window texts
-            // are not records of conversations.
+            // The screen samples, the times of the screenshots, the looks, the window texts and
+            // the ledger of the sent records are not records of conversations.
             if source.is_dir()
                 && source.file_name().is_none_or(|n| {
                     n != SCREEN_SOURCE
                         && n != SCREENSHOT_SOURCE
                         && n != LOOK_SOURCE
+                        && n != SENT_SOURCE
                         && n != connectors::SCREEN_TEXT
                 })
             {
@@ -600,7 +604,7 @@ fn tool_key(record: &Record, call_id: &str) -> u64 {
 }
 
 /// The `.jsonl` files of a directory; none when the directory is not there.
-fn jsonl_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn jsonl_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
