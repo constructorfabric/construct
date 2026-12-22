@@ -1456,7 +1456,7 @@ async fn the_same_request_read_in_two_windows_is_one_suggestion_seen_in_both() {
 async fn the_windows_of_the_app_itself_and_a_source_that_is_off_are_not_offered() {
     let rig = Rig::new();
     rig.suggest
-        .offer_window(&window("Construct Browser", "Suggestions", 1, ASK));
+        .offer_window(&window("Construct", "Suggestions", 1, ASK));
     assert_eq!(rig.suggest.pass().await, Outcome::default());
     rig.windows_on();
     rig.suggest
@@ -2617,7 +2617,7 @@ async fn a_request_typed_in_a_session_is_left_to_the_finder_by_a_mark() {
     rig.suggest
         .offer_window(&presence("Terminal", "claude - api", 1));
     rig.suggest
-        .offer_window(&presence("Construct Browser", "Suggestions", 0));
+        .offer_window(&presence("Construct", "Suggestions", 0));
     assert_eq!(rig.suggest.pass().await.released, 0);
     assert_eq!(rig.suggest.store().held_ones().len(), 1);
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -2763,7 +2763,7 @@ async fn a_window_of_the_app_itself_gives_a_mark_and_no_text() {
     // The Suggestions page is opened: its text is read by the screen reader but never taken.
     let secret = "the text of the page of this app";
     rig.suggest
-        .offer_window(&window("Construct Browser", "Suggestions", 1, secret));
+        .offer_window(&window("Construct", "Suggestions", 1, secret));
     let open = rig.suggest.store().open_ones();
     assert_eq!((open.len(), open[0].id.as_str()), (1, id.as_str()));
     let outcome = rig.suggest.pass().await;
@@ -2772,14 +2772,14 @@ async fn a_window_of_the_app_itself_gives_a_mark_and_no_text() {
     assert!(!rig.suggest.status().to_string().contains(secret));
     // Nothing of it is asked later either.
     rig.suggest
-        .offer_window(&window("Construct Browser", "Suggestions", 0, secret));
+        .offer_window(&window("Construct", "Suggestions", 0, secret));
     rig.fake.says(&json!({}));
     rig.suggest.pass().await;
     assert_eq!(rig.fake.calls(), calls);
     // With the window texts off it is no mark.
     let rig = Rig::new();
     rig.suggest
-        .offer_window(&window("Construct Browser", "Suggestions", 0, secret));
+        .offer_window(&window("Construct", "Suggestions", 0, secret));
     assert_eq!(rig.suggest.pass().await.released, 0);
 }
 

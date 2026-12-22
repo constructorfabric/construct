@@ -469,7 +469,7 @@ fn a_private_tab_is_never_gathered_or_sent() {
 #[test]
 fn the_apps_own_windows_and_windows_without_an_application_are_not_sent() {
     let rig = Rig::new();
-    rig.read("Construct Browser", "Suggestions", "a suggestion");
+    rig.read("Construct", "Suggestions", "a suggestion");
     rig.read("", "", "a window of nobody");
     rig.read("Notes", "Plan", "");
     rig.pass(WAIT);

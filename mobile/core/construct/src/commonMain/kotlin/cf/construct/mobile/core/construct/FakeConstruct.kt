@@ -332,7 +332,7 @@ class FakeConstruct(
                     "project",
                     "project",
                     buildJsonObject {
-                        put("name", "Construct Browser onboarding")
+                        put("name", "Construct onboarding")
                         put("status", "active")
                     },
                     "2026-01-01T08:01:00Z",

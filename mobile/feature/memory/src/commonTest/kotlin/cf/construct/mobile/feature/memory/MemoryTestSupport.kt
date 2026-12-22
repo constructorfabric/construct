@@ -103,7 +103,7 @@ abstract class MemoryTestBase {
     val profile =
         listOf(
             thing("p1", "project", "Glasshouse beta", status = "Active"),
-            thing("p2", "project", "Construct Browser onboarding", status = "Active"),
+            thing("p2", "project", "Construct onboarding", status = "Active"),
             thing("p3", "project", "Q1 roadmap", status = "Planning"),
             thing("c1", "person", "Priya Shah"),
             thing("s1", "person", "Sam", space = "personal"),

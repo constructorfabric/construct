@@ -10,7 +10,7 @@ final class ComputerPageTests: ComputerTestCase {
         app.launch()
 
         app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(button(startingWith: "Construct Browser onboarding").waitForExistence(timeout: 10))
+        XCTAssertTrue(button(startingWith: "Construct onboarding").waitForExistence(timeout: 10))
         app.tabBars.buttons["Chat"].tap()
         openChatHistory()
         XCTAssertTrue(chat("Plan my week").waitForExistence(timeout: 10))
@@ -34,7 +34,7 @@ final class ComputerPageTests: ComputerTestCase {
         app.navigationBars["Status"].buttons.firstMatch.tap()
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
         app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(button(startingWith: "Construct Browser onboarding").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(button(startingWith: "Construct onboarding").waitForNonExistence(timeout: 10))
         app.tabBars.buttons["Chat"].tap()
         openChatHistory()
         XCTAssertTrue(app.staticTexts["No chats yet"].waitForExistence(timeout: 10))
