@@ -57,8 +57,14 @@ describe('createFeedbackHandler', () => {
 
   it('posts the text, the like, the full name and the source', async () => {
     const { address, bodies } = await serve(201);
-    const send = createFeedbackHandler({ address, readName: () => 'Ada Lovelace' });
-    expect(await send({ text: 'Nice', liked: true, screenshot: null })).toEqual({ ok: true });
+    const send = createFeedbackHandler({
+      address,
+      readName: () => 'Ada Lovelace',
+      context: () => null,
+    });
+    expect(await send({ text: 'Nice', liked: true, screenshot: null, email: null })).toEqual({
+      ok: true,
+    });
     expect(bodies).toEqual([
       {
         url: '/feedback/v1/feedback',
@@ -69,10 +75,11 @@ describe('createFeedbackHandler', () => {
 
   it('posts the screenshot when there is one', async () => {
     const { address, bodies } = await serve(201);
-    await createFeedbackHandler({ address, readName: () => '' })({
+    await createFeedbackHandler({ address, readName: () => '', context: () => null })({
       text: 'Look',
       liked: null,
       screenshot: 'iVBORw0KGgo=',
+      email: null,
     });
     expect(bodies).toEqual([
       {
@@ -84,36 +91,75 @@ describe('createFeedbackHandler', () => {
 
   it('leaves out the like and the name when there are none', async () => {
     const { address, bodies } = await serve(201);
-    await createFeedbackHandler({ address, readName: () => '' })({
+    await createFeedbackHandler({ address, readName: () => '', context: () => null })({
       text: 'Hm',
       liked: null,
       screenshot: null,
+      email: null,
     });
     expect(bodies).toEqual([
       { url: '/feedback/v1/feedback', body: { text: 'Hm', source: 'computer' } },
     ]);
   });
 
+  it('posts a like or a dislike without a text, as an empty text', async () => {
+    const { address, bodies } = await serve(201);
+    const send = createFeedbackHandler({ address, readName: () => '', context: () => null });
+    expect(await send({ text: '  ', liked: false, screenshot: null, email: null })).toEqual({
+      ok: true,
+    });
+    expect(bodies).toEqual([
+      { url: '/feedback/v1/feedback', body: { text: '', liked: false, source: 'computer' } },
+    ]);
+  });
+
+  it('posts the email when the person may be contacted, and the app, the system and the page', async () => {
+    const { address, bodies } = await serve(201);
+    await createFeedbackHandler({
+      address,
+      readName: () => '',
+      context: () => ({ appVersion: '0.1.1', system: 'macOS 15.2', page: 'Settings' }),
+    })({ text: 'Hi', liked: null, screenshot: null, email: ' ada@example.com ' });
+    expect(bodies).toEqual([
+      {
+        url: '/feedback/v1/feedback',
+        body: {
+          text: 'Hi',
+          email: 'ada@example.com',
+          app_version: '0.1.1',
+          system: 'macOS 15.2',
+          page: 'Settings',
+          source: 'computer',
+        },
+      },
+    ]);
+  });
+
   it.each([
-    ['an empty text', { text: '  ', liked: null, screenshot: null }],
-    ['a text that is no string', { text: 1, liked: null, screenshot: null }],
-    ['a screenshot that is no string', { text: 'a', liked: null, screenshot: 1 }],
+    ['an empty text', { text: '  ', liked: null, screenshot: null, email: null }],
+    ['a text that is no string', { text: 1, liked: null, screenshot: null, email: null }],
+    ['a screenshot that is no string', { text: 'a', liked: null, screenshot: 1, email: null }],
+    ['an email that is no address', { text: 'a', liked: null, screenshot: null, email: 'ada' }],
     ['null', null],
     ['a string', 'x'],
   ])('refuses %s without posting', async (_name, input) => {
     const { address, bodies } = await serve(201);
-    const send = createFeedbackHandler({ address, readName: () => '' });
-    expect(await send(input)).toEqual({ ok: false, error: 'Write a few words first.' });
+    const send = createFeedbackHandler({ address, readName: () => '', context: () => null });
+    expect(await send(input)).toEqual({
+      ok: false,
+      error: 'Write a few words, or pick Like or Dislike, first.',
+    });
     expect(bodies).toEqual([]);
   });
 
   it('says the status when the service refuses', async () => {
     const { address } = await serve(400);
     expect(
-      await createFeedbackHandler({ address, readName: () => '' })({
+      await createFeedbackHandler({ address, readName: () => '', context: () => null })({
         text: 'a',
         liked: null,
         screenshot: null,
+        email: null,
       }),
     ).toEqual({
       ok: false,
@@ -125,10 +171,11 @@ describe('createFeedbackHandler', () => {
     const { address } = await serve(201);
     await new Promise<void>((resolve) => server?.close(() => resolve()));
     expect(
-      await createFeedbackHandler({ address, readName: () => '' })({
+      await createFeedbackHandler({ address, readName: () => '', context: () => null })({
         text: 'a',
         liked: null,
         screenshot: null,
+        email: null,
       }),
     ).toEqual({
       ok: false,

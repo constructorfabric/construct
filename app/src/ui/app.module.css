@@ -2779,44 +2779,203 @@
   color: var(--foreground);
 }
 
-.feedbackRating {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.feedbackRating button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.feedbackRating svg,
-.feedbackPicture svg {
+.feedback svg,
+.feedbackEditor svg {
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
   flex: none;
 }
 
-.feedbackPicture {
+.feedbackRating {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.feedbackRatingButtons {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.feedbackMuted {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line-height);
+}
+
+/* The screenshot's row: a thumbnail to edit, what it is, Edit and Delete. */
+.feedbackShot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.feedbackShotOff {
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+
+.feedbackShotThumb {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.feedbackShotThumb:focus-visible {
+  outline: var(--border-width-focus) solid var(--ring);
+  outline-offset: 2px;
+}
+
+.feedbackShotThumb canvas {
+  display: block;
+  width: 7rem;
+  max-height: 4.5rem;
+  object-fit: contain;
+  object-position: left center;
+  border: var(--border-width) solid var(--border);
+}
+
+.feedbackShotText {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.feedbackShotActions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+
+.feedbackContact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.feedbackCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.feedbackEmail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-inline-start: 1.75rem;
+  max-width: 20rem;
+}
+
+.feedbackError {
+  margin: 0;
+  color: var(--destructive);
+  font-size: var(--text-meta-size);
+}
+
+.feedbackAlso {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
   margin: 0;
-  flex: 0 1 auto;
-  min-height: 160px;
 }
 
-.feedbackPicture[hidden] {
-  display: none;
+.feedbackDone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-6);
+  text-align: center;
 }
 
-.feedbackPicture canvas {
-  flex: 0 1 auto;
+.feedbackDone > svg {
+  width: var(--icon-size-lg);
+  height: var(--icon-size-lg);
+  color: var(--primary);
+}
+
+/* The screenshot editor: a bar on top, the picture to draw on, the tools and Cancel / Done. */
+.feedbackEditor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  height: 100vh;
+  box-sizing: border-box;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.feedbackEditorBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.feedbackEditorBar h1 {
+  margin: 0 auto 0 0;
+}
+
+/* The picture scrolls when zoomed past the box; `margin: auto` centres it only while it fits. */
+.feedbackEditorCanvas {
+  display: flex;
+  flex: 1;
   min-height: 0;
-  max-width: 100%;
-  object-fit: contain;
-  object-position: left top;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.feedbackEditorCanvas canvas {
+  flex: none;
+  margin: auto;
+  box-sizing: border-box;
+  border: var(--border-width) solid var(--border);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.feedbackZoom {
+  display: inline-flex;
+  align-items: center;
+}
+
+.feedbackZoomLabel {
+  min-width: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.feedbackEditorSeparator {
+  width: var(--border-width);
+  height: 1.25rem;
+  background: var(--border);
+  margin-inline: var(--space-1);
+}
+
+.feedbackEditorCanvas[data-tool='crop'] canvas {
+  cursor: move;
+}
+
+.feedbackEditorFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.feedbackTools {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-inline-end: auto;
 }

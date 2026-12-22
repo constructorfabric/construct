@@ -140,14 +140,21 @@ import type {
 } from './memory-protocol';
 import {
   FEEDBACK_CLOSE_CHANNEL,
-  FEEDBACK_MARKED_UP_CHANNEL,
-  FEEDBACK_MARKUP_CHANNEL,
-  FEEDBACK_MARKUP_END_CHANNEL,
+  FEEDBACK_CONTEXT_CHANNEL,
+  FEEDBACK_DRAFT_CHANNEL,
+  FEEDBACK_DRAFT_SAVE_CHANNEL,
   FEEDBACK_OPEN_CHANNEL,
+  FEEDBACK_PAGE_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
+  FEEDBACK_SIZE_CHANNEL,
 } from './feedback-protocol';
-import type { FeedbackPicture, FeedbackResult } from './feedback-protocol';
+import type {
+  FeedbackContext,
+  FeedbackDraft,
+  FeedbackPicture,
+  FeedbackResult,
+} from './feedback-protocol';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import type { AgentStatus, ConstructAgentApi } from './agent-status';
 import {
@@ -186,18 +193,15 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(FEEDBACK_SEND_CHANNEL, input) as Promise<FeedbackResult>,
   getFeedbackPicture: () =>
     ipcRenderer.invoke(FEEDBACK_PICTURE_CHANNEL) as Promise<FeedbackPicture | null>,
+  getFeedbackContext: () =>
+    ipcRenderer.invoke(FEEDBACK_CONTEXT_CHANNEL) as Promise<FeedbackContext | null>,
+  getFeedbackDraft: () =>
+    ipcRenderer.invoke(FEEDBACK_DRAFT_CHANNEL) as Promise<FeedbackDraft | null>,
+  saveFeedbackDraft: (draft) =>
+    ipcRenderer.invoke(FEEDBACK_DRAFT_SAVE_CHANNEL, draft) as Promise<void>,
+  sizeFeedback: (layout) => ipcRenderer.invoke(FEEDBACK_SIZE_CHANNEL, layout) as Promise<void>,
   closeFeedback: () => ipcRenderer.invoke(FEEDBACK_CLOSE_CHANNEL) as Promise<void>,
-  markUpFeedbackPicture: (png) => ipcRenderer.invoke(FEEDBACK_MARKUP_CHANNEL, png) as Promise<void>,
-  endFeedbackMarkUp: () => ipcRenderer.invoke(FEEDBACK_MARKUP_END_CHANNEL) as Promise<void>,
-  onFeedbackPictureMarkedUp: (listener) => {
-    const handler = (_event: IpcRendererEvent, png: string): void => {
-      listener(png);
-    };
-    ipcRenderer.on(FEEDBACK_MARKED_UP_CHANNEL, handler);
-    return () => {
-      ipcRenderer.removeListener(FEEDBACK_MARKED_UP_CHANNEL, handler);
-    };
-  },
+  setFeedbackPage: (page) => ipcRenderer.invoke(FEEDBACK_PAGE_CHANNEL, page) as Promise<void>,
   getStatus: () => ipcRenderer.invoke(STATUS_CHANNEL) as Promise<AgentStatus>,
   getNeedsMove: () => ipcRenderer.invoke(NEEDS_MOVE_CHANNEL) as Promise<boolean>,
   getUserName: () => ipcRenderer.invoke(USER_NAME_CHANNEL) as Promise<string>,

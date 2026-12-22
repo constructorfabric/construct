@@ -54,7 +54,8 @@ pub struct FeedbackError;
 #[derive(Debug)]
 #[toolkit_macros::api_dto(request)]
 pub struct SendFeedbackRequest {
-    /// What the person wrote; not empty.
+    /// What the person wrote; may be empty or absent only when `liked` is set.
+    #[serde(default)]
     pub text: String,
     /// `true` for a like, `false` for a dislike; absent or `null` for neither.
     #[serde(default)]
@@ -212,9 +213,18 @@ fn validate(request: SendFeedbackRequest) -> Result<NewFeedback, CanonicalError>
         system,
         page,
     } = request;
-    if text.trim().is_empty() {
-        return Err(invalid("text", "the text must not be empty"));
-    }
+    // A like or a dislike is feedback on its own; without one, the text is all there is.
+    let text = if text.trim().is_empty() {
+        if liked.is_none() {
+            return Err(invalid(
+                "text",
+                "the text must not be empty without a like or a dislike",
+            ));
+        }
+        String::new()
+    } else {
+        text
+    };
     if has_nul(&text) {
         return Err(invalid("text", "the text must not contain U+0000"));
     }
