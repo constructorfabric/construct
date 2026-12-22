@@ -365,6 +365,9 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
         expect(reads.some((line) => line.startsWith('dashboard-setup-start'))).toBe(false);
         await page.locator('#onboarding-skip-read').click();
         await expect(page.locator('#memory-cards')).toContainText('Q1 roadmap');
+        await expect(
+          page.locator('#sidebar').getByText('Construct', { exact: true }),
+        ).toBeVisible();
         expect(calls.filter((line) => line !== 'memory-lock-status')).toEqual([
           'memory-privacy {"enabled":false,"minutes":10}',
           'memory-unlock',

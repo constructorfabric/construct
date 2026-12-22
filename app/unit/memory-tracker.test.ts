@@ -191,10 +191,7 @@ describe('the names the agent matches', () => {
   const profile: ProfileCategory[] = [
     {
       entity_kind: 'project',
-      facts: [
-        node('p1', 'project', 'Construct Browser onboarding'),
-        node('p2', 'project', 'Billing'),
-      ],
+      facts: [node('p1', 'project', 'Construct onboarding'), node('p2', 'project', 'Billing')],
     },
   ];
 
@@ -204,7 +201,7 @@ describe('the names the agent matches', () => {
         {
           kind: 'project',
           names: ['construct'],
-          candidates: [{ id: 'p1', name: 'Construct Browser onboarding', summary: '' }],
+          candidates: [{ id: 'p1', name: 'Construct onboarding', summary: '' }],
         },
       ],
     });

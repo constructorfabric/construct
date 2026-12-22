@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 // What macOS needs from the packaged app before it lets the agent read the front window and the browser tabs.
 
 /** The identity of the agent in the system's privacy lists, the same as its LaunchAgent label. */
@@ -12,15 +14,18 @@ export const agentRequirement = `designated => identifier "${agentIdentifier}"`;
 /** The identity of the app in the system's lists: the bundle identifier, and the owner of its keychain entry. */
 export const appIdentifier = 'cf.construct.browser';
 
-/** The name of the app's bundle, which the packager makes from `productName`. */
-export const appBundleName = 'Construct Browser.app';
+/** The packager also uses the executable name as the macOS display name. */
+export const appExecutableName = 'Construct';
+export const appBundleName = `${appExecutableName}.app`;
 
-/** The name of the app's main program in `Contents/MacOS`, which the packager takes from `executableName`. */
-export const appExecutableName = 'construct-browser';
+/** The Touch ID helper shares the app's display name but has its own signing identity. */
+export function isMemoryHelper(bundle: string): boolean {
+  return path.normalize(bundle).endsWith(path.join('Contents', 'Resources', appBundleName));
+}
 
 /**
  * How macOS recognises the app. An ad hoc signature without it holds the hash of that one build, and the keychain
- * entry "Construct Browser Safe Storage", which the app creates for its own data, then asks for the login
+ * entry "Construct Safe Storage", which the app creates for its own data, then asks for the login
  * password again after every update: the entry trusts the app by this requirement.
  */
 export const appRequirement = `designated => identifier "${appIdentifier}"`;
@@ -33,7 +38,7 @@ export const appRequirement = `designated => identifier "${appIdentifier}"`;
  */
 export const macInfoPlist = {
   NSAppleEventsUsageDescription:
-    'Construct Browser reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
+    'Construct reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
   CFBundleURLTypes: [
     {
       CFBundleURLName: 'Web address',

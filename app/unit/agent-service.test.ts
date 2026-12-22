@@ -36,10 +36,9 @@ describe('agentBinaryPath', () => {
 });
 
 const translocated =
-  '/private/var/folders/ab/xyz/T/AppTranslocation/1F2E-uuid/d/Construct Browser.app/Contents/Resources/construct-agent';
-const mounted =
-  '/Volumes/Construct Browser/Construct Browser.app/Contents/Resources/construct-agent';
-const installed = '/Applications/Construct Browser.app/Contents/Resources/construct-agent';
+  '/private/var/folders/ab/xyz/T/AppTranslocation/1F2E-uuid/d/Construct.app/Contents/Resources/construct-agent';
+const mounted = '/Volumes/Construct/Construct.app/Contents/Resources/construct-agent';
+const installed = '/Applications/Construct.app/Contents/Resources/construct-agent';
 
 describe('isTransientAppPath', () => {
   it.each([
@@ -48,17 +47,17 @@ describe('isTransientAppPath', () => {
     ['the Applications folder', installed, false],
     [
       'an Applications folder nested deeper on a disk image',
-      '/Volumes/Construct Browser/Sub/Applications/Construct Browser.app/Contents/Resources/construct-agent',
+      '/Volumes/Construct/Sub/Applications/Construct.app/Contents/Resources/construct-agent',
       true,
     ],
     [
       'an Applications folder on a second disk',
-      '/Volumes/Data/Applications/Construct Browser.app/Contents/Resources/construct-agent',
+      '/Volumes/Data/Applications/Construct.app/Contents/Resources/construct-agent',
       false,
     ],
     [
       'a Downloads folder',
-      '/Users/a/Downloads/Construct Browser.app/Contents/Resources/construct-agent',
+      '/Users/a/Downloads/Construct.app/Contents/Resources/construct-agent',
       false,
     ],
   ])('on macOS, %s: %s', (_name, binary, expected) => {

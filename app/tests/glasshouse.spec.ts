@@ -72,7 +72,7 @@ test('every request of the page, and of what it opens, names Construct and keeps
     expect(hit.userAgent, hit.path).toContain(`Construct/${version}`);
     expect(hit.userAgent, hit.path).toMatch(/Chrome\/\d+/);
     expect(hit.userAgent, hit.path).not.toContain('Electron/');
-    expect(hit.userAgent, hit.path).not.toContain('ConstructBrowser/');
+    expect(hit.userAgent.match(/Construct\//g), hit.path).toHaveLength(1);
   }
   // The page's own scripts and its worker read the same name.
   const seen = await inPage(

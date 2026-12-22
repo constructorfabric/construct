@@ -70,7 +70,7 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(page.getByRole('searchbox')).toHaveCount(0);
     await expect(page.getByText('What Construct has learned')).toHaveCount(0);
 
-    const onboarding = card(page, 'Construct Browser onboarding');
+    const onboarding = card(page, 'Construct onboarding');
     await expect(onboarding).toContainText('First-run chat that connects tools');
     // Tags; a card has one field, the last finished step, and no long lists.
     await expect(onboarding.getByText('Active', { exact: true })).toBeVisible();
@@ -126,7 +126,7 @@ test('the cards of one row of Projects are as tall as the tallest, and what each
     });
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1400);
     await tab(page, /^Projects/).click();
-    const names = ['Construct Browser onboarding', 'Atlas rollout', 'Q1 roadmap'];
+    const names = ['Construct onboarding', 'Atlas rollout', 'Q1 roadmap'];
     for (const name of names) {
       await expect(card(page, name)).toBeVisible();
     }
@@ -152,7 +152,7 @@ test('the cards of one row of Projects are as tall as the tallest, and what each
     // under its box or not, and a card that has no people ends a person's height under its box,
     // not a gap that reaches to the top of the card.
     const atlas = row.find((one) => one.name === 'Atlas rollout');
-    const onboarding = row.find((one) => one.name === 'Construct Browser onboarding');
+    const onboarding = row.find((one) => one.name === 'Construct onboarding');
     expect(atlas?.last, 'the last step of Atlas').not.toBeNull();
     expect(onboarding?.last, 'the last step of onboarding').not.toBeNull();
     expect(atlas?.last?.y).toBeCloseTo(onboarding?.last?.y ?? 0, 0);
@@ -213,7 +213,7 @@ test('a card shows at once from the profile read, and its people follow from one
     host.announce();
     await openMemory(page).click();
     await closeChat(page);
-    const onboarding = card(page, 'Construct Browser onboarding');
+    const onboarding = card(page, 'Construct onboarding');
     await expect(onboarding).toContainText('1 overdue');
     await expect(onboarding.getByLabel(/^People:/)).toHaveCount(0);
     await expect.poll(() => host.nodeReads.length).toBe(3);
@@ -258,8 +258,8 @@ test('the project page has the sections and shows Priya Shah and her promise', a
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await card(page, 'Construct Browser onboarding')
-      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+    await card(page, 'Construct onboarding')
+      .getByRole('button', { name: 'Construct onboarding', exact: true })
       .click();
     const thing = page.locator('#memory-thing');
     await expect(back(page)).toBeVisible();
@@ -269,7 +269,7 @@ test('the project page has the sections and shows Priya Shah and her promise', a
     // header, and the page's cards follow it.
     const header = thingHeader(page);
     await expect(
-      header.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+      header.getByRole('heading', { name: 'Construct onboarding', level: 1 }),
     ).toBeVisible();
     const meta = header.locator('#memory-thing-meta');
     await expect(meta).toContainText('Project');
@@ -316,9 +316,7 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       'text-decoration-line',
       'line-through',
     );
-    await expect(
-      thing.getByRole('button', { name: 'Construct Browser', exact: true }),
-    ).toBeVisible();
+    await expect(thing.getByRole('button', { name: 'Construct', exact: true })).toBeVisible();
     await screenshotBothThemes(page, 'memory-project');
   });
 });
@@ -331,8 +329,8 @@ test('Forget is at the end of the header: beside the title where the page is wid
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await card(page, 'Construct Browser onboarding')
-      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+    await card(page, 'Construct onboarding')
+      .getByRole('button', { name: 'Construct onboarding', exact: true })
       .click();
     const header = thingHeader(page);
     const box = async (locator: Locator) => {
@@ -372,8 +370,8 @@ test('a linked thing opens its own page and Back returns, step by step', async (
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await card(page, 'Construct Browser onboarding')
-      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+    await card(page, 'Construct onboarding')
+      .getByRole('button', { name: 'Construct onboarding', exact: true })
       .click();
     await page.locator('#memory-thing').getByRole('button', { name: 'Priya Shah' }).click();
     const thing = page.locator('#memory-thing');
@@ -386,13 +384,13 @@ test('a linked thing opens its own page and Back returns, step by step', async (
     await expect(thing).toContainText('Design');
     await expect(thing).toContainText('Works on');
     // Her page lists the project as related, and what she was learned from.
-    await expect(thing.getByRole('button', { name: 'Construct Browser onboarding' })).toBeVisible();
+    await expect(thing.getByRole('button', { name: 'Construct onboarding' })).toBeVisible();
     await expect(thing).toContainText('the chat');
     await screenshotBothThemes(page, 'memory-colleague');
 
     await back(page).click();
     await expect(
-      thingHeader(page).getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+      thingHeader(page).getByRole('heading', { name: 'Construct onboarding', level: 1 }),
     ).toBeVisible();
     await back(page).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
@@ -433,13 +431,13 @@ test('Forget asks first, Cancel keeps the project, and Yes forgets it with what 
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await card(page, 'Construct Browser onboarding')
-      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+    await card(page, 'Construct onboarding')
+      .getByRole('button', { name: 'Construct onboarding', exact: true })
       .click();
-    const forget = page.getByRole('button', { name: 'Forget Construct Browser onboarding' });
+    const forget = page.getByRole('button', { name: 'Forget Construct onboarding' });
     await forget.click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('Forget Construct Browser onboarding?');
+    await expect(dialog).toContainText('Forget Construct onboarding?');
     await expect(dialog).toContainText('The things it is linked to stay');
     await screenshotBothThemes(page, 'memory-forget-confirm');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -450,15 +448,15 @@ test('Forget asks first, Cancel keeps the project, and Yes forgets it with what 
     await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, forget' }).click();
     // Back on the list, with what was done said.
     await expect(page.locator('#memory-delete-done')).toContainText(
-      'Construct Browser onboarding is forgotten',
+      'Construct onboarding is forgotten',
     );
     expect(host.deletes).toEqual([project]);
-    await expect(page.locator('#memory-cards')).not.toContainText('Construct Browser onboarding');
+    await expect(page.locator('#memory-cards')).not.toContainText('Construct onboarding');
     await expect(tab(page, /^Projects/)).toContainText('1');
     await tab(page, /^Colleagues/).click();
     await expect(card(page, 'Priya Shah')).toBeVisible();
     await card(page, 'Priya Shah').getByRole('button', { name: 'Priya Shah', exact: true }).click();
-    await expect(page.locator('#memory-thing')).not.toContainText('Construct Browser onboarding');
+    await expect(page.locator('#memory-thing')).not.toContainText('Construct onboarding');
     await expect(page.locator('#memory-thing')).toContainText('Design');
   });
 });

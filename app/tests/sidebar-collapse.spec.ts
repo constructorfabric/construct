@@ -12,7 +12,7 @@ test('the sidebar collapses to a rail of icons on every page, and expands again'
   page,
 }) => {
   const toggle = page.locator('#sidebar-toggle');
-  const brand = page.locator('#sidebar').getByText('Construct Browser', { exact: true });
+  const brand = page.locator('#sidebar').getByText('Construct', { exact: true });
   const logo = page.locator('#sidebar img');
   // The app starts on the Browser page with the sidebar as a rail; New chat leaves it open.
   await expect(toggle).toHaveAccessibleName('Expand sidebar');

@@ -15,6 +15,7 @@ import {
   appRequirement,
   entitlementsFile,
   macInfoPlist,
+  isMemoryHelper,
 } from './mac-bundle.mjs';
 import {
   isMainExecutable,
@@ -73,7 +74,7 @@ const developerIdSign: OsxSignOptions = {
 // validation of that needs a Team ID, which an ad hoc signature lacks, so dyld would refuse Electron Framework.
 // A Developer ID has a Team ID, so the signed build has the hardened runtime.
 // The agent and the app get a requirement each, naming their identifier: without it a grant holds for one build
-// only (Accessibility and Automation for the agent, the keychain entry "Construct Browser Safe Storage" for the
+// only (Accessibility and Automation for the agent, the keychain entry "Construct Safe Storage" for the
 // app). A Developer ID signature needs none, as its requirement names the team.
 const fixedRequirement = (file: string) => {
   switch (path.basename(file)) {
@@ -82,12 +83,12 @@ const fixedRequirement = (file: string) => {
         requirements: `=${agentRequirement}`,
         additionalArguments: ['--identifier', agentIdentifier],
       };
-    case 'Construct.app':
-      return {
-        requirements: '=designated => identifier "cf.construct.memory"',
-        additionalArguments: ['--identifier', 'cf.construct.memory'],
-      };
     case appBundleName:
+      if (isMemoryHelper(file))
+        return {
+          requirements: '=designated => identifier "cf.construct.memory"',
+          additionalArguments: ['--identifier', 'cf.construct.memory'],
+        };
       return {
         requirements: `=${appRequirement}`,
         additionalArguments: ['--identifier', appIdentifier],
@@ -122,8 +123,8 @@ const config: ForgeConfig = {
     ...(process.platform === 'darwin'
       ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize }
       : {}),
-    // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
-    executableName: appExecutableName,
+    // Linux launchers and Windows shortcuts point to the existing executable.
+    executableName: process.platform === 'darwin' ? appExecutableName : 'construct-browser',
     // Only macOS reads these keys; the other systems ignore them.
     extendInfo: macInfoPlist,
     // The agent is its own program: it goes next to the app, outside the asar archive,
@@ -154,7 +155,7 @@ const config: ForgeConfig = {
   makers: [
     new MakerSquirrel({
       authors: 'Constructor Fabric Foundation',
-      setupExe: 'construct-browser-x64-Setup.exe',
+      setupExe: 'Construct-x64-Setup.exe',
       setupIcon: 'assets/icon.ico',
     }),
     new MakerDMG({ icon: 'assets/icon.icns' }),

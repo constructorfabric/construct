@@ -600,7 +600,7 @@ describe('the match handler', () => {
       {
         kind: 'project',
         names: ['construct'],
-        candidates: [{ id: 'p1', name: 'Construct Browser onboarding', summary: 'The app' }],
+        candidates: [{ id: 'p1', name: 'Construct onboarding', summary: 'The app' }],
       },
     ],
   };
