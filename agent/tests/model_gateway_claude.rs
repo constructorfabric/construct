@@ -619,6 +619,23 @@ async fn an_answer_is_given_when_claude_says_it_and_a_claude_that_stays_is_ended
 }
 
 #[tokio::test]
+async fn a_claude_that_has_answered_may_end_by_itself() {
+    let script = format!(
+        "{}\necho\nsleep 0.2\necho ended > \"$d/ended.txt\"",
+        result("Noted.")
+    );
+    let rig = Rig::new(&script, 5 * SECOND);
+    assert_eq!(rig.call(plain()).await.status(), StatusCode::OK);
+    for _ in 0..100 {
+        if rig.read("ended.txt") == "ended\n" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("claude was killed before it ended");
+}
+
+#[tokio::test]
 async fn what_claude_says_on_stderr_after_an_error_result_is_heard() {
     let failed = json!({ "type": "result", "subtype": "success", "is_error": true, "result": "" });
     let rig = Rig::new(
