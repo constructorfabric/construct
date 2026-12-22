@@ -613,13 +613,11 @@ impl<S: Sink> Follower<S> {
         let _pass = erase.as_ref().map(|e| crate::sync::lock(&e.0.pass));
         self.forget_if_erased();
         let names = self.names();
-        // Before the person answers, nothing is read and no position is saved: every source is off.
+        // Before the person answers, nothing is read and no position is saved: every source is off,
+        // and still scanning, because its files have not been gone through.
         if self.hold.as_ref().is_some_and(|held| held()) {
             for name in &names {
-                self.stats.update(name, |s| {
-                    s.off = true;
-                    s.scanning = false;
-                });
+                self.stats.update(name, |s| s.off = true);
             }
             return Ok(());
         }
