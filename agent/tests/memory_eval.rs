@@ -441,6 +441,34 @@ fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The four types the person owns have a case for an entity the text names that is not the
+/// person's, alone and next to one that is.
+#[test]
+fn the_cases_of_someone_elses_entities_are_there() {
+    let cases = cases();
+    for kind in ["person", "activity", "team", "customer"] {
+        let alone = cases
+            .iter()
+            .find(|c| c.name == format!("{kind}-someone-elses"));
+        assert!(
+            alone.is_some_and(|c| c.expect.is_empty()
+                && !c.forbid.is_empty()
+                && c.forbid.iter().all(|e| e.kind == kind)),
+            "{kind}: no case of someone else's alone"
+        );
+        let mixed = cases
+            .iter()
+            .find(|c| c.name == format!("{kind}-mine-and-someone-elses"));
+        assert!(
+            mixed.is_some_and(|c| !c.expect.is_empty()
+                && c.expect.iter().all(|e| e.kind == kind)
+                && !c.forbid.is_empty()
+                && c.forbid.iter().all(|e| e.kind == kind)),
+            "{kind}: no case of the person's next to someone else's"
+        );
+    }
+}
+
 #[test]
 fn the_cases_are_well_formed_and_cover_the_first_set() {
     let cases = cases();
