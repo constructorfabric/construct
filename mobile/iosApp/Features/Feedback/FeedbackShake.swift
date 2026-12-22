@@ -66,7 +66,11 @@ extension FeedbackOnShake {
         let window = shaken ?? FeedbackScreenshot.activeWindow()
         let covered = window?.rootViewController?.presentedViewController != nil
         guard FeedbackShake.opens(on: page, sheetOpen: model != nil || covered) else { return }
-        model = FeedbackDraft(sender: sender(), screenshot: FeedbackScreenshot.capture(of: window))
+        model = FeedbackDraft(
+            sender: sender(),
+            screenshot: FeedbackScreenshot.capture(of: window),
+            context: .current(page: page)
+        )
     }
 }
 

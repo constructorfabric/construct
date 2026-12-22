@@ -56,7 +56,8 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
-    /// The feedback sheet a shake opens, in both themes: empty, filled in, and after the service refused it.
+    /// The feedback window a shake opens, in both themes: empty, with the contact email not an address yet, filled in,
+    /// and after the service refused it.
     func testFeedbackSheetForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
             throw XCTSkip("Only the screenshot run.")
@@ -68,9 +69,16 @@ final class DesignShotsTests: XCTestCase {
             let text = app.textFields["feedback-text"]
             XCTAssertTrue(text.waitForExistence(timeout: 20))
             shot(theme, "6-feedback")
+            app.descendants(matching: .any)["feedback-like"].firstMatch.tap()
+            app.buttons["feedback-contact"].tap()
+            let email = app.textFields["feedback-email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 20))
+            email.tap()
+            email.typeText("ada@example")
+            shot(theme, "6-feedback-contact-invalid")
+            email.typeText(".com")
             text.tap()
             text.typeText("The tracker is easy to read.")
-            app.descendants(matching: .any)["feedback-like"].firstMatch.tap()
             shot(theme, "6-feedback-filled")
             app.buttons["feedback-send"].tap()
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'was not sent'")).firstMatch
@@ -80,10 +88,9 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
-    /// The system's Markup over the feedback screenshot, in both themes: open, drawn on, and the sheet after it closed
-    /// with the drawing on the screenshot. The Markup runs in a process of the system, so its controls are tapped where
-    /// they are on screen.
-    func testFeedbackMarkupForTheScreenshots() throws {
+    /// The editor of the feedback screenshot, in both themes: a highlight box and a marker stroke drawn, a stroke drawn
+    /// while zoomed in, a crop being made, and the window after Done with the marked screenshot in its row.
+    func testFeedbackEditorForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
             throw XCTSkip("Only the screenshot run.")
         }
@@ -91,31 +98,33 @@ final class DesignShotsTests: XCTestCase {
         for theme in ["light", "dark"] {
             app.launchArguments = ["--design-shots", "--design-shots-shake", "-appearance", theme]
             app.launch()
-            let picture = app.images["Screenshot of the screen"]
-            XCTAssertTrue(picture.waitForExistence(timeout: 20))
-            let before = picture.screenshot().pngRepresentation
-            app.buttons["feedback-markup"].tap()
-            Thread.sleep(forTimeInterval: 5)
-            // The Markup opens with its bars hidden; a tap shows them.
-            at(0.5, 0.5).tap()
-            Thread.sleep(forTimeInterval: 2)
-            shot(theme, "6-feedback-markup")
-            at(0.127, 0.938).tap()
-            Thread.sleep(forTimeInterval: 2)
-            at(0.3, 0.35).press(forDuration: 0.2, thenDragTo: at(0.7, 0.55))
-            at(0.7, 0.35).press(forDuration: 0.2, thenDragTo: at(0.3, 0.55))
-            shot(theme, "6-feedback-markup-drawn")
-            at(0.094, 0.097).tap()
-            XCTAssertTrue(app.buttons["feedback-send"].waitForExistence(timeout: 20))
-            Thread.sleep(forTimeInterval: 2)
-            XCTAssertNotEqual(picture.screenshot().pngRepresentation, before, "The drawing is not on the screenshot")
+            let edit = app.buttons["feedback-markup"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 20))
+            edit.tap()
+            let canvas = app.descendants(matching: .any)["editor-canvas"]
+            XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+            let spot = { (across: CGFloat, down: CGFloat) in
+                canvas.coordinate(withNormalizedOffset: CGVector(dx: across, dy: down))
+            }
+            spot(0.15, 0.2).press(forDuration: 0.1, thenDragTo: spot(0.85, 0.32))
+            app.buttons["editor-marker"].tap()
+            spot(0.2, 0.5).press(forDuration: 0.1, thenDragTo: spot(0.8, 0.52))
+            shot(theme, "6-feedback-editor")
+            canvas.pinch(withScale: 2, velocity: 1)
+            XCTAssertNotEqual(app.buttons["editor-zoom"].label, "Zoom 100%, fit the screenshot")
+            spot(0.4, 0.7).press(forDuration: 0.1, thenDragTo: spot(0.6, 0.75))
+            shot(theme, "6-feedback-editor-zoomed")
+            app.buttons["editor-zoom"].tap()
+            app.buttons["editor-crop"].tap()
+            spot(0.98, 0.99).press(forDuration: 0.1, thenDragTo: spot(0.9, 0.75))
+            shot(theme, "6-feedback-editor-crop")
+            app.buttons["editor-done"].tap()
+            let summary = app.staticTexts["feedback-screenshot-summary"]
+            XCTAssertTrue(summary.waitForExistence(timeout: 10))
+            XCTAssertTrue(summary.label.hasPrefix("3 marks added, cropped."), summary.label)
             shot(theme, "6-feedback-marked")
             app.terminate()
         }
-    }
-
-    private func at(_ across: CGFloat, _ down: CGFloat) -> XCUICoordinate {
-        app.coordinate(withNormalizedOffset: CGVector(dx: across, dy: down))
     }
 
     /// The Tracker of a computer that has sent nothing yet, in both themes.

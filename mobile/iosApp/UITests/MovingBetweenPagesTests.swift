@@ -61,6 +61,63 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "closing the sheet did not go back to Settings")
     }
 
+    /// "You may contact me about this" shows the email field, Send waits for an address while it is on, and the line
+    /// under the form says what else is sent.
+    func testTheContactToggleShowsTheEmailAndSendWaitsForAnAddress() {
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["open-feedback"].tap()
+        let text = app.textFields["feedback-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "the feedback sheet did not open")
+        let also = app.descendants(matching: .any)["feedback-also-sends"]
+        XCTAssertTrue(also.label.hasSuffix("· Settings page"), also.label)
+        XCTAssertFalse(app.textFields["feedback-email"].exists)
+
+        app.buttons["feedback-contact"].tap()
+        let email = app.textFields["feedback-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5), "no email field")
+        email.tap()
+        email.typeText("ada@example")
+        XCTAssertTrue(app.staticTexts["feedback-email-error"].waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Hi")
+        let send = app.buttons["feedback-send"]
+        XCTAssertFalse(send.isEnabled, "Send is on without an address")
+        email.tap()
+        email.typeText(".test")
+        XCTAssertFalse(app.staticTexts["feedback-email-error"].exists)
+        XCTAssertTrue(send.isEnabled)
+    }
+
+    /// A like alone is enough to send, as a text is.
+    func testALikeAloneTurnsSendOn() {
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["open-feedback"].tap()
+        let send = app.buttons["feedback-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the feedback window did not open")
+        XCTAssertFalse(send.isEnabled)
+        app.buttons["feedback-like"].tap()
+        XCTAssertTrue(send.isEnabled)
+    }
+
+    /// Two fingers zoom the screenshot in the editor, and the zoom button goes back to 100%.
+    func testAPinchZoomsTheScreenshotInTheEditor() {
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["open-feedback"].tap()
+        let edit = app.buttons["feedback-markup"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "no screenshot to edit")
+        edit.tap()
+        let canvas = app.descendants(matching: .any)["editor-canvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        let zoom = app.buttons["editor-zoom"]
+        XCTAssertEqual(zoom.label, "Zoom 100%, fit the screenshot")
+        canvas.pinch(withScale: 2.5, velocity: 1)
+        XCTAssertNotEqual(zoom.label, "Zoom 100%, fit the screenshot")
+        zoom.tap()
+        XCTAssertEqual(zoom.label, "Zoom 100%, fit the screenshot")
+        app.buttons["editor-cancel"].tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    }
+
     /// A thing's page is pushed over the list as any iPhone page is: the bar's Memory button and a swipe from the left
     /// edge both go back to the list.
     func testAThingIsPushedOverTheListAndGoesBackWithTheBarOrASwipe() {
