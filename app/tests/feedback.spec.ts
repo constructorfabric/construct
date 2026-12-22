@@ -463,7 +463,15 @@ test.describe('send feedback', () => {
         });
       await expect(window.getByRole('button', { name: '100%' })).toBeVisible();
       await expect(window.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
-      const fit = await widthOf();
+      await expect.poll(() => contentSize(app)).toEqual([960, 720]);
+      let fit = 0;
+      await expect
+        .poll(async () => {
+          const before = fit;
+          fit = await widthOf();
+          return fit === before;
+        })
+        .toBe(true);
       expect(fit).toBeGreaterThan(300);
 
       await window.getByRole('button', { name: 'Zoom in' }).click();
