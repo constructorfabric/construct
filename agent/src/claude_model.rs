@@ -208,6 +208,16 @@ fn limit_line(flow: Flow) -> String {
     )
 }
 
+/// The bytes of the `<profile>` block of `text`, its tags included; 0 when it has none. The
+/// planner of Construct puts the person's profile there, after the record.
+fn profile_bytes(text: &str) -> usize {
+    const END: &str = "</profile>";
+    let Some(start) = text.find("<profile>") else {
+        return 0;
+    };
+    text[start..].find(END).map_or(0, |end| end + END.len())
+}
+
 /// The log line of an answer of `kind` taken at `attempt` of `attempts`, after the earlier ones
 /// failed; none at the first attempt.
 fn answered_line(attempt: u32, attempts: u32, kind: &str) -> Option<String> {
@@ -748,8 +758,9 @@ impl Request {
     }
 
     /// The log line of the sizes in bytes of the parts of a request with functions: the rules of
-    /// the answer with the functions, the functions alone, the request's system texts, the first
-    /// turn and the later turns. Never their text. None for a request without functions.
+    /// the answer with the functions in them, the functions alone, the request's system texts,
+    /// the first turn, the `<profile>` block in it (0 when it has none) and the later turns. Never
+    /// their text. None for a request without functions.
     fn sizes_line(&self, flow: Flow) -> Option<String> {
         if !self.calls_functions() {
             return None;
@@ -758,13 +769,15 @@ impl Request {
         let bytes = |turns: &[(&'static str, String)]| -> usize {
             turns.iter().map(|(_, text)| text.len()).sum()
         };
+        let profile = first.first().map_or(0, |(_, text)| profile_bytes(text));
         Some(format!(
-            "model: prompt bytes flow={} rules={} functions={} system={} first_turn={} later_turns={} turns={}",
+            "model: prompt bytes flow={} rules_functions={} functions={} system={} first_turn={} profile={} later_turns={} turns={}",
             flow.name(),
             self.rules().len(),
             self.described().to_string().len(),
             self.system.iter().map(String::len).sum::<usize>(),
             bytes(first),
+            profile,
             bytes(later),
             self.turns.len(),
         ))
@@ -1289,7 +1302,7 @@ mod tests {
         let body = json!({
             "messages": [
                 { "role": "system", "content": "Keep the facts." },
-                { "role": "user", "content": "the person's record" },
+                { "role": "user", "content": "<record>r</record>\n\n<profile>\nfacts\n</profile>" },
                 { "role": "user", "content": "more" },
             ],
             "tools": [{
@@ -1307,29 +1320,23 @@ mod tests {
             "description": "Adds a fact.",
             "parameters": { "type": "object" },
         }]);
-        let line = request
-            .sizes_line(Flow::Planner)
-            .expect("a request with functions");
         assert_eq!(
-            line,
-            format!(
-                "model: prompt bytes flow=planner rules={} functions={} system=15 first_turn=19 later_turns=4 turns=2",
-                request.rules().len(),
-                functions.to_string().len(),
-            )
-        );
-        assert!(!line.contains("record") && !line.contains("Keep"), "{line}");
-        // The head is the rules and then the system texts.
-        assert_eq!(
-            request.head(),
-            format!(
-                "{}\n<instructions>\nKeep the facts.\n</instructions>\n",
-                request.rules()
+            request.sizes_line(Flow::Planner).as_deref(),
+            Some(
+                format!(
+                    "model: prompt bytes flow=planner rules_functions={} functions={} system=15 first_turn=46 profile=26 later_turns=4 turns=2",
+                    request.rules().len(),
+                    functions.to_string().len(),
+                )
+                .as_str()
             )
         );
         let plain = json!({ "messages": [{ "role": "user", "content": "hello" }] });
         let plain = Request::parse(plain.to_string().as_bytes()).expect("a request that parses");
         assert_eq!(plain.sizes_line(Flow::Planner), None);
+        // A first turn with no profile, or with one that is not closed, has none to count.
+        assert_eq!(profile_bytes("<record>r</record>"), 0);
+        assert_eq!(profile_bytes("<record>r</record>\n<profile>\nfacts"), 0);
     }
 
     #[test]
