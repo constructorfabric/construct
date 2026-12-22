@@ -48,7 +48,7 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::memory_check::real::{
-    add_fact, apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
+    add_facts, apply_claude_sign_in, claude_sign_in, links_text, sweep_old_scratch,
 };
 use construct_agent::memory_check::{Case, log};
 use construct_agent::model::{ClaudeModelName, Flow};
@@ -1007,12 +1007,13 @@ impl Stand {
         for category in profile["categories"].as_array().into_iter().flatten() {
             for fact in category["facts"].as_array().into_iter().flatten() {
                 let value = &fact["value"];
+                let links = links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
                 held.push(Held {
                     kind: fact["property"].as_str().unwrap_or_default().to_owned(),
                     value: value["name"]
                         .as_str()
                         .map_or_else(|| value.to_string(), str::to_owned),
-                    text: value.to_string(),
+                    text: format!("{value} {links}").trim_end().to_owned(),
                 });
             }
         }
@@ -1095,6 +1096,40 @@ struct CaseResult {
     entities: Vec<(String, String, bool)>,
 }
 
+/// The facts of a case's starting profile that no expected entity names (the earlier ticket of a
+/// tracker key), as (kind, value): the case's own setting, not something the memory learned, so
+/// it is not an extra.
+fn seeded_but_not_expected(case: &Case, wanted: &[Wanted]) -> Vec<(String, String)> {
+    case.profile
+        .iter()
+        .map(|fact| {
+            let name = fact.value["name"]
+                .as_str()
+                .map_or_else(|| fact.value.to_string(), str::to_owned);
+            (fact.property.clone(), name)
+        })
+        .filter(|(kind, name)| {
+            !wanted
+                .iter()
+                .any(|w| w.kind == *kind && name.contains(&w.value))
+        })
+        .collect()
+}
+
+/// The memory a case ends with, in the kinds it scores, without the facts it started with.
+fn final_held(stand: &Stand, scored: &BTreeSet<String>, seeded: &[(String, String)]) -> Vec<Held> {
+    stand
+        .memory_and_candidates()
+        .into_iter()
+        .filter(|h| scored.contains(&h.kind))
+        .filter(|h| {
+            !seeded
+                .iter()
+                .any(|(kind, name)| *kind == h.kind && *name == h.value)
+        })
+        .collect()
+}
+
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
 #[allow(clippy::too_many_arguments)]
 fn run_case(
@@ -1110,9 +1145,7 @@ fn run_case(
     let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
     let _agent = stand.start(eval, relay_url);
-    for fact in &case.profile {
-        add_fact(&stand.root, fact).expect("a fact of the starting profile");
-    }
+    add_facts(&stand.root, &case.profile).expect("the facts of the starting profile");
     let mut sent = 0;
     if let Some(records) = &case.records {
         let text = std::fs::read_to_string(&records.file).unwrap();
@@ -1162,12 +1195,9 @@ fn run_case(
             }
         }
     }
-    let held: Vec<Held> = stand
-        .memory_and_candidates()
-        .into_iter()
-        .filter(|h| scored.contains(&h.kind))
-        .collect();
     let wanted = case.wanted();
+    let seeded = seeded_but_not_expected(case, &wanted);
+    let held = final_held(&stand, &scored, &seeded);
     let outcome = judge::judge(judge, &held, &wanted);
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);

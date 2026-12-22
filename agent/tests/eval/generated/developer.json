@@ -44,9 +44,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Pikvlalvuk",
-          "summary": "Its issues are in the tracker project QNF."
+          "name": "Pikvlalvuk"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "QNF-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -170,9 +181,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Vurtrarvi",
-          "summary": "Its umbrella ticket is CMH-6063."
+          "name": "Vurtrarvi"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "CMH-6063"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -221,9 +243,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Loxvlamgu",
-          "summary": "Its issues are in the tracker project FQJ."
+          "name": "Loxvlamgu"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "FQJ-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -779,9 +812,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Trurkrilfen migration",
-          "summary": "Its umbrella ticket is ZTT-9613."
+          "name": "Trurkrilfen migration"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "ZTT-9613"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1059,9 +1103,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Gonkrakvum",
-          "summary": "Its issues are in the tracker project GMJ."
+          "name": "Gonkrakvum"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "GMJ-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1152,9 +1207,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Zulzhiltel",
-          "summary": "Its umbrella ticket is FMS-3794."
+          "name": "Zulzhiltel"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "FMS-3794"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1360,9 +1426,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Vliltrelvli relaunch",
-          "summary": "Its umbrella ticket is LTW-4838."
+          "name": "Vliltrelvli relaunch"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "LTW-4838"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1411,9 +1488,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Nirvlokskax",
-          "summary": "Its issues are in the tracker project FNV."
+          "name": "Nirvlokskax"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "FNV-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1853,9 +1941,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Pexzhaxpen",
-          "summary": "Its issues are in the tracker project KJX."
+          "name": "Pexzhaxpen"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "KJX-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },

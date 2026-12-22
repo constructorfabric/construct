@@ -44,6 +44,19 @@ pub struct Entity {
 pub struct Fact {
     pub property: String,
     pub value: Value,
+    /// Links from this fact to facts added before it.
+    #[serde(default)]
+    pub links: Vec<FactLink>,
+}
+
+/// A link from a fact of the starting profile to an earlier fact of it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactLink {
+    /// The kind of the link in the profile schema, such as `belongs_to`.
+    pub kind: String,
+    /// The place of the fact it points to in the starting profile; it comes before this fact.
+    pub to: usize,
 }
 
 #[derive(Deserialize)]
