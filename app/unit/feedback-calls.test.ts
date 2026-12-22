@@ -186,7 +186,13 @@ describe('createFeedbackHandler', () => {
 
 describe('appMenuTemplate', () => {
   const find = (platform: string, feedbackEnabled: boolean) =>
-    appMenuTemplate({ platform, appName: 'App', feedbackEnabled, sendFeedback: () => undefined })
+    appMenuTemplate({
+      platform,
+      appName: 'App',
+      feedbackEnabled,
+      sendFeedback: () => undefined,
+      checkForUpdates: null,
+    })
       .flatMap((menu) => (Array.isArray(menu.submenu) ? menu.submenu : []))
       .find((item) => item.id === 'send-feedback');
 

@@ -158,6 +158,13 @@ import type {
   FeedbackPicture,
   FeedbackResult,
 } from './feedback-protocol';
+import {
+  UPDATE_CHANGED_CHANNEL,
+  UPDATE_CHECK_CHANNEL,
+  UPDATE_INSTALL_CHANNEL,
+  UPDATE_STATE_CHANNEL,
+} from './app-update-protocol';
+import type { UpdateState } from './app-update-protocol';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import type { AgentStatus, ConstructAgentApi } from './agent-status';
 import {
@@ -213,6 +220,18 @@ const api: ConstructAgentApi = {
   sizeFeedback: (layout) => ipcRenderer.invoke(FEEDBACK_SIZE_CHANNEL, layout) as Promise<void>,
   closeFeedback: () => ipcRenderer.invoke(FEEDBACK_CLOSE_CHANNEL) as Promise<void>,
   setFeedbackPage: (page) => ipcRenderer.invoke(FEEDBACK_PAGE_CHANNEL, page) as Promise<void>,
+  getUpdateState: () => ipcRenderer.invoke(UPDATE_STATE_CHANNEL) as Promise<UpdateState>,
+  checkForUpdate: () => ipcRenderer.invoke(UPDATE_CHECK_CHANNEL) as Promise<void>,
+  installUpdate: () => ipcRenderer.invoke(UPDATE_INSTALL_CHANNEL) as Promise<void>,
+  onUpdateState: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: UpdateState): void => {
+      listener(state);
+    };
+    ipcRenderer.on(UPDATE_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(UPDATE_CHANGED_CHANNEL, handler);
+    };
+  },
   getStatus: () => ipcRenderer.invoke(STATUS_CHANNEL) as Promise<AgentStatus>,
   getNeedsMove: () => ipcRenderer.invoke(NEEDS_MOVE_CHANNEL) as Promise<boolean>,
   getUserName: () => ipcRenderer.invoke(USER_NAME_CHANNEL) as Promise<string>,
