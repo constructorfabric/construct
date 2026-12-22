@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use http::StatusCode;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
@@ -387,17 +387,25 @@ impl ClaudeModel {
             let _ = stdin.write_all(text.as_bytes()).await;
             let _ = stdin.shutdown().await;
         });
-        let mut out = Vec::new();
-        let _ = stdout.take(OUTPUT_LIMIT).read_to_end(&mut out).await;
+        let result = read_result(stdout).await;
         writer.abort();
-        end_process(&mut child, &group, true).await;
-        group.disarm();
-        let said = stderr_text(stderr).await;
-        let result = result_of(&out);
         let spent = result.as_ref().map(Spent::of);
         if let Some(spent) = &spent {
             eprintln!("{}", spent.line(flow, started.elapsed()));
         }
+        if result.as_ref().is_some_and(|v| !errored(v)) {
+            // Claude Code stays for most of a second after its answer, and the time the host gives
+            // a plan runs on in each of its rounds, so the process is ended on a task of its own.
+            tokio::spawn(async move {
+                end_process(&mut child, &group, true).await;
+                group.disarm();
+                let _ = stderr_text(stderr).await;
+            });
+            return (classify(result.as_ref(), "", true), spent);
+        }
+        end_process(&mut child, &group, true).await;
+        group.disarm();
+        let said = stderr_text(stderr).await;
         let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
         (classify(result.as_ref(), &said, exited_well), spent)
     }
@@ -489,8 +497,7 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
         .and_then(|v| v["result"].as_str())
         .unwrap_or_default();
     let heard = format!("{said} {text}").to_ascii_lowercase();
-    let errored =
-        result.is_some_and(|v| v["is_error"].as_bool() == Some(true) || v["subtype"] != "success");
+    let errored = result.is_some_and(errored);
     if (errored || result.is_none()) && usage_limit(&heard) {
         return Once::UsageLimit;
     }
@@ -516,6 +523,11 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
     }
 }
 
+/// Whether the result object tells of an error, not of an answer.
+fn errored(result: &Value) -> bool {
+    result["is_error"].as_bool() == Some(true) || result["subtype"] != "success"
+}
+
 /// Whether an error result says the model asked for does not exist or the account may not use
 /// it: the API does not find the model (`not_found_error`), or Claude Code says so.
 fn model_unavailable(result: &Value) -> bool {
@@ -523,6 +535,23 @@ fn model_unavailable(result: &Value) -> bool {
         || result["result"]
             .as_str()
             .is_some_and(|text| text.contains("issue with the selected model"))
+}
+
+/// The `result` object of `claude`'s output, as soon as a line completes it; the end of the output
+/// is waited for only when none does.
+async fn read_result(stdout: impl AsyncRead + Unpin) -> Option<Value> {
+    let mut stdout = BufReader::new(stdout.take(OUTPUT_LIMIT));
+    let mut out = Vec::new();
+    while stdout
+        .read_until(b'\n', &mut out)
+        .await
+        .is_ok_and(|n| n > 0)
+    {
+        if let Some(result) = result_of(&out) {
+            return Some(result);
+        }
+    }
+    None
 }
 
 /// The `result` object of the output: the whole output is one, or a list that holds it.
