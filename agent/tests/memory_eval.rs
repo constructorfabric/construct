@@ -32,10 +32,8 @@
 //! `CONSTRUCT_EVAL_PRICE_OUT` (dollars for a million tokens) make the run print its cost. A planner
 //! call costs about $0.2 on Sonnet and $0.36 on Opus, so the set stays small.
 //!
-//! On macOS, run it with a short `TMPDIR` (for example `TMPDIR=/tmp`): PostgreSQL refuses a socket
-//! path over 103 bytes, and the default temporary folder makes a case's path longer. The scratch
-//! `claude` does not find a keychain login under the scratch home, so set `CLAUDE_CODE_OAUTH_TOKEN`
-//! (from `claude setup-token`).
+//! On macOS the scratch `claude` does not find a keychain login under the scratch home, so set
+//! `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -144,7 +142,8 @@ const COMMITTED: &str = "CONSTRUCT_EVAL_COMMITTED";
 const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
 
 /// A file the run appends one line to for each case it finishes, and reads again at the start: a run
-/// that is stopped (a session that ends, a machine that restarts) goes on from the cases it has not done.
+/// that is stopped (a session that ends, a machine that restarts) goes on from the cases it has not done,
+/// and runs a case again when one of its model calls failed.
 const PROGRESS: &str = "CONSTRUCT_EVAL_PROGRESS";
 
 fn generated_dir() -> PathBuf {
@@ -1108,7 +1107,7 @@ impl Drop for Stand {
 }
 
 /// What a case came to: what the report adds up, and its line of the progress file.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct CaseResult {
     own: BTreeMap<String, Count>,
     /// For each expected entity of a generated case: its way of mention, and whether the memory holds it.
@@ -1395,6 +1394,49 @@ fn in_parallel<W, T: Send>(
     });
 }
 
+/// Runs the cases and gives their results in the order of the cases. A case that the progress file
+/// holds has its numbers from there, unless one of its model calls failed.
+fn run_cases<W>(
+    cases: &[Labelled],
+    jobs: usize,
+    progress: Option<&Path>,
+    worker: impl Fn() -> W + Sync,
+    run: impl Fn(usize, &mut W) -> CaseResult + Sync,
+) -> Vec<CaseResult> {
+    let key = |labelled: &Labelled| format!("{}/{}", labelled.set, labelled.case.name);
+    let mut finished: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(path) = progress {
+        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+            if let Ok(row) = serde_json::from_str::<Value>(line)
+                && let Some(name) = row["name"].as_str()
+            {
+                finished.insert(name.to_owned(), row.clone());
+            }
+        }
+    }
+    let mut results: Vec<Option<CaseResult>> = cases
+        .iter()
+        .map(|l| finished.get(&key(l)).map(CaseResult::from_row))
+        .map(|result| result.filter(|r| r.planner_failed == 0 && r.no_verdict == 0))
+        .collect();
+    let todo = (0..cases.len()).filter(|&i| results[i].is_none()).collect();
+    in_parallel(jobs, todo, worker, run, |index, result| {
+        if let Some(path) = progress {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap_or_else(|e| panic!("{PROGRESS}: {e}"));
+            writeln!(file, "{}", result.row(&key(&cases[index]))).unwrap();
+        }
+        results[index] = Some(result);
+    });
+    results
+        .into_iter()
+        .map(|result| result.expect("every case has a result"))
+        .collect()
+}
+
 /// A table of precision and recall: one row for each name.
 fn quality_table(title: &str, rows: &BTreeMap<String, Count>) -> String {
     let mut out = format!(
@@ -1569,42 +1611,14 @@ fn the_memory_meets_the_level_of_each_type() {
     let eval = Arc::new(Eval::from_env());
     let jobs = jobs(std::env::var(JOBS).ok().as_deref());
     let cases = cases_of_the_run();
-    let key = |labelled: &Labelled| format!("{}/{}", labelled.set, labelled.case.name);
-    let progress_path = std::env::var(PROGRESS).ok();
-    let mut finished: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(path) = &progress_path {
-        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
-            if let Ok(row) = serde_json::from_str::<Value>(line)
-                && let Some(name) = row["name"].as_str()
-            {
-                finished.insert(name.to_owned(), row.clone());
-            }
-        }
-    }
-    // A case done in an earlier run has its numbers from the file.
-    let mut results: Vec<Option<CaseResult>> = cases
-        .iter()
-        .map(|l| finished.get(&key(l)).map(CaseResult::from_row))
-        .collect();
-    let todo = (0..cases.len()).filter(|&i| results[i].is_none()).collect();
-    in_parallel(
+    let progress = std::env::var(PROGRESS).ok();
+    let results = run_cases(
+        &cases,
         jobs,
-        todo,
+        progress.as_deref().map(Path::new),
         || Worker::new(&eval),
         |index, worker| run_case(&cases[index], index, &eval, worker),
-        |index, result| {
-            if let Some(path) = &progress_path {
-                let mut file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .unwrap_or_else(|e| panic!("{PROGRESS}: {e}"));
-                writeln!(file, "{}", result.row(&key(&cases[index]))).unwrap();
-            }
-            results[index] = Some(result);
-        },
     );
-    let results: Vec<CaseResult> = results.into_iter().flatten().collect();
     let Summary {
         report,
         under,
@@ -1639,17 +1653,40 @@ fn one_message_case(name: &str) -> Labelled {
     }
 }
 
+/// A progress file that does not exist yet, in a folder of its own.
+fn new_progress_file(test: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("cb-me-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.join("progress.jsonl")
+}
+
+/// The names in a progress file, in the order the cases finished.
+fn finished_cases(progress: &Path) -> Vec<String> {
+    std::fs::read_to_string(progress)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[test]
 fn the_report_is_in_case_order_whatever_order_the_cases_finish_in() {
     let cases: Vec<Labelled> = ["a", "b", "c"].map(one_message_case).into();
-    let mut results: Vec<Option<CaseResult>> = vec![None, None, None];
-    let mut finished = Vec::new();
-    in_parallel(
+    let progress = new_progress_file("order");
+    let started = Instant::now();
+    let results = run_cases(
+        &cases,
         3,
-        vec![0, 1, 2],
+        Some(&progress),
         || (),
         |index, ()| {
-            thread::sleep(Duration::from_millis(200 * (2 - index as u64)));
+            // The last case finishes first: each waits for the lines of the cases after it.
+            while finished_cases(&progress).len() < 2 - index {
+                assert!(started.elapsed() < Duration::from_mins(1), "case {index}");
+                thread::sleep(Duration::from_millis(5));
+            }
             let count = Count {
                 right: 1,
                 said: 1,
@@ -1663,13 +1700,11 @@ fn the_report_is_in_case_order_whatever_order_the_cases_finish_in() {
                 ..CaseResult::default()
             }
         },
-        |index, result| {
-            finished.push(index);
-            results[index] = Some(result);
-        },
     );
-    assert_eq!(finished, [2, 1, 0]);
-    let results: Vec<CaseResult> = results.into_iter().flatten().collect();
+    assert_eq!(
+        finished_cases(&progress),
+        ["committed/c", "committed/b", "committed/a"]
+    );
     let summary = summarise(&cases, &results, false);
     assert!(
         summary
@@ -1681,6 +1716,40 @@ fn the_report_is_in_case_order_whatever_order_the_cases_finish_in() {
     assert!(summary.report.contains("planner 3 calls, 30 in, 6 out"));
     assert_eq!(summary.planner_failed, 1);
     assert!(summary.under.is_empty());
+    let _ = std::fs::remove_dir_all(progress.parent().unwrap());
+}
+
+#[test]
+fn a_resumed_run_runs_again_only_the_cases_whose_calls_failed() {
+    let cases: Vec<Labelled> = ["a", "b", "c"].map(one_message_case).into();
+    let progress = new_progress_file("resume");
+    // Case b loses a planner call and case c a verdict while `failing`.
+    let run = |failing: bool| {
+        let ran = Mutex::new(Vec::new());
+        let results = run_cases(
+            &cases,
+            1,
+            Some(&progress),
+            || (),
+            |index, ()| {
+                ran.lock().unwrap().push(index);
+                CaseResult {
+                    planner_failed: u64::from(failing && index == 1),
+                    no_verdict: usize::from(failing && index == 2),
+                    planner: [1, 10, 2, 0],
+                    ..CaseResult::default()
+                }
+            },
+        );
+        let failed = results
+            .iter()
+            .filter(|r| r.planner_failed > 0 || r.no_verdict > 0);
+        (ran.into_inner().unwrap(), failed.count())
+    };
+    assert_eq!(run(true), (vec![0, 1, 2], 2));
+    assert_eq!(run(false), (vec![1, 2], 0));
+    assert_eq!(run(false), (vec![], 0));
+    let _ = std::fs::remove_dir_all(progress.parent().unwrap());
 }
 
 #[test]
@@ -1699,8 +1768,7 @@ fn a_progress_line_gives_back_the_result_of_its_case() {
         judge: [5, 6, 7, 8],
         lines: String::new(),
     };
-    let row = result.row("committed/a");
-    assert_eq!(CaseResult::from_row(&row).row("committed/a"), row);
+    assert_eq!(CaseResult::from_row(&result.row("committed/a")), result);
 }
 
 #[test]
@@ -1718,6 +1786,12 @@ fn the_number_of_jobs_is_one_when_unset() {
     assert_eq!(jobs(None), 1);
     assert_eq!(jobs(Some("")), 1);
     assert_eq!(jobs(Some("4")), 4);
+}
+
+#[test]
+#[should_panic(expected = "is a whole number from 1")]
+fn zero_jobs_are_refused() {
+    jobs(Some("0"));
 }
 
 #[test]
