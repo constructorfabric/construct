@@ -5,10 +5,11 @@
 //! the call's flow), in one turn and with none of its own tools, in a folder of its
 //! own that the Claude Code reader skips (see `workspace::agent_session_folders`), and no session
 //! is kept. The text never goes in the arguments. It goes in on stdin, except for a request with
-//! functions: the part of its text that stays the same from one round to the next (the
-//! instructions, the functions and the first turn) goes in a file given with
-//! `--system-prompt-file`, so the next rounds read it from the cache, and only the later turns go
-//! on stdin. That file takes the place of Claude Code's own system prompt. Only this user can read
+//! functions: the part of its text that stays the same from one request to the next until the
+//! profile changes (the instructions, the functions and the `<profile>` block of the first turn)
+//! goes in a file given with `--system-prompt-file`, so Claude Code reads it from the cache, and
+//! the turns go on stdin.
+//! That file takes the place of Claude Code's own system prompt. Only this user can read
 //! it; it is removed after the run, and a file left by an agent that stopped during a run is
 //! removed by the next run.
 //!
@@ -36,6 +37,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -208,14 +210,14 @@ fn limit_line(flow: Flow) -> String {
     )
 }
 
-/// The bytes of the `<profile>` block of `text`, its tags included; 0 when it has none. The
-/// planner of Construct puts the person's profile there, after the record.
-fn profile_bytes(text: &str) -> usize {
+/// Where the `<profile>` block of `text` is, its tags included; none when it has none or the block
+/// is not closed. The planner of Construct puts the person's profile there, after the record, and
+/// writes every `<` and `>` of its data as a JSON escape, so the tags are its own.
+fn profile_span(text: &str) -> Option<Range<usize>> {
     const END: &str = "</profile>";
-    let Some(start) = text.find("<profile>") else {
-        return 0;
-    };
-    text[start..].find(END).map_or(0, |end| end + END.len())
+    let start = text.find("<profile>")?;
+    let end = start + text[start..].find(END)? + END.len();
+    Some(start..end)
 }
 
 /// The log line of an answer of `kind` taken at `attempt` of `attempts`, after the earlier ones
@@ -451,8 +453,8 @@ impl ClaudeModel {
     }
 }
 
-/// What `claude` is given: the system prompt that stays the same from one round to the next, when
-/// the request has one, and the text on stdin.
+/// What `claude` is given: the system prompt that stays the same from one request to the next,
+/// when the request has one, and the text on stdin.
 struct Prompt {
     system: Option<String>,
     stdin: String,
@@ -718,9 +720,12 @@ impl Request {
         !self.functions.is_empty()
     }
 
-    /// What `claude` is given. With functions, the instructions, the functions and the first turn
-    /// are the system prompt, the same in every round of the request, and only the later turns go
-    /// on stdin. Without functions, everything goes on stdin.
+    /// What `claude` is given. With functions, the instructions, the functions and the `<profile>`
+    /// block of the first turn are the system prompt, and the turns, with the profile cut out of
+    /// the first, go on stdin. The system prompt is then the same in every round and in every
+    /// request until the profile changes, so Claude Code reads it from the cache: a part that
+    /// changes from one request to the next, such as the record, would stop the whole block from
+    /// being read. Without functions, everything goes on stdin.
     fn prompt(&self) -> Prompt {
         let mut head = self.head();
         if !self.calls_functions() {
@@ -734,16 +739,17 @@ impl Request {
                 stdin: head,
             };
         }
-        let (first, later) = self.turns.split_at(1);
-        Self::write_turns(&mut head, first);
-        let stdin = if later.is_empty() {
-            "Reply to the conversation in the system prompt now, in one of the two forms."
-                .to_owned()
-        } else {
-            let mut stdin = String::from("The conversation in the system prompt goes on:\n");
-            Self::write_turns(&mut stdin, later);
-            stdin
-        };
+        let mut turns = self.turns.clone();
+        if let Some((_, first)) = turns.first_mut()
+            && let Some(span) = profile_span(first)
+        {
+            let _ = write!(head, "\n{}\n", &first[span.clone()]);
+            first.replace_range(span, "");
+            first.truncate(first.trim_end().len());
+        }
+        let mut stdin = String::new();
+        Self::write_turns(&mut stdin, &turns);
+        stdin.push_str("\nReply to the conversation now, in one of the two forms.");
         Prompt {
             system: Some(head),
             stdin,
@@ -769,7 +775,10 @@ impl Request {
         let bytes = |turns: &[(&'static str, String)]| -> usize {
             turns.iter().map(|(_, text)| text.len()).sum()
         };
-        let profile = first.first().map_or(0, |(_, text)| profile_bytes(text));
+        let profile = first
+            .first()
+            .and_then(|(_, text)| profile_span(text))
+            .map_or(0, |span| span.len());
         Some(format!(
             "model: prompt bytes flow={} rules_functions={} functions={} system={} first_turn={} profile={} later_turns={} turns={}",
             flow.name(),
@@ -1299,34 +1308,25 @@ mod tests {
 
     #[test]
     fn the_log_gives_the_size_of_each_part_of_a_request_with_functions_and_none_of_its_text() {
-        let body = json!({
-            "messages": [
-                { "role": "system", "content": "Keep the facts." },
-                { "role": "user", "content": "<record>r</record>\n\n<profile>\nfacts\n</profile>" },
-                { "role": "user", "content": "more" },
-            ],
-            "tools": [{
-                "type": "function",
-                "function": {
-                    "name": "add_fact",
-                    "description": "Adds a fact.",
-                    "parameters": { "type": "object" },
-                },
-            }],
-        });
-        let request = Request::parse(body.to_string().as_bytes()).expect("a request that parses");
+        let request = planned(
+            "<record>r</record>\n\n<profile>\nfacts\n</profile>",
+            &[json!({ "role": "user", "content": "more" })],
+        );
         let functions = json!([{
             "name": "add_fact",
-            "description": "Adds a fact.",
+            "description": null,
             "parameters": { "type": "object" },
-        }]);
+        }])
+        .to_string();
+        // The rules hold the functions, so their size counts them.
+        assert!(request.rules().contains(&functions));
         assert_eq!(
             request.sizes_line(Flow::Planner).as_deref(),
             Some(
                 format!(
                     "model: prompt bytes flow=planner rules_functions={} functions={} system=15 first_turn=46 profile=26 later_turns=4 turns=2",
                     request.rules().len(),
-                    functions.to_string().len(),
+                    functions.len(),
                 )
                 .as_str()
             )
@@ -1335,8 +1335,56 @@ mod tests {
         let plain = Request::parse(plain.to_string().as_bytes()).expect("a request that parses");
         assert_eq!(plain.sizes_line(Flow::Planner), None);
         // A first turn with no profile, or with one that is not closed, has none to count.
-        assert_eq!(profile_bytes("<record>r</record>"), 0);
-        assert_eq!(profile_bytes("<record>r</record>\n<profile>\nfacts"), 0);
+        assert_eq!(profile_span("<record>r</record>"), None);
+        assert_eq!(profile_span("<record>r</record>\n<profile>\nfacts"), None);
+    }
+
+    fn planned(first: &str, later: &[Value]) -> Request {
+        let mut messages = vec![
+            json!({ "role": "system", "content": "Keep the facts." }),
+            json!({ "role": "user", "content": first }),
+        ];
+        messages.extend_from_slice(later);
+        let body = json!({
+            "messages": messages,
+            "tools": [{
+                "type": "function",
+                "function": { "name": "add_fact", "parameters": { "type": "object" } },
+            }],
+        });
+        Request::parse(body.to_string().as_bytes()).expect("a request that parses")
+    }
+
+    #[test]
+    fn the_profile_is_in_the_system_prompt_and_the_record_and_the_later_turns_are_on_stdin() {
+        let later = [json!({ "role": "user", "content": "more" })];
+        let one = planned("<record>one</record>\n\n<profile>\nfacts\n</profile>", &[]);
+        let two = planned(
+            "<record>two</record>\n\n<profile>\nfacts\n</profile>",
+            &later,
+        );
+        let (one, two) = (one.prompt(), two.prompt());
+        let system = one.system.expect("a system prompt");
+        // Two records with the same profile have the same system prompt, so the second reads it
+        // from the cache.
+        assert_eq!(two.system.as_deref(), Some(system.as_str()));
+        assert!(
+            system.contains("Keep the facts.")
+                && system.ends_with("\n<profile>\nfacts\n</profile>\n")
+        );
+        assert!(!system.contains("<record>"));
+        assert_eq!(
+            one.stdin,
+            "\nUser:\n<record>one</record>\n\nReply to the conversation now, in one of the two forms."
+        );
+        assert_eq!(
+            two.stdin,
+            "\nUser:\n<record>two</record>\n\nUser:\nmore\n\nReply to the conversation now, in one of the two forms."
+        );
+        // With no profile, the system prompt holds the rules and the system texts only.
+        let bare = planned("<record>r</record>", &[]).prompt();
+        assert!(!bare.system.expect("a system prompt").contains("<record>"));
+        assert!(bare.stdin.contains("<record>r</record>"));
     }
 
     #[test]
