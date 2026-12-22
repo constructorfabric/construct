@@ -2,6 +2,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { t } from './translation';
 
 const SEND_FEEDBACK_ITEM = 'send-feedback';
+const CHECK_UPDATES_ITEM = 'check-for-updates';
 
 /**
  * The app's menu bar. On macOS the app's own menu carries Send Feedback; elsewhere it is in Help.
@@ -12,6 +13,8 @@ export function appMenuTemplate(options: {
   readonly appName: string;
   readonly feedbackEnabled: boolean;
   readonly sendFeedback: () => void;
+  /** Null when the build has no update address: the item is left out. */
+  readonly checkForUpdates: (() => void) | null;
 }): MenuItemConstructorOptions[] {
   const feedback: MenuItemConstructorOptions = {
     id: SEND_FEEDBACK_ITEM,
@@ -19,12 +22,17 @@ export function appMenuTemplate(options: {
     enabled: options.feedbackEnabled,
     click: options.sendFeedback,
   };
+  const updates: MenuItemConstructorOptions[] =
+    options.checkForUpdates === null
+      ? []
+      : [{ id: CHECK_UPDATES_ITEM, label: t('Update.MenuItem'), click: options.checkForUpdates }];
   if (options.platform === 'darwin') {
     return [
       {
         label: options.appName,
         submenu: [
           { role: 'about' },
+          ...updates,
           { type: 'separator' },
           feedback,
           { type: 'separator' },
@@ -48,6 +56,6 @@ export function appMenuTemplate(options: {
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
-    { role: 'help', submenu: [feedback] },
+    { role: 'help', submenu: [feedback, ...updates] },
   ];
 }

@@ -1,6 +1,7 @@
 import type { VaultApi } from './vault-protocol';
 import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
+import type { AppUpdateApi } from './app-update-protocol';
 import type { FeedbackApi } from './feedback-protocol';
 import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
@@ -129,6 +130,7 @@ export type AgentStatus =
 
 export type ConstructAgentApi = VaultApi &
   ModelSettingsApi &
+  AppUpdateApi &
   BrowserChatApi &
   ChatApi &
   MemoryClientApi &
