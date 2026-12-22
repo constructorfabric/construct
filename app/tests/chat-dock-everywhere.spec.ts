@@ -162,14 +162,19 @@ const resizeWindow = (app: ElectronApplication, width: number, height: number) =
 const stored = (page: Page) =>
   page.evaluate(() => window.localStorage.getItem('construct.chat-dock'));
 
+async function narrowOpenChat(app: ElectronApplication, page: Page): Promise<void> {
+  // Launching narrow starts with chat closed. Resize only once the column is open.
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await resizeWindow(app, 760, 560);
+  await page.waitForFunction(() => window.innerWidth <= 800);
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
+}
+
 test('in a narrow window the open chat is the page, a page that is chosen gives it back, and the narrow window leaves what is remembered alone', async ({
   app,
   page,
 }) => {
-  await resizeWindow(app, 760, 560);
-  await page.waitForFunction(() => window.innerWidth <= 800);
-  // The column has no room beside a page here, so it is the whole page.
-  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
+  await narrowOpenChat(app, page);
   await screenshotBothThemes(page, 'chat-narrow-page');
 
   await openPage(page, 'Memory');
@@ -197,8 +202,7 @@ test('a chat that a narrow window gave its page to comes back as the column when
   app,
   page,
 }) => {
-  await resizeWindow(app, 760, 560);
-  await page.waitForFunction(() => window.innerWidth <= 800);
+  await narrowOpenChat(app, page);
   await openPage(page, 'Memory');
   await expect(dock(page)).toHaveAttribute('data-mode', 'closed');
   await resizeWindow(app, 1100, 700);
