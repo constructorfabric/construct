@@ -163,6 +163,13 @@ function Workspace({
   const [ticketOnPage, setTicketOnPage] = useState(false);
   // A late first-run response must respect navigation since launch.
   const navigated = useRef(false);
+  // The page the feedback says the person was on.
+  const shownLabel = chatIsPage
+    ? t('App.Chat')
+    : t(pages.find((entry) => entry.page === page)?.label ?? 'App.Chat');
+  useEffect(() => {
+    void window.constructAgent.setFeedbackPage(shownLabel);
+  }, [shownLabel]);
   const openPage = (target: Page): void => {
     navigated.current = true;
     setMemoryThing(null);
@@ -504,15 +511,6 @@ function Workspace({
           )}
         </SidebarContent>
         <SidebarFooter>
-          {userName === '' ? null : (
-            <div id="sidebar-user" className={styles.user} title={userName}>
-              <span className={styles.avatar} aria-hidden>
-                {userName.charAt(0)}
-              </span>
-              {compact ? null : <span className={styles.userName}>{userName}</span>}
-            </div>
-          )}
-          <AgentStatusLine state={state} compact={compact} />
           {page === 'glasshouse' && !chatIsPage ? null : (
             <SidebarMenu>
               <MenuItem
@@ -526,6 +524,15 @@ function Workspace({
               />
             </SidebarMenu>
           )}
+          {userName === '' ? null : (
+            <div id="sidebar-user" className={styles.user} title={userName}>
+              <span className={styles.avatar} aria-hidden>
+                {userName.charAt(0)}
+              </span>
+              {compact ? null : <span className={styles.userName}>{userName}</span>}
+            </div>
+          )}
+          <AgentStatusLine state={state} compact={compact} />
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>

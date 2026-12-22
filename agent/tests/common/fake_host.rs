@@ -99,6 +99,7 @@ impl FakeHost {
         Connection {
             port: self.addr.port(),
             token: TOKEN.into(),
+            connector_token: String::new(),
         }
     }
 

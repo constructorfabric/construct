@@ -392,12 +392,88 @@ impl Live {
     }
 }
 
-/// Adds `fact` to the memory of the scratch agent whose files are under `root`, as an
-/// administrator does through the host's own port and token. Nothing is sent to a model.
+/// What the memory says of the links of one fact, as the app shows them on the fact's card: each
+/// neighbour one link away, with the way the link goes. Empty when the fact has none.
+#[must_use]
+pub fn links_text(root: &Path, fact_id: &str) -> String {
+    let read = || -> Option<String> {
+        let connection: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("run/construct/connection.json")).ok()?,
+        )
+        .ok()?;
+        let subject = toolkit_security::constants::DEFAULT_SUBJECT_ID;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get(&format!(
+                "http://127.0.0.1:{}/construct/v1/subjects/{subject}/profile/nodes/{fact_id}",
+                connection["port"]
+            ))
+            .header(
+                "Authorization",
+                format!("Bearer {}", connection["token"].as_str()?),
+            )
+            .call()
+            .ok()?;
+        if response.status().as_u16() != 200 {
+            return None;
+        }
+        let node: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
+        let mut said = Vec::new();
+        for group in node["neighbours"].as_array().into_iter().flatten() {
+            let link = group["link"].as_str().unwrap_or_default();
+            for neighbour in group["neighbours"].as_array().into_iter().flatten() {
+                let value = &neighbour["node"]["value"];
+                let name = value["name"]
+                    .as_str()
+                    .or_else(|| value["id"].as_str())
+                    .map_or_else(|| value.to_string(), str::to_owned);
+                said.push(if neighbour["direction"] == "in" {
+                    format!("{name} {link} it")
+                } else {
+                    format!("it {link} {name}")
+                });
+            }
+        }
+        Some(said.join("; "))
+    };
+    read().unwrap_or_default()
+}
+
+/// Adds the facts of a starting profile to the memory of the scratch agent whose files are
+/// under `root`, in order; a link of a fact points to one added before it.
+///
+/// # Errors
+/// A fixed text with the status the host answered, never a fact.
+pub fn add_facts(root: &Path, facts: &[Fact]) -> Result<(), String> {
+    let mut ids: Vec<String> = Vec::with_capacity(facts.len());
+    for fact in facts {
+        let links = fact
+            .links
+            .iter()
+            .map(|link| {
+                ids.get(link.to)
+                    .map(|id| json!({ "kind": link.kind, "to": id }))
+                    .ok_or_else(|| {
+                        "a link of the starting profile points to a later fact".to_owned()
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.push(add_fact(root, fact, &links)?);
+    }
+    Ok(())
+}
+
+/// Adds `fact` with `links` (`{kind, to}`, `to` the id of a fact held already) to the memory of
+/// the scratch agent whose files are under `root`, as an administrator does through the host's
+/// own port and token. Nothing is sent to a model. Gives the id of the new fact.
 ///
 /// # Errors
 /// A fixed text with the status the host answered, never the fact.
-pub fn add_fact(root: &Path, fact: &Fact) -> Result<(), String> {
+fn add_fact(root: &Path, fact: &Fact, links: &[Value]) -> Result<String, String> {
     let connection: Value = std::fs::read_to_string(root.join("run/construct/connection.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -411,17 +487,27 @@ pub fn add_fact(root: &Path, fact: &Fact) -> Result<(), String> {
         .http_status_as_error(false)
         .build()
         .into();
-    let response = agent
+    let mut body = json!({ "property": fact.property, "value": fact.value });
+    if !links.is_empty() {
+        body["links"] = Value::Array(links.to_vec());
+    }
+    let mut response = agent
         .post(&format!(
             "http://127.0.0.1:{}/construct/v1/admin/subjects/{subject}/facts",
             connection["port"]
         ))
         .header("Authorization", format!("Bearer {token}"))
         .header("Content-Type", "application/json")
-        .send(json!({ "property": fact.property, "value": fact.value }).to_string())
+        .send(body.to_string())
         .map_err(|_| "the starting profile could not be sent".to_owned())?;
     match response.status().as_u16() {
-        201 => Ok(()),
+        201 => response
+            .body_mut()
+            .read_to_string()
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|stored| stored["fact_id"].as_str().map(str::to_owned))
+            .ok_or_else(|| "the host gave no id for a fact of the starting profile".to_owned()),
         status => Err(format!(
             "the host refused a fact of the starting profile: {status}"
         )),
@@ -430,7 +516,7 @@ pub fn add_fact(root: &Path, fact: &Fact) -> Result<(), String> {
 
 impl Session for Live {
     fn seed(&mut self, facts: &[Fact]) -> Result<(), String> {
-        facts.iter().try_for_each(|fact| add_fact(&self.root, fact))
+        add_facts(&self.root, facts)
     }
 
     fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String> {
@@ -475,12 +561,14 @@ impl Session for Live {
             for category in profile["categories"].as_array().into_iter().flatten() {
                 for fact in category["facts"].as_array().into_iter().flatten() {
                     let value = &fact["value"];
+                    let links =
+                        links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
                     held.push(Held {
                         kind: fact["property"].as_str().unwrap_or_default().to_owned(),
                         value: value["name"]
                             .as_str()
                             .map_or_else(|| value.to_string(), str::to_owned),
-                        text: value.to_string(),
+                        text: format!("{value} {links}").trim_end().to_owned(),
                     });
                 }
             }

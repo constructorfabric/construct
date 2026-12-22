@@ -96,6 +96,7 @@ impl Host {
         Connection {
             port: self.port,
             token: common::fake_host::TOKEN.into(),
+            connector_token: String::new(),
         }
     }
 }
@@ -352,6 +353,7 @@ impl Stand {
         self.rig.link.set(Connection {
             port,
             token: common::fake_host::TOKEN.into(),
+            connector_token: String::new(),
         });
     }
 

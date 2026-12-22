@@ -148,6 +148,35 @@ fn a_send_stores_every_field() {
 
 #[test]
 #[ignore = "needs Postgres"]
+fn a_like_or_a_dislike_alone_is_kept_with_an_empty_text() {
+    let home = TempDir::new("rating-only");
+    let service = Service::start(&home);
+    let name = marker("rating-only");
+
+    for (body, liked) in [
+        (
+            json!({"liked": true, "name": name, "source": "phone"}),
+            true,
+        ),
+        (
+            json!({"text": "", "liked": false, "name": name, "source": "computer"}),
+            false,
+        ),
+        (
+            json!({"text": "  \n", "liked": true, "name": name, "source": "computer"}),
+            true,
+        ),
+    ] {
+        let (status, reply) = send(&service, &body);
+        assert_eq!(status, 201, "{body}");
+        let row = stored(reply["id"].as_str().unwrap()).unwrap();
+        assert_eq!(row.text, "", "{body}");
+        assert_eq!(row.liked, Some(liked), "{body}");
+    }
+}
+
+#[test]
+#[ignore = "needs Postgres"]
 fn a_wrong_source_or_an_empty_text_gets_400_and_is_not_kept() {
     let home = TempDir::new("invalid");
     let service = Service::start(&home);
@@ -158,8 +187,10 @@ fn a_wrong_source_or_an_empty_text_gets_400_and_is_not_kept() {
         json!({"text": text("a"), "source": "tablet"}),
         json!({"text": text("b"), "source": ""}),
         json!({"text": text("c"), "source": "Phone"}),
+        // No text without a like or a dislike.
         json!({"text": "", "source": "phone"}),
         json!({"text": "  \n", "source": "computer"}),
+        json!({"text": "", "liked": null, "source": "phone"}),
         // A text or a name Postgres cannot keep, or past its limit.
         json!({"text": text("nul\u{0}"), "source": "phone"}),
         json!({"text": text("d"), "name": "a\u{0}b", "source": "phone"}),

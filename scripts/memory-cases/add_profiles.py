@@ -29,7 +29,7 @@ def links_of(recipe, case):
         ticket = next(e for e in expect if e["type"] == "ticket")
         project = next(e for e in expect if e["type"] == "project")
         return [project], [{"from": {"kind": "ticket", "value": ticket["value"]}, "to": project}]
-    if recipe in ("context-part", "request-project", "request-product"):
+    if recipe in ("context-part", "request-project", "request-product", "passing-work-project"):
         parent = expect[0]
         kind = "part" if recipe == "context-part" else "work"
         return [parent], [{"from": {"kind": kind, "value": parent["details"][0]}, "to": parent}]

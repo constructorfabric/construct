@@ -44,6 +44,19 @@ pub struct Entity {
 pub struct Fact {
     pub property: String,
     pub value: Value,
+    /// Links from this fact to facts added before it.
+    #[serde(default)]
+    pub links: Vec<FactLink>,
+}
+
+/// A link from a fact of the starting profile to an earlier fact of it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactLink {
+    /// The kind of the link in the profile schema, such as `belongs_to`.
+    pub kind: String,
+    /// The place of the fact it points to in the starting profile; it comes before this fact.
+    pub to: usize,
 }
 
 #[derive(Deserialize)]
@@ -60,16 +73,33 @@ pub struct Step {
     pub absent: Vec<Entity>,
 }
 
+/// A session already in the form the host stores (`records/<tool>/<session>.jsonl`: `mark` and
+/// `turn` lines). The file is past the connector, so no log is written for it; the host's own
+/// backfill reads it.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Records {
+    /// The file; a relative path is read from the folder of the case files.
+    pub file: String,
+    /// Keeps only what a person typed, the shape of an extract of prompts: no marks, no replies.
+    #[serde(default)]
+    pub user_only: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case {
     pub name: String,
     pub folder: String,
+    /// The case is a stored session instead of `steps`.
+    #[serde(default)]
+    pub records: Option<Records>,
     /// What the memory holds before the first message. A case that needs the planner to know
     /// something it cannot learn from the messages (the product a tracker project belongs to)
     /// states it here. Most cases have none.
     #[serde(default)]
     pub profile: Vec<Fact>,
+    #[serde(default)]
     pub steps: Vec<Step>,
     /// The format of the log the case is written in; Claude Code when it says nothing.
     #[serde(default)]
@@ -129,6 +159,43 @@ impl Case {
         wanted.extend(of(&self.forbid, true));
         wanted
     }
+}
+
+/// The lines of a stored session, with the lines that are no record left out; with `user_only` only
+/// the turns a person typed stay. Returns the lines and the session id of the first one.
+///
+/// # Errors
+/// The text of a line that is not a record of a session, without its content.
+pub fn records_lines(text: &str, user_only: bool) -> Result<(Vec<String>, String), String> {
+    let mut kept = Vec::new();
+    let mut session = String::new();
+    for (n, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let value: Value = serde_json::from_str(line)
+            .map_err(|_| format!("line {} is not a record of a session", n + 1))?;
+        let kind = value["kind"].as_str().unwrap_or_default();
+        if !matches!(kind, "mark" | "turn") {
+            return Err(format!("line {} is no mark and no turn", n + 1));
+        }
+        if session.is_empty() {
+            value["session"]
+                .as_str()
+                .unwrap_or_default()
+                .clone_into(&mut session);
+        }
+        if user_only && !(kind == "turn" && value["author"] == "person" && value["role"] == "user")
+        {
+            continue;
+        }
+        kept.push(line.to_owned());
+    }
+    if session.is_empty() {
+        return Err("the file has no session".into());
+    }
+    Ok((kept, session))
 }
 
 /// The committed cases.
@@ -205,6 +272,19 @@ pub trait Session {
     /// A fixed text for a run that cannot go on.
     fn say_step(&mut self, case: &Case, step: &Step) -> Result<(), String> {
         self.say(&case.folder, &step.messages)
+    }
+
+    /// Puts the stored session of a case into the host and waits until it has planned every prompt.
+    ///
+    /// # Errors
+    /// A fixed text for a run that cannot go on; by default, that the session cannot do this.
+    fn say_records(
+        &mut self,
+        _case: &Case,
+        _lines: &[String],
+        _session: &str,
+    ) -> Result<(), String> {
+        Err("this check cannot play stored sessions".into())
     }
 
     /// Puts `facts` into the memory before the first message.
@@ -353,6 +433,12 @@ fn run_case(
     if !case.profile.is_empty() {
         session.seed(&case.profile)?;
     }
+    if let Some(records) = &case.records {
+        let text = std::fs::read_to_string(&records.file)
+            .map_err(|e| format!("{}: {}", records.file, e.kind()))?;
+        let (lines, id) = records_lines(&text, records.user_only)?;
+        session.say_records(case, &lines, &id)?;
+    }
     for step in &case.steps {
         session.say_step(case, step)?;
         if !step.absent.is_empty() {
@@ -386,4 +472,52 @@ fn run_case(
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
     Ok(no_verdict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = concat!(
+        r#"{"kind":"mark","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:00Z","folder":"/w/p"}"#,
+        "\n",
+        r#"{"kind":"turn","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:01Z","folder":"/w/p","role":"user","author":"person","text":"open the Portal"}"#,
+        "\n",
+        r#"{"kind":"turn","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:02Z","folder":"/w/p","role":"assistant","author":"unknown","text":"ok"}"#,
+        "\n",
+        r#"{"kind":"mark","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:03Z","folder":"/w/p","tools":["Bash"]}"#,
+        "\n",
+    );
+
+    #[test]
+    fn a_stored_session_is_kept_whole_or_as_what_the_person_typed() {
+        let (all, id) = records_lines(SESSION, false).unwrap();
+        assert_eq!((all.len(), id.as_str()), (4, "s-1"));
+        let (typed, _) = records_lines(SESSION, true).unwrap();
+        assert_eq!(typed.len(), 1);
+        assert!(typed[0].contains("open the Portal"));
+    }
+
+    #[test]
+    fn a_line_that_is_no_record_is_refused_without_its_text() {
+        let err = records_lines("{\"kind\":\"x\",\"text\":\"secret\"}", false).unwrap_err();
+        assert!(!err.contains("secret"), "{err}");
+        assert!(records_lines("not json", false).is_err());
+        assert!(records_lines("", false).is_err());
+    }
+
+    #[test]
+    fn a_case_of_records_has_no_steps_and_keeps_deny_unknown_fields() {
+        let case: Case = serde_json::from_str(
+            r#"{"name":"n","folder":"/f","records":{"file":"a.jsonl","user_only":true},"expect":[]}"#,
+        )
+        .unwrap();
+        assert!(case.steps.is_empty() && case.records.is_some_and(|r| r.user_only));
+        assert!(
+            serde_json::from_str::<Case>(
+                r#"{"name":"n","folder":"/f","records":{"file":"a","other":1},"expect":[]}"#
+            )
+            .is_err()
+        );
+    }
 }

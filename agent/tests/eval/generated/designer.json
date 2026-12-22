@@ -44,9 +44,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Drenkrirgak",
-          "summary": "Its issues are in the tracker project CFD."
+          "name": "Drenkrirgak"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "CFD-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -211,9 +222,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Krolzhexnol",
-          "summary": "Its issues are in the tracker project ZNF."
+          "name": "Krolzhexnol"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "ZNF-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -437,9 +459,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Trarzhimvo",
-          "summary": "Its issues are in the tracker project GFM."
+          "name": "Trarzhimvo"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "GFM-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -622,9 +655,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Vlalvlirdruk",
-          "summary": "Its umbrella ticket is GFM-1437."
+          "name": "Vlalvlirdruk"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "GFM-1437"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -799,9 +843,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Giktrelpek",
-          "summary": "Its issues are in the tracker project VKC."
+          "name": "Giktrelpek"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "VKC-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1190,9 +1245,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Mamtroxgik",
-          "summary": "Its umbrella ticket is RSD-4015."
+          "name": "Mamtroxgik"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "RSD-4015"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1325,9 +1391,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Kamvlomven",
-          "summary": "Its issues are in the tracker project QMP."
+          "name": "Kamvlomven"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "QMP-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1486,9 +1563,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Skurvlamvu refresh",
-          "summary": "Its umbrella ticket is CFM-6302."
+          "name": "Skurvlamvu refresh"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "CFM-6302"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1537,9 +1625,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Lexdrorpa",
-          "summary": "Its issues are in the tracker project NJM."
+          "name": "Lexdrorpa"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "NJM-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1759,9 +1858,20 @@
       {
         "property": "project",
         "value": {
-          "name": "Makdralzhox rollout",
-          "summary": "Its umbrella ticket is TRS-7825."
+          "name": "Makdralzhox rollout"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "TRS-7825"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -1810,9 +1920,20 @@
       {
         "property": "product",
         "value": {
-          "name": "Zumkrolkex",
-          "summary": "Its issues are in the tracker project JHV."
+          "name": "Zumkrolkex"
         }
+      },
+      {
+        "property": "ticket",
+        "value": {
+          "id": "JHV-1"
+        },
+        "links": [
+          {
+            "kind": "belongs_to",
+            "to": 0
+          }
+        ]
       }
     ]
   },
@@ -2231,5 +2352,385 @@
       }
     ],
     "forbid": []
+  },
+  {
+    "name": "s4-designer-w0-partial-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a checklist for Kendruxvlur? Marketing and Support are the two teams on it, so split the items between them. No goal and no date yet, just the list."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Kendruxvlur rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Kendruxvlur"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w0-passing-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you sketch a short plan for Vokdrentrin? Support and Engineering are both in on it and we're building it all in Reltrolzhon."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vokdrentrin",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Reltrolzhon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Vokdrentrin"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w0-passing-work-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a mockup for the empty states? Just one screen, centered illustration with a short grey line under it and a single blue button, lots of white space around. Keep it in Zhilvlulskom, same 8px spacing and card radius as the rest."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Kendruxvlur rollout",
+        "details": [
+          "empty states"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zhilvlulskom",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "empty states"
+      },
+      {
+        "type": "project",
+        "value": "Zhilvlulskom"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Kendruxvlur rollout",
+          "summary": "The empty states is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w1-passing-name-project-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a handoff checklist for Mondrilzhik: states, sizes, behaviour, all built on Sukkrakbix. Engineering and Support both get it, so write it for them."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mondrilzhik",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Sukkrakbix",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Mondrilzhik"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w1-passing-work-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a mockup for the onboarding screens? Keep it short: three cards on a white background, 24px padding, big primary button at the bottom in our usual blue. It's all built with Sukkrakbix."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Drakzhukzhu rollout",
+        "details": [
+          "onboarding screens"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Sukkrakbix",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding screens"
+      },
+      {
+        "type": "project",
+        "value": "Sukkrakbix"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Drakzhukzhu rollout",
+          "summary": "The onboarding screens is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w2-passing-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a mockup for the Nokskomzhuk rollout, Support and Research both use it day to day. Built on Vlurkroxlon components. Handoff checklist style please: states, sizes, behaviour."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nokskomzhuk rollout",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Vlurkroxlon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Nokskomzhuk rollout"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w2-passing-work-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a short plan for the checkout screens, one pass, for the dev handoff: states, sizes, behaviour. Everything should sit on Vlurkroxlon components."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nokskomzhuk rollout",
+        "details": [
+          "checkout screens"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Vlurkroxlon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "checkout screens"
+      },
+      {
+        "type": "project",
+        "value": "Vlurkroxlon"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Nokskomzhuk rollout",
+          "summary": "The checkout screens is a piece of its work."
+        }
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w3-partial-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you sketch a short plan for Gikdralvlal? Support wants the ticket flows cleaned up first, Research needs the handoff specs to test against, and Engineering is waiting on the component states."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gikdralvlal study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Gikdralvlal"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w3-passing-name-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you sketch a short plan for the Gikdralvlal study? Support, Research and Engineering are all in it, so I'd like each team's part laid out in a few rows, and all the screens and components in Lamvlokku need to be covered too."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gikdralvlal study",
+        "details": []
+      },
+      {
+        "type": "product",
+        "value": "Lamvlokku",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Gikdralvlal study"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w3-passing-work-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a handoff checklist for the onboarding screens: states (default, loading, error, empty), sizes, behaviour on back and skip. All built on Sunskandra, so use its tokens."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gikdralvlal study",
+        "details": [
+          "onboarding screens"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Sunskandra",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding screens"
+      },
+      {
+        "type": "project",
+        "value": "Sunskandra"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Gikdralvlal study",
+          "summary": "The onboarding screens is a piece of its work."
+        }
+      }
+    ]
   }
 ]

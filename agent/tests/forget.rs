@@ -94,7 +94,7 @@ const NOTES_AND_MAIL: &str = r#"{"reads":{"apps":[
 fn switching_an_application_off_removes_its_records_and_keeps_the_others() {
     let rig = Rig::new();
     rig.reads(NOTES_AND_MAIL);
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     for time in [DAY_ONE, DAY_TWO] {
         rig.keep(time, "Notes", "test.Notes", "Shopping", "");
         rig.keep(time, "Mail", "test.Mail", "Inbox", "");
@@ -111,7 +111,7 @@ fn switching_a_host_off_removes_the_pages_of_that_host_only() {
     rig.reads(
         r#"{"reads":{"hosts":[{"host":"a.example","on":true},{"host":"b.example","on":true}]}}"#,
     );
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     rig.keep(
         DAY_ONE,
         "Safari",
@@ -142,7 +142,7 @@ fn switching_a_host_off_removes_the_pages_of_that_host_only() {
 fn typing_the_chats_of_an_application_removes_the_texts_of_the_other_chats() {
     let rig = Rig::new();
     rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","name":"Zulip","on":true}]}}"#);
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     rig.keep(DAY_ONE, "Zulip", "test.Zulip", "Ann", "");
     rig.keep(DAY_ONE, "Zulip", "test.Zulip", "Bob", "");
     rig.keep(DAY_ONE, "Zulip", "test.Zulip", "Ann and Bob", "");
@@ -155,7 +155,7 @@ fn typing_the_chats_of_an_application_removes_the_texts_of_the_other_chats() {
 fn a_record_without_a_bundle_id_is_matched_by_its_application_name() {
     let rig = Rig::new();
     rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Mail","name":"Mail","on":false}]}}"#);
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     rig.keep(DAY_ONE, "notes", "", "Shopping", "");
     rig.keep(DAY_ONE, "MAIL", "", "Inbox", "");
     rig.keep(DAY_ONE, "Chess", "", "Game", "");
@@ -168,7 +168,7 @@ fn a_record_without_a_bundle_id_is_matched_by_its_application_name() {
 fn a_record_of_an_application_or_host_with_no_entry_is_never_forgotten() {
     let rig = Rig::new();
     rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Mail","on":false}]}}"#);
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     rig.keep(DAY_ONE, "Chess", "test.Chess", "Game", "");
     rig.keep(
         DAY_ONE,
@@ -218,7 +218,7 @@ fn the_start_removes_the_records_of_what_is_off_and_the_rewritten_file_stays_pri
         })
         .unwrap();
     rig.keep(DAY_TWO, "Mail", "test.Mail", "Inbox", "");
-    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None, None);
     // What has no entry (the other host) stays; a private tab and a tab with no address go.
     assert_eq!(
         rig.kept("2026-12-05"),

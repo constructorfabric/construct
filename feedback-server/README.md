@@ -11,7 +11,7 @@ takes it on one route, lists it and gives back a screenshot on others (for admin
 
 | Field         | Type              | Rule                                                                                                                                                                   |
 | ------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`        | string            | required, not blank, at most 10000 characters                                                                                                                          |
+| `text`        | string            | not blank, at most 10000 characters; may be blank or absent when `liked` is set (kept as empty)                                                                        |
 | `liked`       | boolean or `null` | optional                                                                                                                                                               |
 | `name`        | string or `null`  | optional, trimmed (blank is no name), at most 200 characters                                                                                                           |
 | `source`      | string            | required, `computer` or `phone`                                                                                                                                        |

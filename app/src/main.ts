@@ -47,17 +47,23 @@ import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
 import { createFeedbackHandler, feedbackAddress } from './feedback-calls';
 import {
   FEEDBACK_CLOSE_CHANNEL,
-  FEEDBACK_MARKUP_CHANNEL,
-  FEEDBACK_MARKUP_END_CHANNEL,
+  FEEDBACK_CONTEXT_CHANNEL,
+  FEEDBACK_DRAFT_CHANNEL,
+  FEEDBACK_DRAFT_SAVE_CHANNEL,
   FEEDBACK_OPEN_CHANNEL,
+  FEEDBACK_PAGE_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
+  FEEDBACK_SIZE_CHANNEL,
 } from './feedback-protocol';
+import type { FeedbackContext } from './feedback-protocol';
 import {
-  endFeedbackMarkUp,
+  feedbackContext,
+  feedbackDraft,
   feedbackPicture,
-  markUpFeedbackPicture,
   openFeedbackWindow,
+  saveFeedbackDraft,
+  sizeFeedbackWindow,
 } from './feedback-window';
 import { todayTracked } from './today-tracked';
 import { readFullName, readUserName } from './user-name';
@@ -358,6 +364,22 @@ const registerAgent = async () => {
 // The Glasshouse page's web page is drawn above the window, and no window opens over it.
 let glasshouseShown = false;
 
+// The page the app's window shows, as its page tells it, for the feedback's context.
+let shownPage = '';
+
+const systemNames: Readonly<Record<string, string>> = {
+  darwin: 'macOS',
+  win32: 'Windows',
+  linux: 'Linux',
+};
+
+/** The app's version, the system with its version, and the page shown now. */
+const feedbackContextNow = (): FeedbackContext => ({
+  appVersion: app.getVersion(),
+  system: `${systemNames[process.platform] ?? process.platform} ${process.getSystemVersion()}`,
+  page: shownPage,
+});
+
 /** Opens the feedback window, from the menu or the sidebar, unless the Glasshouse page is shown. */
 const openFeedback = async (): Promise<void> => {
   if (!workspaceOpen() || glasshouseShown) return;
@@ -365,6 +387,7 @@ const openFeedback = async (): Promise<void> => {
   await openFeedbackWindow(
     mainWindow,
     () => workspaceOpen() && !glasshouseShown && generation === memoryGeneration,
+    feedbackContextNow,
   );
 };
 
@@ -518,6 +541,7 @@ function startApp(): void {
     const sendFeedback = createFeedbackHandler({
       address: feedbackAddress(process.env),
       readName: readFullName,
+      context: feedbackContext,
     });
     ipcMain.handle(FEEDBACK_OPEN_CHANNEL, () => openFeedback());
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => {
@@ -525,12 +549,18 @@ function startApp(): void {
       return sendFeedback(input);
     });
     ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => (workspaceOpen() ? feedbackPicture() : null));
-    ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) => {
-      if (!workspaceOpen()) throw new Error('Construct is locked');
-      return markUpFeedbackPicture(sender, png);
+    ipcMain.handle(FEEDBACK_CONTEXT_CHANNEL, () => (workspaceOpen() ? feedbackContext() : null));
+    ipcMain.handle(FEEDBACK_DRAFT_CHANNEL, () => (workspaceOpen() ? feedbackDraft() : null));
+    ipcMain.handle(FEEDBACK_DRAFT_SAVE_CHANNEL, ({ sender }, draft: unknown) => {
+      if (workspaceOpen()) saveFeedbackDraft(sender, draft);
     });
-    ipcMain.handle(FEEDBACK_MARKUP_END_CHANNEL, ({ sender }) => {
-      endFeedbackMarkUp(sender);
+    ipcMain.handle(FEEDBACK_SIZE_CHANNEL, ({ sender }, layout: unknown) => {
+      if (workspaceOpen()) sizeFeedbackWindow(sender, layout);
+    });
+    ipcMain.handle(FEEDBACK_PAGE_CHANNEL, ({ sender }, page: unknown) => {
+      if (workspaceOpen() && sender === mainWindow?.webContents && typeof page === 'string') {
+        shownPage = page.slice(0, 100);
+      }
     });
     ipcMain.handle(FEEDBACK_CLOSE_CHANNEL, ({ sender }) => {
       BrowserWindow.fromWebContents(sender)?.close();
@@ -867,6 +897,7 @@ function startApp(): void {
         if (previous.state === 'unlocked' && next.state !== 'unlocked') {
           // The auxiliary windows and native web views outlive a React tree.
           memoryGeneration += 1;
+          shownPage = '';
           webLinks.pause();
           traysShow.reset();
           settings.cancelMemoryCheck();

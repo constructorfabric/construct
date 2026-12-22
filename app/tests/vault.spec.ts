@@ -87,6 +87,15 @@ async function exerciseLinks(app: ElectronApplication, page: Page): Promise<void
         return results.every((result) => result.status === 'rejected');
       }, url);
       expect(denied).toBe(true);
+      const feedback = await page.evaluate(async () => {
+        const api = window.constructAgent;
+        return Promise.all([
+          api.getFeedbackDraft(),
+          api.getFeedbackPicture(),
+          api.getFeedbackContext(),
+        ]);
+      });
+      expect(feedback).toEqual([null, null, null]);
       expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(
         1,
       );
@@ -97,6 +106,18 @@ async function exerciseLinks(app: ElectronApplication, page: Page): Promise<void
       await expect(page.locator('#browser-tabs > li:not(:last-child)')).toHaveCount(1);
       if (path === '/first') {
         await page.evaluate(() => window.constructAgent.openFeedback());
+        // Playwright also reports the browser tab as a window.
+        const feedbackForm = () =>
+          app.windows().find((window) => window.url().endsWith('#feedback'));
+        await expect.poll(feedbackForm).toBeDefined();
+        const form = feedbackForm();
+        if (!form) throw new Error('feedback window closed before editing');
+        await form.getByLabel('Your feedback').fill('Private draft');
+        await expect
+          .poll(() =>
+            form.evaluate(async () => (await window.constructAgent.getFeedbackDraft())?.text),
+          )
+          .toBe('Private draft');
         const count = await app.evaluate(({ BrowserWindow, powerMonitor }) => {
           const count = BrowserWindow.getAllWindows().length;
           powerMonitor.emit('lock-screen');

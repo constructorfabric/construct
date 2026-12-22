@@ -48,7 +48,7 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::memory_check::real::{
-    add_fact, apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
+    add_facts, apply_claude_sign_in, claude_sign_in, links_text, sweep_old_scratch,
 };
 use construct_agent::memory_check::{Case, log};
 use construct_agent::model::{ClaudeModelName, Flow};
@@ -81,7 +81,21 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let cases: Vec<Case> =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        for case in cases {
+        for mut case in cases {
+            if let Some(records) = case.records.as_mut() {
+                // A relative file is read from the folder of the case files.
+                let path = dir.join(&records.file);
+                records.file = path.to_string_lossy().into_owned();
+                let ok = std::fs::read_to_string(&path)
+                    .is_ok_and(|t| construct_agent::memory_check::records_lines(&t, false).is_ok());
+                if !ok || !case.steps.is_empty() {
+                    return Err(format!(
+                        "{}: the case {} is not usable",
+                        file.display(),
+                        case.name
+                    ));
+                }
+            }
             if !names.insert(case.name.clone()) {
                 return Err(format!(
                     "{}: the case {} is twice",
@@ -89,7 +103,7 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
                     case.name
                 ));
             }
-            if case.steps.is_empty()
+            if (case.steps.is_empty() && case.records.is_none())
                 || case.steps.iter().any(|s| {
                     s.messages.is_empty()
                         || s.messages.iter().any(|m| m.trim().is_empty())
@@ -115,6 +129,9 @@ const SET: &str = "CONSTRUCT_EVAL_SET";
 
 /// Takes only the generated cases of one persona (`developer`, `pm`, `learner`, `designer`), so a full run
 /// can be split into runs short enough for one sitting. Unset takes every persona.
+/// `none` leaves the committed cases out of a run, so a run of local cases alone does not pay for them.
+const COMMITTED: &str = "CONSTRUCT_EVAL_COMMITTED";
+
 const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
 
 /// A file the run appends one line to for each case it finishes, and reads again at the start: a run
@@ -219,7 +236,11 @@ fn cases_of_the_run() -> Vec<Labelled> {
         persona: String::new(),
         ways: BTreeMap::new(),
     };
-    let mut all: Vec<Labelled> = cases().into_iter().map(|c| plain(c, "committed")).collect();
+    let mut all: Vec<Labelled> = if std::env::var(COMMITTED).as_deref() == Ok("none") {
+        Vec::new()
+    } else {
+        cases().into_iter().map(|c| plain(c, "committed")).collect()
+    };
     match std::env::var(SET).as_deref() {
         Err(_) | Ok("smoke") => all.extend(
             generated_cases(&generated_dir(), true).unwrap_or_else(|e| panic!("{SET}: {e}")),
@@ -392,6 +413,23 @@ fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
         r#"[{"name":"turns","folder":"/f","steps":[{"messages":["x"],"turns":[{"role":"user","text":"y"}]}],"expect":[{"type":"project","value":"Q"}]}]"#,
     )
     .unwrap();
+    assert!(local_cases(&dir).err().unwrap().contains("not usable"));
+    std::fs::remove_file(dir.join("c.json")).unwrap();
+    // A case of a stored session names a file of the folder; a file that is no session is refused.
+    std::fs::write(
+        dir.join("s.jsonl"),
+        r#"{"kind":"turn","tool":"claude-code","session":"s-1","time":"2026-01-01T10:00:01Z","folder":"/f","role":"user","author":"person","text":"hi"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("c.json"),
+        r#"[{"name":"stored","folder":"/f","records":{"file":"s.jsonl"},"expect":[{"type":"project","value":"Q"}]}]"#,
+    )
+    .unwrap();
+    let cases = local_cases(&dir).unwrap();
+    let stored = cases.iter().find(|c| c.name == "stored").unwrap();
+    assert!(stored.records.as_ref().unwrap().file.ends_with("/s.jsonl"));
+    std::fs::write(dir.join("s.jsonl"), "no record").unwrap();
     assert!(local_cases(&dir).err().unwrap().contains("not usable"));
     std::fs::remove_file(dir.join("c.json")).unwrap();
     assert!(local_cases(&dir.join("missing")).is_err());
@@ -893,6 +931,43 @@ impl Stand {
         }
     }
 
+    /// Puts a stored session where the host keeps its records and has it planned by a backfill, the
+    /// way a person's earlier sessions are. The lines are already past the connector.
+    fn play_records(&self, lines: &[String], session: &str) {
+        let dir = self.root.join("data/construct/records/claude-code");
+        std::fs::create_dir_all(&dir).unwrap();
+        let name: String = session
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        std::fs::write(dir.join(format!("{name}.jsonl")), lines.join("\n") + "\n").unwrap();
+        let reply = self.ask(r#"backfill {"days":20000}"#);
+        assert!(reply.get("error").is_none(), "{reply}");
+        self.wait("the backfill", Duration::from_mins(60), |s| {
+            let backfill = &s["facts"]["backfill"];
+            assert_ne!(backfill["state"], "stopped", "{backfill}");
+            // A backfill whose last prompt failed stays `running` in the host; every prompt is out
+            // of the queue and counted as sent or failed then, which is the end of the run.
+            let counted =
+                backfill["sent"].as_u64().unwrap_or(0) + backfill["failed"].as_u64().unwrap_or(0);
+            backfill["left"] == 0
+                && (backfill["state"] == "done"
+                    || counted >= backfill["total"].as_u64().unwrap_or(0))
+        });
+        let status = self.status().unwrap();
+        let backfill = &status["facts"]["backfill"];
+        eprintln!(
+            "backfill: total {} sent {} stored {} failed {}",
+            backfill["total"], backfill["sent"], backfill["stored"], backfill["failed"]
+        );
+    }
+
     /// Waits until the host has handled `total` prompts (sent to the planner or failed).
     fn wait_taken(&self, total: u64) {
         self.wait("the prompts", Duration::from_mins(15), |s| {
@@ -932,12 +1007,13 @@ impl Stand {
         for category in profile["categories"].as_array().into_iter().flatten() {
             for fact in category["facts"].as_array().into_iter().flatten() {
                 let value = &fact["value"];
+                let links = links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
                 held.push(Held {
                     kind: fact["property"].as_str().unwrap_or_default().to_owned(),
                     value: value["name"]
                         .as_str()
                         .map_or_else(|| value.to_string(), str::to_owned),
-                    text: value.to_string(),
+                    text: format!("{value} {links}").trim_end().to_owned(),
                 });
             }
         }
@@ -1020,6 +1096,40 @@ struct CaseResult {
     entities: Vec<(String, String, bool)>,
 }
 
+/// The facts of a case's starting profile that no expected entity names (the earlier ticket of a
+/// tracker key), as (kind, value): the case's own setting, not something the memory learned, so
+/// it is not an extra.
+fn seeded_but_not_expected(case: &Case, wanted: &[Wanted]) -> Vec<(String, String)> {
+    case.profile
+        .iter()
+        .map(|fact| {
+            let name = fact.value["name"]
+                .as_str()
+                .map_or_else(|| fact.value.to_string(), str::to_owned);
+            (fact.property.clone(), name)
+        })
+        .filter(|(kind, name)| {
+            !wanted
+                .iter()
+                .any(|w| w.kind == *kind && name.contains(&w.value))
+        })
+        .collect()
+}
+
+/// The memory a case ends with, in the kinds it scores, without the facts it started with.
+fn final_held(stand: &Stand, scored: &BTreeSet<String>, seeded: &[(String, String)]) -> Vec<Held> {
+    stand
+        .memory_and_candidates()
+        .into_iter()
+        .filter(|h| scored.contains(&h.kind))
+        .filter(|h| {
+            !seeded
+                .iter()
+                .any(|(kind, name)| *kind == h.kind && *name == h.value)
+        })
+        .collect()
+}
+
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
 #[allow(clippy::too_many_arguments)]
 fn run_case(
@@ -1035,10 +1145,17 @@ fn run_case(
     let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
     let _agent = stand.start(eval, relay_url);
-    for fact in &case.profile {
-        add_fact(&stand.root, fact).expect("a fact of the starting profile");
-    }
+    add_facts(&stand.root, &case.profile).expect("the facts of the starting profile");
     let mut sent = 0;
+    if let Some(records) = &case.records {
+        let text = std::fs::read_to_string(&records.file).unwrap();
+        let (lines, id) =
+            construct_agent::memory_check::records_lines(&text, records.user_only).unwrap();
+        stand.play_records(&lines, &id);
+        for h in stand.memory().iter().filter(|h| scored.contains(&h.kind)) {
+            writeln!(report, "SHOWN {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+        }
+    }
     for step in &case.steps {
         stand.play(case, step);
         sent += log::prompts(&log::turns_of(&step.messages, &step.turns)).len() as u64;
@@ -1078,12 +1195,9 @@ fn run_case(
             }
         }
     }
-    let held: Vec<Held> = stand
-        .memory_and_candidates()
-        .into_iter()
-        .filter(|h| scored.contains(&h.kind))
-        .collect();
     let wanted = case.wanted();
+    let seeded = seeded_but_not_expected(case, &wanted);
+    let held = final_held(&stand, &scored, &seeded);
     let outcome = judge::judge(judge, &held, &wanted);
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);

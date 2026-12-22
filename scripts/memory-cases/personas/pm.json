@@ -222,6 +222,12 @@
       "Systems",
       "Cloud",
       "Software"
+    ],
+    "artifacts": [
+      "a plan",
+      "a checklist",
+      "a one-page brief",
+      "a status table"
     ]
   }
 }

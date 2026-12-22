@@ -100,54 +100,6 @@ const canvasIsDrawn = (window: Page): Promise<boolean> =>
     return false;
   });
 
-/**
- * What main sends the feedback window when the person saves the picture in Preview: a PNG of
- * `width` by `height`, or `raw` bytes that are no picture. True when the feedback window was
- * there to be sent it.
- */
-const sendMarkedUp = (
-  app: ElectronApplication,
-  ...pictures: readonly (
-    | { readonly width: number; readonly height: number }
-    | { readonly raw: string }
-  )[]
-): Promise<boolean> =>
-  app.evaluate(({ BrowserWindow, nativeImage }, given) => {
-    const window = BrowserWindow.getAllWindows().find((w) => w.isModal());
-    // All in one turn of main: the page gets the next while it is still drawing the one before.
-    for (const picture of given) {
-      const png =
-        'raw' in picture
-          ? Buffer.from(picture.raw).toString('base64')
-          : nativeImage
-              .createFromBitmap(Buffer.alloc(picture.width * picture.height * 4, 0xff), picture)
-              .toPNG()
-              .toString('base64');
-      window?.webContents.send('feedback:marked-up', png);
-    }
-    return window !== undefined;
-  }, pictures);
-
-/** Counts the asks to end the markup, in place of main's handler; reads the count so far. */
-async function countMarkUpEnds(app: ElectronApplication): Promise<() => Promise<number>> {
-  await app.evaluate(({ ipcMain }) => {
-    let ended = 0;
-    (globalThis as Record<string, unknown>).markUpEnds = () => ended;
-    ipcMain.removeHandler('feedback:markup-end');
-    ipcMain.handle('feedback:markup-end', () => {
-      ended += 1;
-    });
-  });
-  return () =>
-    app.evaluate(() => ((globalThis as Record<string, unknown>).markUpEnds as () => number)());
-}
-
-const canvasSize = (window: Page): Promise<(number | undefined)[]> =>
-  window.evaluate(() => {
-    const canvas = document.querySelector('canvas');
-    return [canvas?.width, canvas?.height];
-  });
-
 const itemEnabled = (app: ElectronApplication): Promise<boolean | undefined> =>
   app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.enabled);
 
@@ -201,7 +153,72 @@ const pixelAt = (window: Page, x: number, y: number): Promise<number[]> =>
     { x, y },
   );
 
-test.describe('send feedback from the menu bar', () => {
+/** The posted body of the only feedback the service got, without its screenshot. */
+const postedBody = (posted: readonly Posted[]): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(posted[0]?.body as Record<string, unknown>).filter(
+      ([key]) => key !== 'screenshot',
+    ),
+  );
+
+/** The width and height of the posted screenshot, read from its PNG header. */
+const postedSize = (posted: readonly Posted[]): number[] => {
+  const png = Buffer.from((posted[0]?.body as { screenshot: string }).screenshot, 'base64');
+  expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return [png.readUInt32BE(16), png.readUInt32BE(20)];
+};
+
+/** What the app says it is and runs on, as the feedback carries it. */
+const contextOf = (app: ElectronApplication): Promise<{ app_version: string; system: string }> =>
+  app.evaluate(({ app: electronApp }) => ({
+    app_version: electronApp.getVersion(),
+    system: `${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux'} ${process.getSystemVersion()}`,
+  }));
+
+/** Drags on the editor's picture from (`x1`, `y1`) to (`x2`, `y2`), in percent of the picture. */
+async function dragOnPicture(
+  window: Page,
+  from: readonly [number, number],
+  to: readonly [number, number],
+): Promise<void> {
+  const box = await window.getByRole('img', { name: 'The screenshot, to draw on' }).boundingBox();
+  if (box === null) {
+    throw new Error('the picture to draw on is not shown');
+  }
+  const at = ([x, y]: readonly [number, number]) =>
+    [box.x + (box.width * x) / 100, box.y + (box.height * y) / 100] as const;
+  await window.mouse.move(...at(from));
+  await window.mouse.down();
+  for (let step = 1; step <= 5; step += 1) {
+    const x = from[0] + ((to[0] - from[0]) * step) / 5;
+    const y = from[1] + ((to[1] - from[1]) * step) / 5;
+    await window.mouse.move(...at([x, y]));
+  }
+  await window.mouse.up();
+}
+
+/**
+ * True when a pixel of the highlight's red is within three pixels across the edge at (`x`, `y`):
+ * the drag starts between pixels, so the edge may fall a pixel either way.
+ */
+const redEdgeNear = async (window: Page, x: number, y: number): Promise<boolean> => {
+  for (let dx = -3; dx <= 3; dx += 1) {
+    const pixel = await pixelAt(window, x + dx, y);
+    if (pixel[0] === 229 && pixel[1] === 72 && pixel[2] === 77) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const contentSize = (app: ElectronApplication): Promise<number[]> =>
+  app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find((w) => w.isModal());
+    const box = window?.getContentBounds();
+    return [box?.width ?? 0, box?.height ?? 0];
+  });
+
+test.describe('send feedback', () => {
   const cleanup: string[] = [];
   test.afterAll(() => {
     for (const dir of cleanup) {
@@ -209,7 +226,7 @@ test.describe('send feedback from the menu bar', () => {
     }
   });
 
-  test('the item opens a modal window; Send posts the text, the like, the full name and the source', async () => {
+  test('the menu item opens a modal window; Send posts the text, the like, the name, the screenshot and what else goes with it', async () => {
     const service = await fakeService();
     const { app, violations } = await launch(service.address, cleanup);
     try {
@@ -224,6 +241,15 @@ test.describe('send feedback from the menu bar', () => {
 
       const send = window.getByRole('button', { name: 'Send', exact: true });
       await expect(send).toBeDisabled();
+      await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
+      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
+      await expect(window.getByText('Screenshot of Browser')).toBeVisible();
+      const context = await contextOf(app);
+      await expect(
+        window.getByText(
+          `Also sends: Construct ${context.app_version} · ${context.system} · Browser page`,
+        ),
+      ).toBeVisible();
       await screenshotBothThemes(window, 'feedback-empty');
 
       await window.getByLabel('Your feedback').fill('The menu is easy to find.');
@@ -232,34 +258,28 @@ test.describe('send feedback from the menu bar', () => {
         'aria-pressed',
         'true',
       );
-      await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
+      await screenshotBothThemes(window, 'feedback-filled');
       const shown = await window.evaluate(() => {
         const canvas = document.querySelector('canvas');
         return [canvas?.width ?? 0, canvas?.height ?? 0];
       });
       expect(shown[0]).toBeGreaterThan(300);
-      // Preview marks the picture up on macOS; no other system has the button.
-      await expect(window.getByRole('button', { name: 'Mark Up' })).toHaveCount(
-        process.platform === 'darwin' ? 1 : 0,
-      );
-      await screenshotBothThemes(window, 'feedback-with-screenshot');
       await send.click();
-      await expect(window.getByRole('status')).toHaveText('Thank you, your feedback was sent.');
+      await expect(window.getByRole('status')).toContainText('Thanks, it’s sent');
+      await expect(window.getByRole('status')).toContainText(
+        'The Construct team got it, with your screenshot.',
+      );
       expect(service.posted).toHaveLength(1);
-      const { screenshot, ...rest } = service.posted[0]?.body as Record<string, unknown>;
       expect(service.posted[0]).toMatchObject({ method: 'POST', url: '/feedback/v1/feedback' });
-      expect(rest).toEqual({
+      expect(postedBody(service.posted)).toEqual({
         text: 'The menu is easy to find.',
         liked: true,
         name: 'Ada Lovelace',
         source: 'computer',
+        page: 'Browser',
+        ...context,
       });
-      const png = Buffer.from(screenshot as string, 'base64');
-      expect(png.subarray(0, 8)).toEqual(
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      );
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(shown);
+      expect(postedSize(service.posted)).toEqual(shown);
       await screenshotBothThemes(window, 'feedback-sent');
       expect(violations(), 'Content security policy violations').toEqual([]);
 
@@ -271,7 +291,24 @@ test.describe('send feedback from the menu bar', () => {
     }
   });
 
-  test('the person can remove the screenshot, and then it is not posted', async () => {
+  test('the page the person was on goes with the feedback', async () => {
+    const service = await fakeService();
+    const { app, page } = await launch(service.address, cleanup);
+    try {
+      await page.getByRole('button', { name: 'Status', exact: true }).click();
+      const window = await openFeedback(app);
+      await expect(window.getByText('Screenshot of Status')).toBeVisible();
+      await window.getByLabel('Your feedback').fill('Status page.');
+      await window.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(window.getByRole('status')).toBeVisible();
+      expect(postedBody(service.posted).page).toBe('Status');
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('the person can delete the screenshot and add it back; a deleted one is not posted', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
@@ -279,37 +316,27 @@ test.describe('send feedback from the menu bar', () => {
       await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
       await window.getByRole('button', { name: 'Remove the screenshot' }).click();
       await expect(window.getByRole('img', { name: shotLabel })).toHaveCount(0);
-      await window.getByLabel('Your feedback').fill('No picture, please.');
+      await expect(window.getByText('No screenshot')).toBeVisible();
       await screenshotBothThemes(window, 'feedback-without-screenshot');
+      await window.getByRole('button', { name: 'Add screenshot' }).click();
+      await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
+      await window.getByRole('button', { name: 'Remove the screenshot' }).click();
+      await window.getByLabel('Your feedback').fill('No picture, please.');
       await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('status')).toBeVisible();
-      expect(service.posted.map((p) => p.body)).toEqual([
-        { text: 'No picture, please.', name: 'Ada Lovelace', source: 'computer' },
-      ]);
+      await expect(window.getByRole('status')).toContainText('The Construct team got it.');
+      expect((service.posted[0]?.body as Record<string, unknown>).screenshot).toBeUndefined();
     } finally {
       await app.close();
       await service.close();
     }
   });
 
-  test('a tall window gives a screenshot that leaves Send and Close in view, before and after the send', async () => {
+  test('Send and Cancel stay in view in the window as it opens', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
-      await app.evaluate(({ BrowserWindow }) => {
-        BrowserWindow.getAllWindows()[0]?.setContentSize(500, 860);
-      });
-      await expect
-        .poll(() =>
-          app.evaluate(
-            ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getContentBounds().height,
-          ),
-        )
-        .toBe(860);
       const window = await openFeedback(app);
-      await window.getByLabel('Your feedback').fill('Tall.');
-      const send = window.getByRole('button', { name: 'Send', exact: true });
-      await expect(send).toBeEnabled();
+      await window.getByRole('checkbox', { name: 'You may contact me about this' }).click();
       const inView = async (name: string): Promise<boolean> => {
         const box = await window.getByRole('button', { name, exact: true }).boundingBox();
         const height = await window.evaluate(() => globalThis.innerHeight);
@@ -317,12 +344,7 @@ test.describe('send feedback from the menu bar', () => {
         return box !== null && box.y + box.height <= height && scrolled === 0;
       };
       expect(await inView('Send')).toBe(true);
-      expect(await inView('Close')).toBe(true);
-      await screenshotBothThemes(window, 'feedback-tall-screenshot');
-      await send.click();
-      await expect(window.getByRole('status')).toHaveText('Thank you, your feedback was sent.');
-      expect(await inView('Close')).toBe(true);
-      await screenshotBothThemes(window, 'feedback-tall-screenshot-sent');
+      expect(await inView('Cancel')).toBe(true);
     } finally {
       await app.close();
       await service.close();
@@ -345,10 +367,11 @@ test.describe('send feedback from the menu bar', () => {
         .toBe(1800);
       await addRedView(app);
       const window = await openFeedback(app);
-      // Send is enabled once the picture is drawn, the view's part of it included.
       await window.getByLabel('Your feedback').fill('Wide.');
       await expect(window.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-      expect(await window.evaluate(() => document.querySelector('canvas')?.width)).toBe(1600);
+      await expect
+        .poll(() => window.evaluate(() => document.querySelector('canvas')?.width))
+        .toBe(1600);
       // The window's 1800 points come out as 1600 canvas pixels; the app runs at twice the density.
       const at = (n: number) => Math.round((n * 1600) / 1800);
       const red = [255, 0, 0, 255];
@@ -378,254 +401,285 @@ test.describe('send feedback from the menu bar', () => {
     }
   });
 
-  test('a picture saved in Preview replaces the screenshot, and that one is posted', async () => {
+  test('the editor draws a highlight and paints over a detail, and the posted screenshot has both', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
       const window = await openFeedback(app);
       await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      expect(await sendMarkedUp(app, { width: 3, height: 2 })).toBe(true);
-      await expect
-        .poll(() =>
-          window.evaluate(() => {
-            const canvas = document.querySelector('canvas');
-            return [canvas?.width, canvas?.height];
-          }),
-        )
-        .toEqual([3, 2]);
-      await window.getByLabel('Your feedback').fill('Marked up.');
-      await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('status')).toBeVisible();
-      const { screenshot } = service.posted[0]?.body as { screenshot: string };
-      const png = Buffer.from(screenshot, 'base64');
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([3, 2]);
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
-
-  test('a save in Preview after the screenshot was removed brings nothing back', async () => {
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      await window.getByRole('button', { name: 'Remove the screenshot' }).click();
-      // The window was there to be sent it, so it was the page that left it alone.
-      expect(await sendMarkedUp(app, { width: 3, height: 2 })).toBe(true);
-      await window.getByLabel('Your feedback').fill('Removed for good.');
-      await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('status')).toBeVisible();
-      await expect(window.getByRole('img', { name: shotLabel })).toHaveCount(0);
-      expect(service.posted.map((p) => p.body)).toEqual([
-        { text: 'Removed for good.', name: 'Ada Lovelace', source: 'computer' },
-      ]);
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
-
-  test('Mark Up gives main the screenshot, and says so when Preview cannot be opened', async () => {
-    test.skip(process.platform !== 'darwin', 'Mark Up is shown on macOS only');
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      // Main's own handler would open Preview; this one keeps what it was given and refuses.
-      await app.evaluate(({ ipcMain }) => {
-        const given: string[] = [];
-        (globalThis as Record<string, unknown>).markUpGiven = given;
-        ipcMain.removeHandler('feedback:markup');
-        ipcMain.handle('feedback:markup', (_event, png: string) => {
-          given.push(png);
-          throw new Error('no Preview');
-        });
-      });
-      await window.getByRole('button', { name: 'Mark Up' }).click();
-      await expect(window.getByRole('alert')).toHaveText('Preview could not be opened.');
-      const given = await app.evaluate(
-        () => (globalThis as Record<string, unknown>).markUpGiven as string[],
-      );
-      expect(given).toHaveLength(1);
-      expect(
-        Buffer.from(given[0] ?? '', 'base64')
-          .subarray(1, 4)
-          .toString(),
-      ).toBe('PNG');
-      // The screenshot is still there, and Mark Up can be tried again.
-      await expect(window.getByRole('button', { name: 'Mark Up' })).toBeEnabled();
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
-
-  test('a saved picture that cannot be read keeps the screenshot as it was and says so', async () => {
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      const before = await window.evaluate(() => {
+      const [width, height] = await window.evaluate(() => {
         const canvas = document.querySelector('canvas');
-        return [canvas?.width, canvas?.height];
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
       });
-      expect(await sendMarkedUp(app, { raw: 'not a picture' })).toBe(true);
-      await expect(window.getByRole('alert')).toHaveText(
-        'The saved picture could not be read. The screenshot as it was is kept.',
+      const form = await contentSize(app);
+      await window.getByRole('button', { name: 'Edit the screenshot' }).first().click();
+      await expect(window.getByRole('heading', { name: 'Edit screenshot' })).toBeVisible();
+      // The window grows for the picture, and comes back to the form's size after.
+      await expect.poll(() => contentSize(app)).not.toEqual(form);
+      await expect(window.getByRole('button', { name: 'Highlight' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
       );
-      await window.getByLabel('Your feedback').fill('Kept.');
+      await dragOnPicture(window, [10, 10], [30, 30]);
+      await window.getByRole('button', { name: 'Marker' }).click();
+      await dragOnPicture(window, [50, 60], [80, 60]);
+      await screenshotBothThemes(window, 'feedback-editor-drawn');
+      await window.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect.poll(() => contentSize(app)).toEqual(form);
+      await expect(
+        window.getByText('2 marks added. Hide anything private before sending.'),
+      ).toBeVisible();
+      await screenshotBothThemes(window, 'feedback-marked');
+      // The highlight's red edge at its corner, and the marker's dark under its stroke.
+      expect(await redEdgeNear(window, Math.round(width * 0.1), Math.round(height * 0.2))).toBe(
+        true,
+      );
+      const painted = await pixelAt(window, Math.round(width * 0.65), Math.round(height * 0.6));
+      expect(painted.slice(0, 3)).toEqual([15, 23, 42]);
+
+      await window.getByLabel('Your feedback').fill('Marked.');
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toBeVisible();
-      const { screenshot } = service.posted[0]?.body as { screenshot: string };
-      const png = Buffer.from(screenshot, 'base64');
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(before);
+      expect(postedSize(service.posted)).toEqual([width, height]);
     } finally {
       await app.close();
       await service.close();
     }
   });
 
-  test('the later of two saves in a row is the picture shown and posted', async () => {
+  test('the editor zooms with − and +, with Command or Control and a scroll, and back to fit with the percentage', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
       const window = await openFeedback(app);
       await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      expect(await sendMarkedUp(app, { width: 3, height: 2 }, { width: 5, height: 4 })).toBe(true);
-      await expect.poll(() => canvasSize(window)).toEqual([5, 4]);
-      await window.getByLabel('Your feedback').fill('Twice.');
-      await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('status')).toBeVisible();
-      const { screenshot } = service.posted[0]?.body as { screenshot: string };
-      const png = Buffer.from(screenshot, 'base64');
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([5, 4]);
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
+      await window.getByRole('button', { name: 'Edit the screenshot' }).first().click();
+      const picture = window.getByRole('img', { name: 'The screenshot, to draw on' });
+      const widthOf = async (): Promise<number> => (await picture.boundingBox())?.width ?? 0;
+      const scrolled = (): Promise<number[]> =>
+        window.evaluate(() => {
+          const box = document.querySelector('canvas')?.parentElement;
+          return [box?.scrollLeft ?? 0, box?.scrollTop ?? 0];
+        });
+      await expect(window.getByRole('button', { name: '100%' })).toBeVisible();
+      await expect(window.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+      await expect.poll(() => contentSize(app)).toEqual([960, 720]);
+      let fit = 0;
+      await expect
+        .poll(async () => {
+          const before = fit;
+          fit = await widthOf();
+          return fit === before;
+        })
+        .toBe(true);
+      expect(fit).toBeGreaterThan(300);
 
-  test('saves in flight when the screenshot is removed, and one after, leave it removed', async () => {
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      // Decoding is held, so the first save is surely still being drawn, and the second queued,
-      // when Remove is clicked.
-      await window.evaluate(() => {
-        const decode = globalThis.createImageBitmap.bind(globalThis);
-        const held: (() => void)[] = [];
-        let holding = true;
-        (globalThis as unknown as Record<string, unknown>).releaseDecoding = () => {
-          holding = false;
-          for (const release of held.splice(0)) {
-            release();
-          }
-        };
-        globalThis.createImageBitmap = ((...args: Parameters<typeof decode>) =>
-          holding
-            ? new Promise((resolve) => {
-                held.push(() => {
-                  resolve(decode(...args));
-                });
-              })
-            : decode(...args)) as typeof globalThis.createImageBitmap;
+      await window.getByRole('button', { name: 'Zoom in' }).click();
+      await expect(window.getByRole('button', { name: '150%' })).toBeVisible();
+      await expect.poll(widthOf).toBeCloseTo(fit * 1.5, 0);
+      await window.getByRole('button', { name: 'Zoom in' }).click();
+      await expect(window.getByRole('button', { name: '200%' })).toBeVisible();
+      // The middle of the picture stays in the middle of the box, so the picture is scrolled.
+      const [left, top] = await scrolled();
+      expect(left).toBeGreaterThan(0);
+      expect(top).toBeGreaterThan(0);
+      await screenshotBothThemes(window, 'feedback-editor-zoom');
+
+      // A mark drawn on the zoomed picture lands where the pointer was.
+      await dragOnPicture(window, [45, 45], [55, 55]);
+      await window.getByRole('button', { name: '200%' }).click();
+      await expect(window.getByRole('button', { name: '100%' })).toBeVisible();
+      await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+      const box = await picture.boundingBox();
+      if (box === null) {
+        throw new Error('no picture');
+      }
+      await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await window.keyboard.down('Control');
+      await window.mouse.wheel(0, -60);
+      await window.keyboard.up('Control');
+      await expect.poll(widthOf).toBeGreaterThan(fit * 1.2);
+
+      await window.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect(
+        window.getByText('1 mark added. Hide anything private before sending.'),
+      ).toBeVisible();
+      const [width, height] = await window.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
       });
-      expect(await sendMarkedUp(app, { width: 3, height: 2 }, { width: 5, height: 4 })).toBe(true);
-      await window.getByRole('button', { name: 'Remove the screenshot' }).click();
-      await window.evaluate(() => {
-        (globalThis as unknown as Record<string, () => void>).releaseDecoding?.();
+      expect(await redEdgeNear(window, Math.round(width * 0.45), Math.round(height * 0.5))).toBe(
+        true,
+      );
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('Crop cuts the screenshot to the frame dragged in; Undo and Cancel take marks back', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      const window = await openFeedback(app);
+      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
+      const [width, height] = await window.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
       });
-      // The saves in flight are drawn (on the hidden canvas) and a later one comes.
-      await expect.poll(() => canvasSize(window)).toEqual([5, 4]);
-      expect(await sendMarkedUp(app, { width: 7, height: 6 })).toBe(true);
-      await window.waitForTimeout(500);
-      await expect(window.getByRole('img', { name: shotLabel })).toHaveCount(0);
-      await window.getByLabel('Your feedback').fill('Still removed.');
+      const edit = window.getByRole('button', { name: 'Edit the screenshot' }).first();
+
+      // Cancel drops what was drawn in the editor.
+      await edit.click();
+      await dragOnPicture(window, [10, 10], [30, 30]);
+      await window.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(
+        window.getByText('Attached automatically. Hide anything private before sending.'),
+      ).toBeVisible();
+
+      // Undo takes the last mark back.
+      await edit.click();
+      await dragOnPicture(window, [10, 10], [30, 30]);
+      await dragOnPicture(window, [40, 40], [60, 60]);
+      await window.getByRole('button', { name: 'Undo' }).click();
+
+      await window.getByRole('button', { name: 'Crop' }).click();
+      await dragOnPicture(window, [99, 99], [50, 50]);
+      await screenshotBothThemes(window, 'feedback-editor-crop');
+      await window.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect(
+        window.getByText('1 mark added, cropped. Hide anything private before sending.'),
+      ).toBeVisible();
+      const cropped = await window.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
+      });
+      expect(Math.abs((cropped[0] ?? 0) - width / 2)).toBeLessThanOrEqual(2);
+      expect(Math.abs((cropped[1] ?? 0) - height / 2)).toBeLessThanOrEqual(2);
+
+      await window.getByLabel('Your feedback').fill('Cropped.');
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toBeVisible();
-      expect(service.posted.map((p) => p.body)).toEqual([
-        { text: 'Still removed.', name: 'Ada Lovelace', source: 'computer' },
-      ]);
+      expect(postedSize(service.posted)).toEqual(cropped);
     } finally {
       await app.close();
       await service.close();
     }
   });
 
-  test('a good save takes the alert about an unreadable one away', async () => {
+  test('the person may be contacted: the email is checked, and posted only when the box is ticked', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
       const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      expect(await sendMarkedUp(app, { raw: 'not a picture' })).toBe(true);
-      await expect(window.getByRole('alert')).toBeVisible();
-      expect(await sendMarkedUp(app, { width: 3, height: 2 })).toBe(true);
-      await expect.poll(() => canvasSize(window)).toEqual([3, 2]);
-      await expect(window.getByRole('alert')).toHaveCount(0);
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      const email = window.getByLabel('Email to contact you');
+      await window.getByLabel('Your feedback').fill('Write to me.');
+      await expect(email).toHaveCount(0);
+      await window.getByRole('checkbox', { name: 'You may contact me about this' }).click();
+      await expect(send).toBeDisabled();
+      await email.fill('ada');
+      await email.blur();
+      await expect(
+        window.getByText('Enter a valid email, for example name@company.com.'),
+      ).toBeVisible();
+      await expect(send).toBeDisabled();
+      await screenshotBothThemes(window, 'feedback-email-invalid');
+      await email.fill('ada@example.com');
+      await expect(send).toBeEnabled();
+      await screenshotBothThemes(window, 'feedback-contact');
+      await send.click();
+      await expect(window.getByRole('status')).toContainText(
+        'They may write to you at ada@example.com.',
+      );
+      expect(postedBody(service.posted).email).toBe('ada@example.com');
     } finally {
       await app.close();
       await service.close();
     }
   });
 
-  test('a save in Preview once the feedback was sent changes nothing on screen', async () => {
+  test('a like or a dislike alone is enough to send', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup);
     try {
       const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      const before = await canvasSize(window);
-      await window.getByLabel('Your feedback').fill('Sent as it was.');
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      await expect(send).toBeDisabled();
+      await window.getByRole('button', { name: 'Dislike', exact: true }).click();
+      await expect(send).toBeEnabled();
+      // Taking the dislike back leaves nothing to send.
+      await window.getByRole('button', { name: 'Dislike', exact: true }).click();
+      await expect(send).toBeDisabled();
+      await window.getByRole('button', { name: 'Like', exact: true }).click();
+      await send.click();
+      await expect(window.getByRole('status')).toBeVisible();
+      expect(postedBody(service.posted)).toMatchObject({ text: '', liked: true });
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('Command or Control and Enter sends', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      const window = await openFeedback(app);
+      const text = window.getByLabel('Your feedback');
+      await text.fill('From the keyboard.');
+      await expect(window.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+      await text.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+      await expect(window.getByRole('status')).toBeVisible();
+      expect(postedBody(service.posted).text).toBe('From the keyboard.');
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('closing without a send keeps the draft for the next open; a send clears it', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      let window = await openFeedback(app);
+      await window.getByLabel('Your feedback').fill('Half written.');
+      await window.getByRole('button', { name: 'Dislike', exact: true }).click();
+      await window.getByRole('checkbox', { name: 'You may contact me about this' }).click();
+      await window.getByLabel('Email to contact you').fill('ada@example.com');
+      await window.getByRole('button', { name: 'Edit the screenshot' }).first().click();
+      await dragOnPicture(window, [10, 10], [30, 30]);
+      await window.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect(
+        window.getByText('1 mark added. Hide anything private before sending.'),
+      ).toBeVisible();
+      await window.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect.poll(() => app.windows().length).toBe(1);
+
+      window = await openFeedback(app);
+      await expect(window.getByLabel('Your feedback')).toHaveValue('Half written.');
+      await expect(window.getByRole('button', { name: 'Dislike', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await expect(
+        window.getByRole('checkbox', { name: 'You may contact me about this' }),
+      ).toBeChecked();
+      await expect(window.getByLabel('Email to contact you')).toHaveValue('ada@example.com');
+      await expect(
+        window.getByText('1 mark added. Hide anything private before sending.'),
+      ).toBeVisible();
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toBeVisible();
-      expect(await sendMarkedUp(app, { width: 3, height: 2 })).toBe(true);
-      await window.waitForTimeout(500);
-      expect(await canvasSize(window)).toEqual(before);
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
+      await window.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect.poll(() => app.windows().length).toBe(1);
 
-  test('the markup ends when the screenshot is removed and when the feedback is sent, not when a send fails', async () => {
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const ends = await countMarkUpEnds(app);
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      await window.getByLabel('Your feedback').fill('Ending.');
-      service.answer(500);
-      await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('alert')).toBeVisible();
-      expect(await ends()).toBe(0);
-      service.answer(201);
-      await window.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(window.getByRole('status')).toBeVisible();
-      await expect.poll(ends).toBe(1);
-    } finally {
-      await app.close();
-      await service.close();
-    }
-  });
-
-  test('removing the screenshot ends the markup', async () => {
-    const service = await fakeService();
-    const { app } = await launch(service.address, cleanup);
-    try {
-      const ends = await countMarkUpEnds(app);
-      const window = await openFeedback(app);
-      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
-      expect(await ends()).toBe(0);
-      await window.getByRole('button', { name: 'Remove the screenshot' }).click();
-      await expect.poll(ends).toBe(1);
+      window = await openFeedback(app);
+      await expect(window.getByLabel('Your feedback')).toHaveValue('');
+      await expect(
+        window.getByRole('checkbox', { name: 'You may contact me about this' }),
+      ).not.toBeChecked();
     } finally {
       await app.close();
       await service.close();
@@ -667,14 +721,13 @@ test.describe('send feedback from the menu bar', () => {
       await expect(item).toHaveAccessibleName('Send feedback');
       await screenshotBothThemes(page, 'sidebar-send-feedback');
       const window = await openFeedback(app, () => item.click());
-      await window.getByRole('button', { name: 'Close', exact: true }).click();
+      await window.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect.poll(() => app.windows().length).toBe(1);
 
       await page.getByRole('button', { name: 'Glasshouse', exact: true }).click();
       await expect(item).toHaveCount(0);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await expect(item).toHaveText('Send feedback');
-      await screenshotBothThemes(page, 'sidebar-send-feedback-open');
     } finally {
       await app.close();
       await service.close();

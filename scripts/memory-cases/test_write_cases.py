@@ -391,7 +391,18 @@ class StartingProfile(unittest.TestCase):
         case = wc.to_case(plan, [["text"]])
         self.assertEqual(case["profile"][0]["property"], "product")
         key = plan["profile"]["links"][0]["from"]["value"]
-        self.assertIn(key, case["profile"][0]["value"]["summary"])
+        self.assertEqual(case["profile"][1], {
+            "property": "ticket", "value": {"id": f"{key}-1"}, "links": [{"kind": "belongs_to", "to": 0}],
+        })
+
+    def test_a_ticket_of_a_project_is_seeded_with_a_link_to_the_project(self):
+        facts = wc.profile_facts(
+            [{"type": "project", "value": "Atlas"}],
+            [{"from": {"kind": "ticket", "value": "ATL-7"}, "to": {"type": "project", "value": "Atlas"}}],
+        )
+        self.assertEqual(facts[0], {"property": "project", "value": {"name": "Atlas"}})
+        self.assertEqual(facts[1]["links"], [{"kind": "belongs_to", "to": 0}])
+        self.assertEqual(facts[1]["value"], {"id": "ATL-7"})
 
     def test_a_plan_without_a_link_gives_its_case_no_profile(self):
         plan = next(p for p in plans_of() if p["recipe"].startswith("plain-"))
@@ -414,7 +425,7 @@ class StartingProfile(unittest.TestCase):
             recipes[meta["case"]] = meta["recipe"]
         for persona in ("designer", "developer", "pm", "learner"):
             for case in json.loads((directory / f"{persona}.json").read_text()):
-                implied = recipes[case["name"]].startswith(("context-", "ticket-id-", "request-"))
+                implied = recipes[case["name"]].startswith(("context-", "ticket-id-", "request-", "passing-work-"))
                 self.assertEqual("profile" in case, implied, case["name"])
 
 

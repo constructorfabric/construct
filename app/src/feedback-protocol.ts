@@ -1,11 +1,44 @@
 /**
- * What the feedback window sends: the text, a like (`true`), a dislike (`false`) or neither, and
- * the screenshot (a PNG in base64) when the person keeps it.
+ * What the feedback window sends: the text, a like (`true`), a dislike (`false`) or neither, the
+ * screenshot (a PNG in base64) when the person keeps it, and the email to write back to when the
+ * person says they may be contacted.
  */
 export interface FeedbackInput {
   readonly text: string;
   readonly liked: boolean | null;
   readonly screenshot: string | null;
+  readonly email: string | null;
+}
+
+/** What else goes with the feedback, read by main when the window opens. */
+export interface FeedbackContext {
+  readonly appVersion: string;
+  /** The system and its version, as `macOS 15.2`. */
+  readonly system: string;
+  /** The page of the app's window the person was on. */
+  readonly page: string;
+}
+
+/** A box or a stroke drawn on the screenshot, in percent of its width and height. */
+export type FeedbackMark =
+  | {
+      readonly kind: 'highlight' | 'crop';
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }
+  | { readonly kind: 'pen'; readonly points: readonly (readonly [number, number])[] };
+
+/** What the person filled in, kept when the window closes without a send. */
+export interface FeedbackDraft {
+  readonly text: string;
+  readonly liked: boolean | null;
+  readonly contact: boolean;
+  readonly email: string;
+  /** False once the person deleted the screenshot. */
+  readonly shot: boolean;
+  readonly marks: readonly FeedbackMark[];
 }
 
 /** A web page the app draws over its window, as a PNG in base64, and where it is in the window. */
@@ -37,29 +70,31 @@ export interface FeedbackApi {
   readonly sendFeedback: (input: FeedbackInput) => Promise<FeedbackResult>;
   /** The picture of the app's window taken before the feedback window opened, if there is one. */
   readonly getFeedbackPicture: () => Promise<FeedbackPicture | null>;
+  /** What else is sent with the feedback; null when no feedback window is open. */
+  readonly getFeedbackContext: () => Promise<FeedbackContext | null>;
+  /** The draft kept from the last time the window closed without a send, if any. */
+  readonly getFeedbackDraft: () => Promise<FeedbackDraft | null>;
+  /** Keeps `draft` for the next time the window opens; null forgets it. */
+  readonly saveFeedbackDraft: (draft: FeedbackDraft | null) => Promise<void>;
+  /** Grows the feedback window for the screenshot editor, or brings it back to the form's size. */
+  readonly sizeFeedback: (layout: FeedbackLayout) => Promise<void>;
   /** Closes the feedback window. */
   readonly closeFeedback: () => Promise<void>;
-  /**
-   * Opens the picture (a PNG in base64) in Preview for the person to mark up. Rejects when Preview
-   * cannot be opened.
-   */
-  readonly markUpFeedbackPicture: (png: string) => Promise<void>;
-  /** Ends the markup: the file is removed and a save in Preview is no longer taken back. */
-  readonly endFeedbackMarkUp: () => Promise<void>;
-  /**
-   * Calls `listener` with the picture (a PNG in base64) each time the person saves it in Preview.
-   * Returns what stops the calls.
-   */
-  readonly onFeedbackPictureMarkedUp: (listener: (png: string) => void) => () => void;
+  /** Tells main the page the app's window shows, for the feedback's context. */
+  readonly setFeedbackPage: (page: string) => Promise<void>;
 }
+
+export type FeedbackLayout = 'form' | 'editor';
 
 export const FEEDBACK_OPEN_CHANNEL = 'feedback:open';
 export const FEEDBACK_SEND_CHANNEL = 'feedback:send';
 export const FEEDBACK_PICTURE_CHANNEL = 'feedback:picture';
 export const FEEDBACK_CLOSE_CHANNEL = 'feedback:close';
-export const FEEDBACK_MARKUP_CHANNEL = 'feedback:markup';
-export const FEEDBACK_MARKUP_END_CHANNEL = 'feedback:markup-end';
-export const FEEDBACK_MARKED_UP_CHANNEL = 'feedback:marked-up';
+export const FEEDBACK_CONTEXT_CHANNEL = 'feedback:context';
+export const FEEDBACK_DRAFT_CHANNEL = 'feedback:draft';
+export const FEEDBACK_DRAFT_SAVE_CHANNEL = 'feedback:draft-save';
+export const FEEDBACK_SIZE_CHANNEL = 'feedback:size';
+export const FEEDBACK_PAGE_CHANNEL = 'feedback:page';
 
 /** The part of the window's address after `#` that makes the page the feedback window. */
 export const FEEDBACK_HASH = 'feedback';

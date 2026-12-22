@@ -24,6 +24,8 @@ pub struct ScreenTexts {
     sink: Arc<Mutex<FileSink>>,
     /// How many times the data was erased, so that a reader that remembers texts can forget them.
     erased: Arc<AtomicU64>,
+    /// How many times the store was erased as a whole; a forget does not count.
+    wiped: Arc<AtomicU64>,
     observer: Arc<OnceLock<Observer>>,
 }
 
@@ -34,6 +36,7 @@ impl ScreenTexts {
         Self {
             sink: Arc::new(Mutex::new(FileSink::new(data_dir))),
             erased: Arc::new(AtomicU64::new(0)),
+            wiped: Arc::new(AtomicU64::new(0)),
             observer: Arc::new(OnceLock::new()),
         }
     }
@@ -59,6 +62,13 @@ impl ScreenTexts {
     #[must_use]
     pub fn erasures(&self) -> u64 {
         self.erased.load(Ordering::SeqCst)
+    }
+
+    /// How many times the store was erased as a whole since it was made: unlike
+    /// [`Self::erasures`], a [`Self::forget`] does not count.
+    #[must_use]
+    pub fn wipes(&self) -> u64 {
+        self.wiped.load(Ordering::SeqCst)
     }
 
     /// Keeps one text, on the disk when this returns, in the file of its day.
@@ -129,6 +139,7 @@ impl OwnStore for ScreenTexts {
             .delete_source(SCREEN_TEXT)
             .map_err(|_| "the window text files could not be removed".to_owned());
         self.erased.fetch_add(1, Ordering::SeqCst);
+        self.wiped.fetch_add(1, Ordering::SeqCst);
         removed
     }
 }
