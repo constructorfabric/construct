@@ -93,6 +93,10 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 sha2 = "0.11"
 phone-pairing = { path = "../phone-pairing" }
 
+# Sealed boxes for connector records collected while the corresponding vault is locked.
+crypto_box = { version = "0.9.1", features = ["seal"] }
+zeroize = "1"
+
 # The signals of a Mac (see `mac_signals`). Safe bindings only: the workspace forbids unsafe code.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSWorkspace", "NSRunningApplication"] }

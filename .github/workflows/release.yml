@@ -167,6 +167,17 @@ jobs:
           }
           expect_requirement "$app" cf.construct.browser
           expect_requirement "$app/Contents/Resources/construct-agent" cf.construct.agent
+          memory="$app/Contents/Resources/Construct.app"
+          expect_requirement "$memory" cf.construct.memory
+          codesign --verify --strict "$memory"
+          info="$memory/Contents/Info.plist"
+          test "$(plutil -extract CFBundleDisplayName raw "$info")" = Construct
+          icon=$(plutil -extract CFBundleIconFile raw "$info")
+          cmp app/assets/icon.icns "$memory/Contents/Resources/$icon"
+      - name: Test the macOS lock screen with an isolated supervisor
+        if: runner.os == 'macOS'
+        working-directory: app
+        run: ./node_modules/.bin/playwright test tests/vault.spec.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

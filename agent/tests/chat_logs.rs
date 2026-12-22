@@ -6,11 +6,14 @@
 
 mod common;
 
+#[path = "common/service.rs"]
+mod service;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
 
@@ -117,15 +120,7 @@ fn neither_the_log_nor_the_records_hold_the_key_and_the_log_no_message() {
 
     let log = dir.join("agent.log");
     let _agent = Agent(
-        Command::new(env!("CARGO_BIN_EXE_construct-agent"))
-            .arg("run")
-            .env("HOME", dir.join("home"))
-            .env("XDG_RUNTIME_DIR", dir.join("run"))
-            .env("XDG_DATA_HOME", dir.join("data"))
-            .env("XDG_CONFIG_HOME", dir.join("config"))
-            .env("TMPDIR", dir.join("run"))
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
+        service::command(&dir)
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())
             .spawn()

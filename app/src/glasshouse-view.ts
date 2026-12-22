@@ -168,6 +168,17 @@ export class Glasshouse {
     return this.state();
   }
 
+  /** Memory lock also discards pages opened by the previous space. */
+  clearTabs(): void {
+    this.hide();
+    for (const tab of this.tabs.splice(0)) tab.page.close();
+    this.active = this.addTab();
+    this.pendingStart = null;
+    this.blocked = null;
+    if (this.blockedTimer !== null) clearTimeout(this.blockedTimer);
+    this.blockedTimer = null;
+  }
+
   hide(): void {
     this.bounds = null;
     for (const tab of this.tabs) {

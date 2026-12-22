@@ -205,7 +205,7 @@ export class WebBrowser {
     this.leave(tab);
   }
 
-  /** Every page goes, with its history; one tab with no page stays. The window is gone. */
+  /** The workspace closed or locked. Discard every page and leave one blank tab. */
   closeAll(): void {
     for (const tab of this.tabs) {
       tab.page.close();
@@ -217,7 +217,8 @@ export class WebBrowser {
       this.active = first;
     }
     this.clearDownloadNotice();
-    this.publish();
+    // Update the browser endpoint without sending bookmarks to a locked renderer.
+    this.onChange?.();
   }
 
   /** A tab after the others, with a page that is made when an address first opens in it. */

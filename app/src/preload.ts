@@ -1,3 +1,5 @@
+import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
+import type { VaultStatus } from './vault-protocol';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
@@ -111,6 +113,7 @@ import {
   WEB_BROWSER_GET_CHANNEL,
   WEB_BROWSER_GO_CHANNEL,
   WEB_BROWSER_HIDE_CHANNEL,
+  WEB_BROWSER_LISTENING_CHANNEL,
   WEB_BROWSER_NEW_TAB_CHANNEL,
   WEB_BROWSER_OPEN_CHANNEL,
   WEB_BROWSER_SELECT_TAB_CHANNEL,
@@ -182,6 +185,14 @@ import {
 import type { ChatEvent, DeleteResult, GetResult, ListResult, SendResult } from './chat-protocol';
 
 const api: ConstructAgentApi = {
+  memoryVault: (input) => ipcRenderer.invoke(VAULT_CHANNEL, input) as Promise<VaultStatus | null>,
+  onVaultChanged: (notify) => {
+    const handler = (_event: IpcRendererEvent, status: VaultStatus): void => notify(status);
+    ipcRenderer.on(VAULT_CHANGED, handler);
+    return () => {
+      ipcRenderer.removeListener(VAULT_CHANGED, handler);
+    };
+  },
   openPhonePairing: () => ipcRenderer.invoke(PHONE_OPEN_CHANNEL) as Promise<PairingResult>,
   closePhonePairing: () => ipcRenderer.invoke(PHONE_CLOSE_CHANNEL) as Promise<PhoneActionResult>,
   getPhonePairingStatus: () => ipcRenderer.invoke(PHONE_STATUS_CHANNEL) as Promise<PairingStatus>,
@@ -363,6 +374,8 @@ const api: ConstructAgentApi = {
       listener();
     };
     ipcRenderer.on(WEB_BROWSER_OPENED_CHANNEL, handler);
+    // Only now can the main process hand off URLs received before unlock.
+    ipcRenderer.send(WEB_BROWSER_LISTENING_CHANNEL);
     return () => {
       ipcRenderer.removeListener(WEB_BROWSER_OPENED_CHANNEL, handler);
     };

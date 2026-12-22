@@ -82,6 +82,11 @@ const fixedRequirement = (file: string) => {
         requirements: `=${agentRequirement}`,
         additionalArguments: ['--identifier', agentIdentifier],
       };
+    case 'Construct.app':
+      return {
+        requirements: '=designated => identifier "cf.construct.memory"',
+        additionalArguments: ['--identifier', 'cf.construct.memory'],
+      };
     case appBundleName:
       return {
         requirements: `=${appRequirement}`,
@@ -123,7 +128,10 @@ const config: ForgeConfig = {
     extendInfo: macInfoPlist,
     // The agent is its own program: it goes next to the app, outside the asar archive,
     // and the app finds it in `process.resourcesPath`.
-    extraResource: [`../target/release/${agentName}`],
+    extraResource: [
+      `../target/release/${agentName}`,
+      ...(process.platform === 'darwin' ? ['../target/release/Construct.app'] : []),
+    ],
   },
   rebuildConfig: {},
   hooks: {

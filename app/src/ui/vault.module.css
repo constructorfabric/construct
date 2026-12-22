@@ -1,0 +1,60 @@
+.shell,
+.starting {
+  height: 100dvh;
+  background: var(--background);
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: var(--space-6);
+}
+
+.prompt :is(h1, p) {
+  margin: 0;
+}
+
+.prompt {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: min(100%, 24rem);
+  text-align: center;
+}
+
+.logo {
+  margin-bottom: var(--space-2);
+}
+
+.unlock {
+  margin-top: var(--space-3);
+  min-width: 15rem;
+}
+
+.foot {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-3);
+  font-size: var(--text-meta-size);
+}
+
+.starting {
+  display: grid;
+  place-items: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .starting img {
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes breathe {
+    to {
+      opacity: 0.55;
+    }
+  }
+}

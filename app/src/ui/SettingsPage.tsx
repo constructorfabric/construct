@@ -1,6 +1,6 @@
 import { Alert, Button, Heading, Tabs, TabsList, TabsTrigger } from '@gears-frontx/ui-kit';
 import { Smartphone } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { withCollectionReply } from '../agent-settings';
@@ -15,12 +15,14 @@ import { ChatHarnessSection } from './ChatHarnessSection';
 import { MemoryClientSection } from './MemoryClientSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
+import { PrivacySection } from './PrivacySection';
+import { ActiveVault } from './VaultSettings';
 import { YourDataSection } from './YourDataSection';
 import type { Chat } from './useChat';
 import { useDashboardSetup } from './useDashboardSetup';
 import type { Erasing } from './useErasing';
 
-const tabs = ['collection', 'model', 'dashboard', 'data'] as const;
+const tabs = ['collection', 'model', 'dashboard', 'data', 'privacy'] as const;
 type SettingsTab = (typeof tabs)[number];
 
 /** The tab last chosen, kept while the app runs: the page opens on it again. */
@@ -42,7 +44,9 @@ export function SettingsPage({
 }): ReactNode {
   const [loaded, setLoaded] = useState<SettingsResult | null>(null);
   const [pairing, setPairing] = useState(false);
-  const [tab, setTab] = useState<SettingsTab>(lastTab);
+  const vault = useContext(ActiveVault);
+  const available = tabs.filter((name) => name !== 'privacy' || vault !== null);
+  const [tab, setTab] = useState<SettingsTab>(available.includes(lastTab) ? lastTab : 'collection');
   const showTab = (next: SettingsTab): void => {
     lastTab = next;
     setTab(next);
@@ -88,7 +92,7 @@ export function SettingsPage({
     // An erasure switches collection off: the settings are read again after each answer of the agent.
   }, [erasing.answers, trayChanges]);
 
-  const panels: Record<SettingsTab, ReactNode> =
+  const panels: Partial<Record<SettingsTab, ReactNode>> =
     loaded?.ok === true
       ? {
           collection: (
@@ -140,7 +144,11 @@ export function SettingsPage({
                 title={t('PhonePairing.Title')}
                 description={t('PhonePairing.Description')}
                 actions={
-                  <Button id="phone-pairing-open" icon={<Smartphone />} onClick={() => setPairing(true)}>
+                  <Button
+                    id="phone-pairing-open"
+                    icon={<Smartphone />}
+                    onClick={() => setPairing(true)}
+                  >
                     {t('PhonePairing.Open')}
                   </Button>
                 }
@@ -152,8 +160,32 @@ export function SettingsPage({
             </>
           ),
         }
-      : { collection: null, model: null, dashboard: null, data: null };
-  const sections = loaded?.ok === true && (
+      : {};
+  // The lock policy comes from the supervisor. It remains available even
+  // when worker settings or dashboard setup cannot be read.
+  const withSettings = (content: ReactNode): ReactNode => {
+    if (loaded !== null && !loaded.ok) {
+      return (
+        <Alert variant="destructive">
+          {t('SettingsPage.Unavailable', { reason: loaded.error })}
+        </Alert>
+      );
+    }
+    // A failed setup read must bypass the loader's minimum display time.
+    if (loaded?.ok && setup.view.kind === 'unavailable') return content;
+    return (
+      <DelayedLoader
+        waiting={loaded === null || setup.view.kind === 'loading'}
+        id="settings-loading"
+        label={t('SettingsPage.Loading')}
+      >
+        {content}
+      </DelayedLoader>
+    );
+  };
+  const panel =
+    tab === 'privacy' ? <PrivacySection /> : vault ? withSettings(panels[tab]) : panels[tab];
+  const sections = (vault || loaded?.ok) && (
     <Tabs
       value={tab}
       onValueChange={(value) => {
@@ -161,21 +193,17 @@ export function SettingsPage({
       }}
     >
       <TabsList variant="line" aria-label={t('SettingsPage.Tabs')} className={styles.settingsTabs}>
-        {tabs.map((name) => (
+        {available.map((name) => (
           <TabsTrigger key={name} value={name} id={`settings-tab-${name}`}>
             {t(`SettingsPage.Tab.${name}`)}
           </TabsTrigger>
         ))}
       </TabsList>
       <div role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className={styles.settingsPanel}>
-        {panels[tab]}
+        {panel}
       </div>
     </Tabs>
   );
-  // A failed read of the setup state is a failure like a failed read of the settings: the page
-  // shows it at once, with its sections, and no loader is held for it.
-  const setupFailed = setup.view.kind === 'unavailable';
-
   if (pairing) {
     return <PhonePairingPage onBack={() => setPairing(false)} onClosed={onPairingClosed} />;
   }
@@ -185,21 +213,7 @@ export function SettingsPage({
       <Heading typography="display" render={<h1 />}>
         {t('SettingsPage.Title')}
       </Heading>
-      {loaded !== null && !loaded.ok ? (
-        <Alert variant="destructive">
-          {t('SettingsPage.Unavailable', { reason: loaded.error })}
-        </Alert>
-      ) : setupFailed && loaded?.ok === true ? (
-        sections
-      ) : (
-        <DelayedLoader
-          waiting={loaded === null || setup.view.kind === 'loading'}
-          id="settings-loading"
-          label={t('SettingsPage.Loading')}
-        >
-          {sections}
-        </DelayedLoader>
-      )}
+      {vault ? sections : withSettings(sections)}
     </>
   );
 }

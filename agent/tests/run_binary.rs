@@ -2,7 +2,10 @@
 
 #![cfg(unix)]
 
-use std::process::{Child, Command, Stdio};
+#[path = "common/service.rs"]
+mod service;
+
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use construct_agent::ipc::query_status;
@@ -51,15 +54,7 @@ fn the_agent_follows_the_claude_logs_of_its_home() {
     answer(&dir);
 
     let agent = Agent(
-        Command::new(env!("CARGO_BIN_EXE_construct-agent"))
-            .arg("run")
-            .env("HOME", dir.join("home"))
-            .env("XDG_CONFIG_HOME", dir.join("config"))
-            .env("XDG_RUNTIME_DIR", dir.join("run"))
-            .env("XDG_DATA_HOME", dir.join("data"))
-            .env("TMPDIR", dir.join("run"))
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
+        service::command(&dir)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -124,15 +119,7 @@ fn the_agent_leaves_out_the_claude_sessions_it_runs_itself() {
     answer(&dir);
 
     let agent = Agent(
-        Command::new(env!("CARGO_BIN_EXE_construct-agent"))
-            .arg("run")
-            .env("HOME", dir.join("home"))
-            .env("XDG_CONFIG_HOME", dir.join("config"))
-            .env("XDG_RUNTIME_DIR", dir.join("run"))
-            .env("XDG_DATA_HOME", dir.join("data"))
-            .env("TMPDIR", dir.join("run"))
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
+        service::command(&dir)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -174,15 +161,7 @@ fn the_agent_opens_no_phone_port_and_answers_the_phone_commands() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("home")).unwrap();
     let agent = Agent(
-        Command::new(env!("CARGO_BIN_EXE_construct-agent"))
-            .arg("run")
-            .env("HOME", dir.join("home"))
-            .env("XDG_RUNTIME_DIR", dir.join("run"))
-            .env("XDG_DATA_HOME", dir.join("data"))
-            .env("XDG_CONFIG_HOME", dir.join("config"))
-            .env("TMPDIR", dir.join("run"))
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
+        service::command(&dir)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

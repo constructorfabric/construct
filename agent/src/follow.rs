@@ -287,6 +287,11 @@ impl OwnStore for Erase {
                 return Err("the erasure could not be noted, so nothing was removed".to_owned());
             }
         }
+        #[cfg(unix)]
+        if crate::vault::worker_root().is_some() {
+            crate::vault::queue::erase(&self.0.data_dir)
+                .map_err(|_| "the queued records could not be erased".to_owned())?;
+        }
         FileSink::new(&self.0.data_dir)
             .delete_collected(&self.0.tools)
             .map_err(|_| "the record files could not be removed".to_owned())?;
@@ -369,6 +374,9 @@ pub fn source_names(tools: &Registry) -> Vec<&'static str> {
 #[cfg(unix)]
 #[must_use]
 pub fn tools(data_dir: Option<&Path>) -> Registry {
+    if let Some(root) = crate::vault::worker_root() {
+        return Registry::builtin_apart(&crate::vault::queue::excluded_folders(root));
+    }
     let own = data_dir.map(crate::workspace::agent_session_folders);
     Registry::builtin_apart(&own.unwrap_or_default())
 }
@@ -420,6 +428,16 @@ pub fn spawn_observed(
             }
             if let Some(recorder) = recorder {
                 sink = sink.with_recorder(recorder);
+            }
+            #[cfg(unix)]
+            if crate::vault::worker_root().is_some() {
+                // IPC is already live. Serialize replay with erasure just
+                // like a normal follower pass, including its progress save.
+                let _pass = erase.as_ref().map(|e| crate::sync::lock(&e.0.pass));
+                crate::vault::queue::replay(&data, &mut sink, |source| {
+                    gate.as_ref()
+                        .is_some_and(|g| !(g.hold)() && (g.switch)(source))
+                })?;
             }
             Follower::new(tools, &home, sink, stats.clone())
         })

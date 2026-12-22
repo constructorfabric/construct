@@ -7,7 +7,7 @@ import { CSPProvider } from '@base-ui/react/csp-provider';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FEEDBACK_HASH } from './feedback-protocol';
-import { App } from './ui/App';
+import { VaultGate } from './ui/VaultGate';
 import { FeedbackWindow } from './ui/FeedbackWindow';
 
 const root = document.getElementById('root');
@@ -20,7 +20,7 @@ if (root === null) {
 createRoot(root).render(
   <StrictMode>
     <CSPProvider disableStyleElements>
-      {window.location.hash === `#${FEEDBACK_HASH}` ? <FeedbackWindow /> : <App />}
+      {window.location.hash === `#${FEEDBACK_HASH}` ? <FeedbackWindow /> : <VaultGate />}
     </CSPProvider>
   </StrictMode>,
 );

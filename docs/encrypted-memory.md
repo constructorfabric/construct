@@ -1,0 +1,94 @@
+# Construct encrypted memory
+
+## One profile, one unlock
+
+Construct opens one encrypted profile per Mac account. **Work** and **Personal** group items inside
+Memory. Switching groups changes the visible cards without starting a new session or requesting another
+authentication. Both groups share the database, chat, model settings, collection preferences and phone
+pairing. The groups provide no access control within an unlocked session.
+
+This development version starts with a new disk image in `construct-vaults/profile`. If the previous
+development disk is present, protection defaults to on. Construct leaves previous data and Keychain
+items in place without importing them. Existing plaintext files, source logs, browser data,
+previously synchronized phones, backups, filesystem snapshots and external model providers are
+outside the scope of this protection.
+
+## Before installing or upgrading
+
+- The default directory is `~/.local/share/construct-vaults/profile`. Setting `XDG_DATA_HOME`
+  changes the parent directory of `construct-vaults`.
+- Keep the entire profile together, including `memory.sparsebundle`, the matching key file,
+  `profile-id` and any records waiting in `memory-inbox`. Close Construct and confirm the
+  volume is detached before copying the profile.
+- There is no separate recovery key. The credentials are bound to the Mac. A copy of the
+  profile by itself does not restore access on another Mac.
+- The encrypted volume protects data at rest after successful ejection. While mounted, other
+  processes running as the same user can access the files. A lock error means the volume may
+  still be accessible. Close files in the volume and retry the lock before leaving the Mac.
+- Linux storage is unchanged. The Windows agent is unavailable.
+
+## Authentication and storage
+
+The Rust supervisor starts locked. The platform-specific storage provider owns opening the encrypted
+volume, enforcing the authentication policy, monitoring the mount and confirming ejection. On Apple
+Silicon Macs the signed helper uses Secure Enclave key agreement and HKDF to derive the password for
+an AES-256 encrypted APFS sparse bundle. The helper passes the password to the disk utility through a
+pipe. It keeps the password out of the renderer, command arguments and configuration.
+
+The owner-only `memory-<disk UUID>.key` file beside the disk contains the encrypted, device-bound
+Secure Enclave representation and a public key. Protected unlocks require a fresh user-presence
+check even with a copy of this file. Keep the file and disk together.
+
+On first launch, Construct enables automatic opening only when the agent confirms there is no
+profile and no saved preference. Anyone using that signed-in account can then open the profile.
+Turn on **Settings → Privacy → Require Touch ID** to require authentication. A fingerprint or the
+Mac password in the system dialog opens the whole profile.
+Changing protection on an existing profile requires authentication. The login Keychain stores a
+device-bound wrapping credential and sealed disk password for automatic opening. Turning protection
+back on replaces this record. It cannot revoke earlier copies in backups. Login Keychain operations
+run without dialogs. If macOS requires permission to read the automatic policy, Construct requires
+authentication. An unavailable Keychain can also prevent changing the setting.
+
+Each new profile gets a private `profile-id` file before its first key or preference is saved.
+The ID selects the profile’s Keychain entry. A clean installation at the same path cannot inherit
+a previous profile’s automatic opening policy. Back up this file with the disk. Existing disks
+created before profile IDs continue to use their original path-based preference.
+
+## Session lifetime
+
+The supervisor starts a worker only after confirming the mount. The worker runs PostgreSQL and all
+memory clients. Locking removes private views, closes client connections, stops the worker and ejects
+the disk. A busy mount causes an error and blocks new sessions until ejection succeeds. The helper
+also watches the supervisor's lifetime pipe so an unexpected exit triggers cleanup.
+
+When protection is on, the sidebar lock button, ⌘⇧L and **Settings → Privacy → Lock now** close the same session. Screen
+lock, sleep, window close and quit close it too. With protection on, the default inactivity limit is
+10 minutes. Privacy settings allow 1, 5, 10, 30 or 60 minutes. Only the interval is saved in a regular
+preferences file.
+
+Closing the window or quitting hides the app immediately. The app stays alive to finish closing
+phone pairing and locking memory. Reopening waits for that work to finish. If the app cannot
+confirm the lock after opening memory, it shows a retry screen.
+
+On a clean lock, the supervisor retains a public key, the consented line-based sources and hashed file
+offsets in memory. It can seal incoming records for later processing. The worker decrypts and replays
+pending batches after the next unlock. A restart pauses locked collection until the next open session.
+Snapshot sources, screen capture and model processing wait for an open profile. The menu bar
+shows the supervisor’s status while locked and hides collection details. Quitting the desktop app
+removes its icon. The login agent can continue running independently.
+
+System links received while locked wait for the unlocked workspace. Private browser views and
+feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
+after a new unlock.
+
+## Verification
+
+- Run `cargo test --locked -p construct-agent --lib --test vault --test run_binary --test chat_files --test chat_logs`.
+- Build with `cargo build --locked -p construct-agent` on macOS. Run `python3 scripts/test-memory-service-mac.py`
+  to exercise real encrypted storage with disposable credentials, including cancellation, automatic opening,
+  queued records, worker cleanup and recovery from a supervisor crash. Run it on an awake,
+  unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
+- From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,
+  run `npx playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.
+- On a test account, try Touch ID and password fallback. Verify cancellation, screen lock, sleep, inactivity,
+  restart and failure to eject a busy volume. Check that switching Memory groups never prompts.

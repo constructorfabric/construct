@@ -19,6 +19,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS")?;
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
+    if target_os == "macos" {
+        build_memory_helper(&target_arch)?;
+    }
     // The name `src/pgvector.rs` embeds, and the PostgreSQL archive the script builds against.
     let library = if target_os == "macos" {
         "vector.dylib"
@@ -60,6 +63,57 @@ fn main() -> Result<(), Box<dyn Error>> {
         for name in [library, "vector.control", "vector.sql", "vector.pgversion"] {
             std::fs::write(out.join(name), b"")?;
         }
+    }
+    Ok(())
+}
+
+/// `LocalAuthentication` takes the name and icon from the requesting app.
+/// Use the same helper bundle beside the agent in development and in Forge.
+fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let source = manifest.join("native/Memory.swift");
+    let credentials = source.with_file_name("Credential.swift");
+    let info = source.with_file_name("Info.plist");
+    let icon = manifest.join("../app/assets/icon.icns");
+    for input in [&source, &credentials, &info, &icon] {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR")?);
+    let profile = out
+        .ancestors()
+        .nth(3)
+        .ok_or("missing Cargo profile directory")?;
+    let arch = if arch == "aarch64" { "arm64" } else { arch };
+    let helper = out.join("construct-memory");
+    let status = Command::new("xcrun")
+        .args(["swiftc", "-O", "-target"])
+        .arg(format!("{arch}-apple-macosx12.0"))
+        .arg("-module-cache-path")
+        .arg(out.join("swift-cache"))
+        .arg(source)
+        .arg(credentials)
+        .arg("-o")
+        .arg(&helper)
+        .status()?;
+    if !status.success() {
+        return Err("could not build the memory helper".into());
+    }
+    let bundle = profile.join("Construct.app");
+    let contents = bundle.join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS"))?;
+    std::fs::create_dir_all(contents.join("Resources"))?;
+    std::fs::copy(info, contents.join("Info.plist"))?;
+    std::fs::copy(icon, contents.join("Resources/icon.icns"))?;
+    std::fs::rename(helper, contents.join("MacOS/Construct"))?;
+    // Preserve the helper's Keychain identity across local builds. Forge
+    // re-signs this bundle with the release identity when packaging.
+    let status = Command::new("codesign")
+        .args(["--force", "--sign", "-", "--requirements"])
+        .arg(r#"=designated => identifier "cf.construct.memory""#)
+        .arg(bundle)
+        .status()?;
+    if !status.success() {
+        return Err("could not sign the memory helper".into());
     }
     Ok(())
 }

@@ -197,7 +197,11 @@ export function callAgent(
   line: string,
   limits: CallLimits,
 ): Promise<string> {
-  const socketPath = agentSocketPath(env, platform);
+  return callSocket(agentSocketPath(env, platform), line, limits);
+}
+
+/** Same bounded line protocol for the public agent and its separate lock service. */
+export function callSocket(socketPath: string, line: string, limits: CallLimits): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const settle = (finish: () => void): void => {

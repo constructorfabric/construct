@@ -1,5 +1,6 @@
 import {
   Alert,
+  Button,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -9,6 +10,9 @@ import {
   SidebarInset,
   SidebarMenu,
   SidebarProvider,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@gears-frontx/ui-kit';
 import {
   Activity,
@@ -17,16 +21,18 @@ import {
   Compass,
   Globe,
   Lightbulb,
+  Lock,
   MessageSquareWarning,
   Plus,
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { TrayTarget } from '../agent-settings';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
+import { ActiveVault } from './VaultSettings';
 import { AskBar, ChatDock, ChatTab, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
@@ -48,6 +54,7 @@ import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
 import { SettingsPage } from './SettingsPage';
+import { StartingConstruct } from './StartingConstruct';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
 import { useAgentStatus } from './useAgentStatus';
@@ -83,17 +90,40 @@ const pages = [
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
 export function App(): ReactNode {
-  // A page is a piece of state: the app has no addresses to navigate to. The app starts on the
-  // Browser page, with the chat in a column on its right, as it is on every page; the chat becomes
-  // the page itself when New chat or a chat of Recents is chosen, and goes back to a column when
-  // another page is chosen. Whether the column is open, and how wide, is the person's: it is kept
-  // between runs. A narrow window has no room for a column beside a page, so there the open chat is
-  // the page, and a page that is chosen closes it.
-  const [page, setPage] = useState<Page>('browser');
+  const vault = useContext(ActiveVault);
+  const agent = useAgentStatus();
+  const { status } = agent;
+  const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
+  // Choose the first page before mounting it. If the first read fails, let
+  // the workspace open while the normal background retries continue.
+  const [started, setStarted] = useState(false);
+  const waiting = status === null || (status.state === 'running' && consent.pending);
+  useEffect(() => {
+    if (!waiting) setStarted(true);
+  }, [waiting]);
+  if (vault && !started && waiting) return <StartingConstruct />;
+  return <Workspace agent={agent} consent={consent} />;
+}
+
+function Workspace({
+  agent: { status, refresh },
+  consent,
+}: {
+  readonly agent: ReturnType<typeof useAgentStatus>;
+  readonly consent: ReturnType<typeof useConsentQuestion>;
+}): ReactNode {
+  // Unlock opens Memory with the sidebar expanded. Other platforms start on the
+  // Browser page with the saved chat preference. Choosing a chat opens it as a page.
+  const vault = useContext(ActiveVault);
+  const [page, setPage] = useState<Page>(vault ? 'memory' : 'browser');
   const narrow = useNarrow();
   const [dockPrefs, setDockPrefs] = useState<DockPrefs>(readDockPrefs);
   const [chatMode, setChatMode] = useState<ChatMode>(() =>
-    isNarrow() || !readDockPrefs().open ? 'closed' : 'side',
+    consent.sources !== null
+      ? 'page'
+      : vault || isNarrow() || !readDockPrefs().open
+        ? 'closed'
+        : 'side',
   );
   const rememberDock = (change: Partial<DockPrefs>): void => {
     const next = { ...dockPrefs, ...change };
@@ -131,6 +161,8 @@ export function App(): ReactNode {
   // A ticket of the tracker is open in the browser window beside the page, which keeps its day, its
   // view and its tabs.
   const [ticketOnPage, setTicketOnPage] = useState(false);
+  // A late first-run response must respect navigation since launch.
+  const navigated = useRef(false);
   // The page the feedback says the person was on.
   const shownLabel = chatIsPage
     ? t('App.Chat')
@@ -139,6 +171,7 @@ export function App(): ReactNode {
     void window.constructAgent.setFeedbackPage(shownLabel);
   }, [shownLabel]);
   const openPage = (target: Page): void => {
+    navigated.current = true;
     setMemoryThing(null);
     setTicketOnPage(false);
     if ((target === 'glasshouse' || target === 'browser') && (page !== target || chatIsPage)) {
@@ -167,6 +200,7 @@ export function App(): ReactNode {
     [],
   );
   const showChat = (mode: ChatMode): void => {
+    navigated.current = true;
     // As the page the chat has the window beside it itself.
     if (mode === 'page') {
       setTicketOnPage(false);
@@ -187,7 +221,6 @@ export function App(): ReactNode {
   const openChat = (): void => {
     showChat(chatMode === 'closed' ? 'side' : chatMode);
   };
-  const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
   // The list is dropped only when the agent is known to be stopped. Before the first status, and
@@ -262,15 +295,14 @@ export function App(): ReactNode {
   }, [linkPanel.open]);
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
-  const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   const onboarding = useOnboarding(consent.sources, consent.switchOn, status);
   // The first-run walk-through is the chat's, and wants the room of a page.
   const onboardingUp = consent.sources !== null;
   useEffect(() => {
-    if (onboardingUp) {
+    if (onboardingUp && (!vault || !navigated.current)) {
       setChatMode('page');
     }
-  }, [onboardingUp]);
+  }, [onboardingUp, vault]);
   // An item of the menu bar icon's menu shows its page wherever the window was; the question is
   // the chat's. A target that is not known is left alone.
   const showFromTray = useRef<(target: TrayTarget) => void>(() => undefined);
@@ -321,10 +353,12 @@ export function App(): ReactNode {
   // Only an agent that says so has no model; one that cannot be reached is not "without a model".
   const modelSet = status?.state !== 'running' || status.model !== 'not set';
   // Only an agent that tells the gear's state and says it is not ready has no profile to give.
+  const profileStarting = status?.state === 'running' && status.construct?.state === 'starting';
   const profileAvailable =
     status?.state !== 'running' ||
     status.construct === undefined ||
-    status.construct.state === 'ready';
+    status.construct.state === 'ready' ||
+    (vault !== null && profileStarting);
   const [needsMove, setNeedsMove] = useState(false);
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
   useEffect(() => {
@@ -404,8 +438,27 @@ export function App(): ReactNode {
           {compact ? null : (
             <div className={styles.brand}>
               <img className={styles.brandSymbol} src={symbol} alt="" />
-              <span className={styles.brandName}>{t('App.Name')}</span>
+              <span className={styles.brandName}>{t(vault ? 'App.Browser' : 'App.Name')}</span>
             </div>
+          )}
+          {!compact && vault && (vault.privacy?.enabled ?? true) && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    id="memory-lock"
+                    variant="ghost"
+                    size="sm"
+                    className={styles.sidebarLock}
+                    icon={<Lock />}
+                    aria-label={t('Privacy.Sidebar')}
+                    aria-keyshortcuts="Meta+Shift+L"
+                    onClick={() => void window.constructAgent.memoryVault({ action: 'lock' })}
+                  />
+                }
+              />
+              <TooltipContent side="bottom">{t('Privacy.Sidebar')} &nbsp;⌘⇧L</TooltipContent>
+            </Tooltip>
           )}
           <SidebarToggle
             collapsed={compact}
@@ -527,7 +580,11 @@ export function App(): ReactNode {
                   }}
                 />
               ) : page === 'memory' ? (
-                <MemoryPage onOpenSettings={() => openPage('settings')} thing={memoryThing} />
+                <MemoryPage
+                  starting={vault !== null && profileStarting}
+                  onOpenSettings={() => openPage('settings')}
+                  thing={memoryThing}
+                />
               ) : (
                 <SettingsPage
                   chat={chat}
@@ -592,6 +649,7 @@ export function App(): ReactNode {
                 consent.sources === null ? null : (
                   <Onboarding
                     onboarding={onboarding}
+                    onOpenSettings={() => openPage('settings')}
                     status={status}
                     onOpenMemory={openMemory}
                     onOpenTracker={openTracker}

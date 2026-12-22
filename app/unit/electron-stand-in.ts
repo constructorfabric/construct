@@ -273,6 +273,11 @@ export interface StandInMenuItem {
 export class StandInTray {
   tooltip = '';
   menu: StandInMenuItem[] = [];
+  menuCloses = 0;
+
+  closeContextMenu(): void {
+    this.menuCloses++;
+  }
   destroyed = false;
 
   constructor(public image: StandInImage) {
