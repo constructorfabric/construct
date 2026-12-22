@@ -8,23 +8,32 @@
 //!
 //! The store of the window texts tells [`ScreenRecords::observer`] of every read; it only queues
 //! the read. A thread of its own gathers, checks the switches and sends.
+//!
+//! Each record sent is noted in the ledger first ([`SentRecords`]). When the person switches a
+//! window off, the host is told to forget the records of the windows the allowed reads no longer
+//! cover, and again [`FORGET_AGAIN_AFTER`] later, for a record that was still waiting there.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use connectors::{SCREEN_TEXT, ScreenText};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use toolkit_security::constants::DEFAULT_SUBJECT_ID;
 use url::Url;
 
 use crate::chat::Link;
+use crate::follow::rfc3339;
 use crate::host::{Connection, loopback_agent, no_connection};
 use crate::screen::{Clock, SystemClock};
 use crate::screen_text::{Observer, ScreenTexts};
+use crate::sent_records::{Forgetting, LineKey, SentRecord, SentRecords};
 use crate::settings::Settings;
 use crate::suggest::OWN_APPLICATION;
 use crate::sync::lock;
@@ -44,6 +53,11 @@ pub const GIVE_UP_AFTER: Duration = Duration::from_hours(1);
 /// The most bytes of text in one record, so that a busy window or a long page cannot grow one
 /// record beyond what a call to the planner takes. A longer line is cut.
 pub const MAX_BATCH_BYTES: usize = 60_000;
+/// How long after the host forgot a record it is told once more, for a record that was still
+/// waiting there to be processed and can store its facts afterwards.
+pub const FORGET_AGAIN_AFTER: Duration = Duration::from_mins(10);
+/// The most records one call to the host forgets.
+pub const MAX_FORGOTTEN: usize = 100;
 /// The longest reason code of the gear that is written to the log.
 const MAX_REASON: usize = 40;
 /// The GTS type of a screen text record.
@@ -64,16 +78,20 @@ pub enum Answer {
 
 /// Where the records go. The real one posts to the host's intake; the tests give their own.
 pub trait Intake: Send + Sync {
+    /// Sends a record.
     fn post(&self, connection: &Connection, body: &str) -> Answer;
+
+    /// Asks the host to forget records sent before.
+    fn forget(&self, connection: &Connection, body: &str) -> Answer;
 }
 
-/// The host's intake route, called as the window-reader connector.
+/// The host's intake and forget routes, called as the window-reader connector.
 pub struct HostIntake;
 
-impl Intake for HostIntake {
-    fn post(&self, connection: &Connection, body: &str) -> Answer {
+impl HostIntake {
+    fn call(url: &str, connection: &Connection, body: &str) -> Answer {
         let sent = loopback_agent(SEND_TIMEOUT)
-            .post(&connection.records_url())
+            .post(url)
             .header(
                 "Authorization",
                 format!("Bearer {}", connection.connector_token),
@@ -88,6 +106,16 @@ impl Intake for HostIntake {
             Err(e) if no_connection(&e) => Answer::NoConnection,
             Err(_) => Answer::Lost,
         }
+    }
+}
+
+impl Intake for HostIntake {
+    fn post(&self, connection: &Connection, body: &str) -> Answer {
+        Self::call(&connection.records_url(), connection, body)
+    }
+
+    fn forget(&self, connection: &Connection, body: &str) -> Answer {
+        Self::call(&connection.forget_url(), connection, body)
     }
 }
 
@@ -111,10 +139,7 @@ fn sorted(answer: &Answer) -> Sent {
         Answer::Status { code, body }
             if (400..500).contains(code) && !matches!(code, 408 | 429) =>
         {
-            match reason_of(body) {
-                Some(reason) => Sent::Refused(format!("{code} {reason}")),
-                None => Sent::Refused(code.to_string()),
-            }
+            Sent::Refused(refusal(*code, body))
         }
         // Intake keeps a record's identity only once it took the record, so the same record sent
         // again is either taken once or answered as a repeat, whatever happened to the first call.
@@ -132,6 +157,14 @@ fn clipped(mut line: String) -> String {
         line.truncate(end);
     }
     line
+}
+
+/// The status of a refusal with the gear's reason code, when the body has one.
+fn refusal(code: u16, body: &str) -> String {
+    match reason_of(body) {
+        Some(reason) => format!("{code} {reason}"),
+        None => code.to_string(),
+    }
 }
 
 /// The gear's reason code of a refusal, when the body has one.
@@ -206,6 +239,8 @@ struct Batch {
     sealed: bool,
     tries: u32,
     not_before: Option<SystemTime>,
+    /// The batch's line in the ledger, once it is noted there.
+    noted: Option<SentRecord>,
 }
 
 impl Batch {
@@ -221,6 +256,7 @@ impl Batch {
             sealed: false,
             tries: 0,
             not_before: None,
+            noted: None,
         }
     }
 
@@ -247,10 +283,23 @@ impl Batch {
             || now.duration_since(self.first).unwrap_or_default() >= WAIT
     }
 
+    /// The provenance and the version of the batch's record.
+    fn identity(&self, text: &str) -> (String, String) {
+        let version = format!("sha256:{}", hex::encode(Sha256::digest(text.as_bytes())));
+        let provenance = format!("{DEFAULT_SUBJECT_ID}/{}/{version}", self.window);
+        (provenance, version)
+    }
+
+    /// The ledger line of the batch's record, sent at `sent_at`.
+    fn line(&self, sent_at: String) -> SentRecord {
+        let (provenance, version) = self.identity(&self.lines.join("\n"));
+        SentRecord::new(provenance, version, sent_at, &self.place)
+    }
+
     /// The record of the batch.
     fn record(&self) -> Value {
         let text = self.lines.join("\n");
-        let version = format!("sha256:{}", hex::encode(Sha256::digest(text.as_bytes())));
+        let (provenance, version) = self.identity(&text);
         let subject = DEFAULT_SUBJECT_ID.to_string();
         let mut payload = json!({
             "application": self.place.application,
@@ -262,7 +311,7 @@ impl Batch {
         }
         json!({
             "type": RECORD_TYPE,
-            "provenance": format!("{subject}/{}/{version}", self.window),
+            "provenance": provenance,
             "version": version,
             "observed_at": self.observed_at,
             "subject_id": subject,
@@ -279,6 +328,12 @@ struct State {
     current: Option<String>,
     /// The wipes of the store when this state was made: after another, it is let go.
     wipes: u64,
+    /// The ledger lines of the records the host is to forget, as marked in the ledger.
+    forgetting: Vec<SentRecord>,
+    /// No call to forget goes before this time: the host did not take the last one.
+    forget_not_before: Option<SystemTime>,
+    /// The host has not taken a call to forget since this was set, and the log said so.
+    forget_failing: bool,
 }
 
 impl State {
@@ -292,10 +347,127 @@ impl State {
 struct Inner {
     settings: Settings,
     texts: ScreenTexts,
+    sent: SentRecords,
     link: Link,
     intake: Arc<dyn Intake>,
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
+}
+
+/// What the host answered to a call to forget records.
+#[derive(Deserialize)]
+struct Forgotten {
+    removed: usize,
+    kept: usize,
+    under_review: usize,
+}
+
+/// What the host made of a call to forget records.
+enum Told {
+    Done,
+    /// The call itself is wrong, and the same call would be refused again.
+    Refused(String),
+    /// The host did not take it, or the call may not have reached it; the same call is made again.
+    /// A 403 is one too: the connector may be let in later.
+    Later(String),
+}
+
+fn told(answer: &Answer) -> Told {
+    match answer {
+        Answer::Status { code: 200, .. } => Told::Done,
+        Answer::Status {
+            code: code @ (400 | 422),
+            body,
+        } => Told::Refused(refusal(*code, body)),
+        Answer::Status { code, body } => Told::Later(refusal(*code, body)),
+        Answer::NoConnection => Told::Later("no connection".to_owned()),
+        Answer::Lost => Told::Later("outcome unknown".to_owned()),
+    }
+}
+
+/// Which call to forget a record is.
+#[derive(Clone, Copy)]
+enum Call {
+    /// The first: the lines go on to wait for the second.
+    First,
+    /// The second: the lines go.
+    Again,
+}
+
+/// What a pass of forgetting did to the ledger lines.
+struct Pass {
+    /// When the pass ran (RFC 3339, UTC).
+    at: String,
+    /// The lines whose first call the host took.
+    forgotten: HashSet<LineKey>,
+    /// The lines that are done with.
+    finished: HashSet<LineKey>,
+}
+
+/// A record the host is to forget, with the ledger lines that name it: lines of a record sent
+/// twice are one record.
+struct Group {
+    record: SentRecord,
+    keys: Vec<LineKey>,
+}
+
+fn grouped(lines: Vec<SentRecord>) -> Vec<Group> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<Group> = Vec::new();
+    for line in lines {
+        let key = line.key();
+        if let Some(&found) = at.get(&line.provenance) {
+            groups[found].keys.push(key);
+            continue;
+        }
+        at.insert(line.provenance.clone(), groups.len());
+        groups.push(Group {
+            record: line,
+            keys: vec![key],
+        });
+    }
+    groups
+}
+
+/// Writes to the log that `records` were forgotten, with the counts the host answered.
+fn report_forgotten(answer: &Answer, records: usize) {
+    let counts = match answer {
+        Answer::Status { body, .. } => serde_json::from_str::<Forgotten>(body).ok(),
+        Answer::NoConnection | Answer::Lost => None,
+    };
+    match counts {
+        Some(Forgotten {
+            removed,
+            kept,
+            under_review,
+        }) => eprintln!(
+            "screen records: forgot {records}: removed {removed}, kept {kept}, under review {under_review}"
+        ),
+        None => eprintln!("screen records: forgot {records}"),
+    }
+}
+
+/// Whether the host forgot the record at `at` (RFC 3339) long enough before `now` to be told again.
+fn due_again(at: &str, now: SystemTime) -> bool {
+    OffsetDateTime::parse(at, &Rfc3339)
+        .ok()
+        .is_none_or(|at| SystemTime::from(at) + FORGET_AGAIN_AFTER <= now)
+}
+
+/// The body of a call to forget `groups`.
+fn forget_body(groups: &[Group]) -> String {
+    let subject = DEFAULT_SUBJECT_ID.to_string();
+    let named: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            json!({
+                "subject_id": subject,
+                "provenance": group.record.provenance,
+                "version": group.record.version,
+            })
+        })
+        .collect();
+    json!({ "records": named }).to_string()
 }
 
 impl Inner {
@@ -311,6 +483,7 @@ impl Inner {
         if state.wipes != wipes {
             state.wipes = wipes;
             state.clear();
+            state.forgetting.clear();
         }
         if !self.collecting() {
             state.clear();
@@ -325,11 +498,159 @@ impl Inner {
         self.collecting() && self.texts.wipes() == wipes && self.settings.permits_text(&batch.place)
     }
 
-    fn send(&self, batch: &Batch) -> Sent {
+    /// Notes the record of `batch` in the ledger, then sends it. `None` when it is not sent: the
+    /// person switched its window off or erased the texts, which the check after the note sees.
+    /// A window switched off after the check finds the record in the ledger.
+    fn send(&self, batch: &mut Batch, now: SystemTime, wipes: u64) -> Option<Sent> {
         let Some(connection) = self.link.get() else {
-            return Sent::NoHost;
+            return Some(Sent::NoHost);
         };
-        sorted(&self.intake.post(&connection, &batch.record().to_string()))
+        if batch.noted.is_none() {
+            let Some(sent_at) = rfc3339(now) else {
+                eprintln!("screen records: could not time the record for the ledger");
+                return Some(Sent::Later);
+            };
+            let line = batch.line(sent_at);
+            if self.sent.note(&line).is_err() {
+                eprintln!("screen records: could not note the record in the ledger");
+                return Some(Sent::Later);
+            }
+            batch.noted = Some(line);
+        }
+        if !self.may_send(batch, wipes) {
+            return None;
+        }
+        Some(sorted(
+            &self.intake.post(&connection, &batch.record().to_string()),
+        ))
+    }
+
+    /// Calls the host to forget `groups`, `MAX_FORGOTTEN` at a time, and notes in `pass` and in
+    /// memory what came of each call. `false` once the host did not take a call: the rest waits
+    /// for a later check. The ledger is written by [`Inner::write_pass`].
+    fn forget_in_batches(
+        &self,
+        connection: &Connection,
+        groups: &[Group],
+        call: Call,
+        wipes: u64,
+        now: SystemTime,
+        pass: &mut Pass,
+    ) -> bool {
+        for batch in groups.chunks(MAX_FORGOTTEN) {
+            if self.texts.wipes() != wipes {
+                return false;
+            }
+            let answer = self.intake.forget(connection, &forget_body(batch));
+            let keys: HashSet<LineKey> = batch
+                .iter()
+                .flat_map(|group| group.keys.iter().cloned())
+                .collect();
+            match told(&answer) {
+                Told::Done => {
+                    lock(&self.state).forget_failing = false;
+                    report_forgotten(&answer, batch.len());
+                    self.advance(pass, call, keys);
+                }
+                Told::Refused(why) => {
+                    lock(&self.state).forget_failing = false;
+                    eprintln!("screen records: not forgotten: {why}");
+                    self.advance(pass, Call::Again, keys);
+                }
+                Told::Later(why) => {
+                    let mut state = lock(&self.state);
+                    state.forget_not_before = Some(now + CHECK_EVERY);
+                    if !state.forget_failing {
+                        state.forget_failing = true;
+                        eprintln!(
+                            "screen records: a forget was not taken ({why}); it is made again at every check"
+                        );
+                    }
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Notes in `pass` and in memory that `call` was made for the lines `keys`: after the first
+    /// they wait to be forgotten again, after the second they go.
+    fn advance(&self, pass: &mut Pass, call: Call, keys: HashSet<LineKey>) {
+        let mut state = lock(&self.state);
+        match call {
+            Call::First => {
+                for line in &mut state.forgetting {
+                    if line.forgetting == Forgetting::Due && keys.contains(&line.key()) {
+                        line.forgetting = Forgetting::Once {
+                            at: pass.at.clone(),
+                        };
+                    }
+                }
+                pass.forgotten.extend(keys);
+            }
+            Call::Again => {
+                state.forgetting.retain(|line| !keys.contains(&line.key()));
+                pass.finished.extend(keys);
+            }
+        }
+    }
+
+    /// The second calls of a pass, for the records `again` names. A record the ledger holds a line
+    /// of that is not being forgotten was sent again after its window was allowed again: its
+    /// lines are done with, and the host is not told to forget it.
+    fn forget_again(
+        &self,
+        connection: &Connection,
+        again: Vec<Group>,
+        wipes: u64,
+        now: SystemTime,
+        pass: &mut Pass,
+    ) {
+        if again.is_empty() {
+            return;
+        }
+        let Ok(live) = self.sent.live() else {
+            lock(&self.state).forget_not_before = Some(now + CHECK_EVERY);
+            eprintln!("screen records: could not read the ledger");
+            return;
+        };
+        let (sent_again, calls): (Vec<Group>, Vec<Group>) = again
+            .into_iter()
+            .partition(|group| live.contains(&group.record.provenance));
+        for group in sent_again {
+            self.advance(pass, Call::Again, group.keys.into_iter().collect());
+        }
+        self.forget_in_batches(connection, &calls, Call::Again, wipes, now, pass);
+    }
+
+    /// Writes what `pass` did to the ledger, in one go.
+    fn write_pass(&self, pass: &Pass) {
+        if pass.forgotten.is_empty() && pass.finished.is_empty() {
+            return;
+        }
+        if self
+            .sent
+            .settle(&pass.forgotten, &pass.finished, &pass.at)
+            .is_err()
+        {
+            eprintln!("screen records: could not update the ledger");
+        }
+    }
+
+    /// Takes the line of `batch` out of the ledger.
+    fn unnote(&self, batch: &Batch) {
+        if let Some(line) = &batch.noted
+            && self.sent.remove(line).is_err()
+        {
+            eprintln!("screen records: could not take a record out of the ledger");
+        }
+    }
+
+    /// Takes the line of `batch` out of the ledger when no try of it may have reached the host.
+    fn let_go(&self, batch: &Batch) {
+        if batch.tries == 0 {
+            self.unnote(batch);
+        }
     }
 }
 
@@ -355,11 +676,13 @@ pub struct ScreenRecords(Arc<Inner>);
 impl ScreenRecords {
     /// A gatherer on the system clock that sends to the host `link` names. `texts` is the store
     /// whose reads it is told of: an erasure of it makes the gatherer let go of what it holds.
+    /// `sent` is the ledger of what it sent; the records it holds marked there are forgotten.
     #[must_use]
-    pub fn new(settings: Settings, texts: ScreenTexts, link: Link) -> Self {
+    pub fn new(settings: Settings, texts: ScreenTexts, sent: SentRecords, link: Link) -> Self {
         Self::with_parts(
             settings,
             texts,
+            sent,
             link,
             Arc::new(HostIntake),
             Arc::new(SystemClock),
@@ -371,17 +694,28 @@ impl ScreenRecords {
     pub fn with_parts(
         settings: Settings,
         texts: ScreenTexts,
+        sent: SentRecords,
         link: Link,
         intake: Arc<dyn Intake>,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        let forgetting = sent.forgetting().unwrap_or_else(|_| {
+            eprintln!("screen records: could not read the ledger");
+            Vec::new()
+        });
+        let state = State {
+            wipes: texts.wipes(),
+            forgetting,
+            ..State::default()
+        };
         Self(Arc::new(Inner {
             settings,
             texts,
+            sent,
             link,
             intake,
             clock,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(state),
         }))
     }
 
@@ -454,7 +788,15 @@ impl ScreenRecords {
     /// at a later call: [`MAX_TRIES`] times in all, or for [`GIVE_UP_AFTER`] while no host listens.
     /// A window's records go in the order they were gathered: none goes while an older one of the
     /// same window waits to be tried again.
+    ///
+    /// Then tells the host to forget the records marked in the ledger, see
+    /// [`ScreenRecords::forget_unallowed_places`].
     pub fn deliver(&self) {
+        self.deliver_records();
+        self.deliver_forgets();
+    }
+
+    fn deliver_records(&self) {
         let inner = &self.0;
         let (due, wipes, now) = {
             let mut state = lock(&inner.state);
@@ -490,15 +832,22 @@ impl ScreenRecords {
             // The switches or the allowed windows may have changed, or the texts been erased,
             // since the batch was taken.
             if !inner.may_send(&batch, wipes) {
+                inner.let_go(&batch);
                 continue;
             }
-            let sent = inner.send(&batch);
+            let Some(sent) = inner.send(&mut batch, now, wipes) else {
+                inner.let_go(&batch);
+                continue;
+            };
             if matches!(sent, Sent::Later | Sent::NoHost) {
                 retrying.insert(batch.window.clone());
             }
             match sent {
                 Sent::Done => eprintln!("screen records: sent"),
-                Sent::Refused(why) => eprintln!("screen records: not sent: {why}"),
+                Sent::Refused(why) => {
+                    inner.let_go(&batch);
+                    eprintln!("screen records: not sent: {why}");
+                }
                 Sent::Later => {
                     batch.tries += 1;
                     if batch.tries >= MAX_TRIES {
@@ -510,6 +859,7 @@ impl ScreenRecords {
                 }
                 Sent::NoHost => {
                     if now.duration_since(batch.first).unwrap_or_default() >= GIVE_UP_AFTER {
+                        inner.let_go(&batch);
                         eprintln!("screen records: not sent: no host");
                         continue;
                     }
@@ -523,16 +873,81 @@ impl ScreenRecords {
         }
     }
 
-    /// Forgets the texts and batches of the windows the person no longer allows to be read.
+    /// Tells the host to forget the records of the windows the person no longer allows to be read:
+    /// the lines of the ledger whose window the allowed reads refuse are marked, and
+    /// [`ScreenRecords::deliver`] sends them. The texts and batches of those windows that are not
+    /// sent yet are dropped.
     pub fn forget_unallowed_places(&self) {
-        let settings = &self.0.settings;
-        let mut state = lock(&self.0.state);
+        let inner = &self.0;
+        let settings = &inner.settings;
+        let marked = inner
+            .sent
+            .mark_forgetting(|place| settings.permits_text(place));
+        let mut state = lock(&inner.state);
         state
             .batches
             .retain(|batch| settings.permits_text(&batch.place));
         state
             .remembered
             .retain(|known| settings.permits_text(&known.place));
+        match marked {
+            Ok(marked) => state.forgetting.extend(marked),
+            Err(_) => eprintln!("screen records: could not mark the sent records to forget"),
+        }
+    }
+
+    /// Calls the host to forget the marked records in batches of at most [`MAX_FORGOTTEN`], and
+    /// again [`FORGET_AGAIN_AFTER`] after it took them, then lets their lines go. A host that does
+    /// not take a call gets it again at a later check, and so does one it answers with something
+    /// else than done or a refusal of the call itself (400, 422), which is let go.
+    ///
+    /// Each line is told once more on its own time. The second call skips a record sent again
+    /// after its window was allowed again; the first call does not, so a record sent again while
+    /// the host was away is forgotten all the same: the host may lose a record the person allowed
+    /// again, and never keeps one they took back.
+    fn deliver_forgets(&self) {
+        let inner = &self.0;
+        let (first, again, wipes, now) = {
+            let state = lock(&inner.state);
+            let now = inner.clock.now();
+            if state.forget_not_before.is_some_and(|at| now < at) {
+                return;
+            }
+            let first: Vec<SentRecord> = state
+                .forgetting
+                .iter()
+                .filter(|line| line.forgetting == Forgetting::Due)
+                .cloned()
+                .collect();
+            let again: Vec<SentRecord> = state
+                .forgetting
+                .iter()
+                .filter(|line| matches!(&line.forgetting, Forgetting::Once { at } if due_again(at, now)))
+                .cloned()
+                .collect();
+            (grouped(first), grouped(again), state.wipes, now)
+        };
+        if first.is_empty() && again.is_empty() {
+            return;
+        }
+        let Some(at) = rfc3339(now) else {
+            lock(&inner.state).forget_not_before = Some(now + CHECK_EVERY);
+            eprintln!("screen records: could not time the forget for the ledger");
+            return;
+        };
+        let Some(connection) = inner.link.get() else {
+            lock(&inner.state).forget_not_before = Some(now + CHECK_EVERY);
+            return;
+        };
+        let mut pass = Pass {
+            at,
+            forgotten: HashSet::new(),
+            finished: HashSet::new(),
+        };
+        if inner.forget_in_batches(&connection, &first, Call::First, wipes, now, &mut pass) {
+            inner.forget_again(&connection, again, wipes, now, &mut pass);
+        }
+        inner.write_pass(&pass);
     }
 
     /// Starts the thread that gathers and sends, and gives the observer to set on the store of the

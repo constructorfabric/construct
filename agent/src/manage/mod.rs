@@ -10,6 +10,11 @@
 //! `backfill`, because every prompt costs a model call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
 //! after a failed or refused prompt for the pause that follows (`Timing`).
 //!
+//! A group of prompts that are all short (see [`Timing::short`]), such as "yes" or "do it", is not
+//! sent: it holds nothing for the profile. The journal marks its prompts, and `status` counts them
+//! as `short`. Like any turn, they go in the context of the next prompt of their session while
+//! they are among its last turns.
+//!
 //! The journal (see [`journal`]) keeps what was sent, so a restart, a crash or a second
 //! `backfill` never sends a prompt twice. A prompt the host may have processed counts as sent
 //! (`status` counts it as `unsure`). Prompt text is never logged, journaled or put in `status`.
@@ -86,7 +91,8 @@ const FACTS_MESSAGE_LIMIT: usize = 500;
 /// What goes between the texts of the prompts of one call.
 const JOIN: &str = "\n\n";
 
-/// How long the thread waits and pauses; the tests make it short.
+/// How long the thread waits and pauses, and which prompts it does not send; the tests make the
+/// pauses short and send every prompt.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
     /// Pauses between the calls on one prompt.
@@ -110,6 +116,9 @@ pub struct Timing {
     /// synced from the phone arrives one prompt at a time. A burst waits at most
     /// [`SETTLE_ROUNDS`] times this.
     pub settle: Duration,
+    /// The longest text, in characters without the spaces around it, of a prompt that is not
+    /// sent when every prompt of its group is as short.
+    pub short: usize,
 }
 
 /// How many [`Timing::settle`] pauses a burst of live prompts waits at most, so prompts that never
@@ -127,6 +136,7 @@ impl Default for Timing {
             person: Duration::from_secs(60),
             route: Duration::from_secs(30),
             settle: Duration::from_secs(2),
+            short: 20,
         }
     }
 }
@@ -1399,9 +1409,13 @@ impl Inner {
                 queue.backfill.as_ref().map_or(0, VecDeque::len),
             )
         };
-        let (sent, refused) = {
+        let (sent, refused, short) = {
             let journal = lock(&self.journal);
-            (journal.sent.len(), journal.refused.len())
+            (
+                journal.sent.len(),
+                journal.refused.len(),
+                journal.short.len(),
+            )
         };
         let counts = lock(&self.counts);
         let b = &counts.backfill;
@@ -1422,6 +1436,7 @@ impl Inner {
             "added": counts.added,
             "unsure": counts.unsure,
             "refused": refused,
+            "short": short,
             "live": {
                 "queued": queued,
                 "sent": counts.live_sent,
@@ -1702,7 +1717,8 @@ impl Inner {
     /// The prompts of one group (one tool and session, see `next`): the context before the first
     /// is read, each is marked in the journal, and then one call with their texts joined carries
     /// them all, up to [`ATTEMPTS`] times. Returns how the call ended and how many prompts it
-    /// took; a prompt with no text, or one sent before, is left out of it.
+    /// took; a prompt with no text, or one sent before, is left out of it, and a group of short
+    /// prompts only is marked in the journal and not sent.
     fn send(&self, connection: &Connection, group: &[Prompt]) -> Result<(Done, u64), Failure> {
         let fresh: Vec<&Prompt> = {
             let journal = lock(&self.journal);
@@ -1714,6 +1730,18 @@ impl Inner {
         let Some(first) = fresh.first() else {
             return Ok((Done::Skipped, 0));
         };
+        if fresh
+            .iter()
+            .all(|p| p.text.trim().chars().count() <= self.timing.short)
+        {
+            let mut journal = lock(&self.journal);
+            for prompt in &fresh {
+                journal
+                    .too_short(prompt.key())
+                    .map_err(|e| Failure::Unavailable(format!("cannot write the journal: {e}")))?;
+            }
+            return Ok((Done::Skipped, 0));
+        }
         // A chat conversation that was deleted while its message waited: nothing to send.
         if first.tool == crate::chat::SOURCE
             && FileSink::new(&self.data_dir)
@@ -1961,7 +1989,10 @@ mod tests {
             &dir.join("data"),
             settings,
             Link::default(),
-            Timing::default(),
+            Timing {
+                short: 0,
+                ..Timing::default()
+            },
         )
         .unwrap()
     }

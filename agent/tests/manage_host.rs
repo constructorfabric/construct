@@ -360,7 +360,7 @@ impl Stand {
             claude.push_str(&claude_line(
                 "user",
                 &at(i * 2),
-                &format!("claude prompt {i:02}"),
+                &format!("claude history prompt {i:02}"),
             ));
             claude.push_str(&claude_line("assistant", &at(i * 2 + 1), "done"));
         }
@@ -377,7 +377,7 @@ impl Stand {
             codex.push_str(&codex_line(
                 "user",
                 &at(100 + i * 2),
-                &format!("codex prompt {i:02}"),
+                &format!("codex history prompt {i:02}"),
             ));
             codex.push_str(&codex_line("assistant", &at(101 + i * 2), "done"));
         }
@@ -650,6 +650,54 @@ fn a_request_to_remember_lands_in_an_activity_node() {
         .map(|c| c["facts"].as_array().unwrap().len())
         .sum();
     assert_eq!(facts, 1, "{profile}");
+}
+
+#[test]
+#[ignore = "starts PostgreSQL and the Construct host; run with --ignored"]
+fn a_new_prompt_is_a_fact_in_the_profile_seconds_later() {
+    let stand = Stand::new("mf-soon");
+    let model = FakeModel::start();
+    stand.write_history();
+    let _agent = stand.agent();
+    stand.set_model(&model.url);
+    stand.wait_ready();
+    stand.wait("the first scan", scanned);
+    wait_until("the history to be read", || stand.log_is_read_to_the_end());
+
+    // A chat message goes to the queue at once, and waits two seconds for more of its burst.
+    let sent = Instant::now();
+    let line = format!(
+        "chat-send {}",
+        json!({ "conversation": "", "message": REMEMBER_CATS })
+    );
+    let reply = request(&stand.socket(), &line, Duration::from_secs(60)).unwrap();
+    assert!(reply.contains(r#""event":"start""#), "{reply}");
+    wait_until("the fact of the chat message", || {
+        !values_of(&stand.profile(), "activity").is_empty()
+    });
+    let chat = sent.elapsed();
+    assert!(
+        chat <= Duration::from_secs(5),
+        "the chat message became a fact after {chat:?}"
+    );
+
+    // A prompt typed in Claude Code waits for the next pass of the reader too.
+    let typed = Instant::now();
+    stand.type_live_prompt(LANGUAGE_AND_REPOSITORY);
+    wait_until("the prompt to be read", || stand.log_is_read_to_the_end());
+    let read = Instant::now();
+    wait_until("the fact of the prompt", || {
+        !values_of(&stand.profile(), "project").is_empty()
+    });
+    let (after_read, after_typing) = (read.elapsed(), typed.elapsed());
+    assert!(
+        after_read <= Duration::from_secs(5),
+        "the prompt became a fact {after_read:?} after it was read"
+    );
+    assert!(
+        after_typing <= Duration::from_secs(12),
+        "the prompt became a fact {after_typing:?} after it was typed"
+    );
 }
 
 /// Stop the agent and PostgreSQL the hard way and wait until both are gone.

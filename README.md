@@ -130,8 +130,13 @@ construct-agent status                 # the "facts" part shows the progress
 The agent remembers which prompts it sent, so a prompt is never sent twice: not by a second `backfill`, not
 after a restart or a crash, and not when a prompt is both in the history and new. A prompt goes out with the
 turns before it in the same session, cut to the limits of the gear (4,000 characters for the prompt, 16,000 for
-the context, the oldest turns first). Prompts go one at a time, and a new prompt goes before the rest of a
-`backfill`. A `backfill` stops with its reason in `status` when the gear refuses it or the model does not answer.
+the context, the oldest turns first). The agent reads the logs of the tools every 5 seconds. A new prompt then
+waits until no other has come for 2 seconds, and at most 10 seconds, so the prompts of a chat synced from the
+phone go together: the prompts of one session that wait go in one call, and a new prompt goes before the rest of
+a `backfill`. A group whose prompts all have 20 characters or fewer, such as "yes" or "do it", is not sent: it
+holds nothing for the profile, and the "facts" part of `status` counts its prompts as `short`. Such a prompt
+still goes in the context of the next prompt of its session. A `backfill` stops with its reason in `status` when
+the gear refuses it or the model does not answer.
 Prompt text is never written to a log or to the status.
 
 The texts the agent reads from your windows (while the screen switch under **Settings > Collection** is on) also go
@@ -139,6 +144,13 @@ to the Construct gear, as screen text records: only the lines that are new in a 
 gathered per window and sent as one record when you leave the window or after five minutes. Nothing is sent from a
 private browser tab, from a window or website you switched off, or from the app's own windows. Switching the screen
 off, erasing your data or switching a window off drops what was gathered and not yet sent.
+
+The agent keeps a ledger of the records it sent, with each record's window (application, window title and website,
+never the text) and the time. When you switch an app or a website off, or narrow an app to some chats, the gear is
+told to forget the records sent from the windows that are no longer allowed, and told once more ten minutes later for
+a record that was still waiting there to be processed. A fact the gear learned only from those windows leaves
+your profile; a fact that also came from elsewhere, or that you wrote yourself, stays. The ledger is erased with your
+data.
 
 A session that nobody typed in, one a script started (`claude -p`, the SDKs, the jobs of other agents), is not kept
 in Memory, is not counted in the time of the Time tracker and starts no suggestion: not by `backfill`, not as a live

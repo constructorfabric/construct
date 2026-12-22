@@ -72,6 +72,11 @@ impl Stand {
         Manager::open_with(&self.dir, self.settings.clone(), self.link.clone(), timing).unwrap()
     }
 
+    fn manager_with_short(&self, short: usize) -> Manager {
+        let timing = Timing { short, ..timing() };
+        Manager::open_with(&self.dir, self.settings.clone(), self.link.clone(), timing).unwrap()
+    }
+
     fn data(&self) -> &Path {
         &self.dir
     }
@@ -977,6 +982,63 @@ fn prompts_that_keep_coming_still_go_out() {
         "nothing went out while prompts kept coming"
     );
     wait_for("the status", || manage.status()["live"]["sent"] == 30);
+}
+
+#[test]
+fn a_group_of_short_prompts_only_is_not_sent_and_is_context_for_the_next_prompt() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager_with_short(20);
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "go ahead", 5);
+    wait_for("the mark", || manage.status()["short"] == 1);
+    assert_eq!(manage.status()["live"]["queued"], 0);
+    assert_eq!(host.count(), 0);
+
+    live_prompt(&stand, &manage, "move the release to Friday", 6);
+    wait_for("the call", || manage.status()["live"]["sent"] == 1);
+    let bodies = call_bodies(&host);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["message"], "move the release to Friday");
+    assert_eq!(bodies[0]["conversation"], "user: go ahead");
+    assert_eq!(manage.status()["short"], 1);
+}
+
+#[test]
+fn a_short_prompt_goes_out_with_a_longer_one_of_its_group() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager_with_short(20);
+    queue_together(
+        &stand,
+        &manage,
+        &[("c", "go ahead"), ("c", "move the release to Friday")],
+    );
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 2);
+    assert_eq!(host.messages(), ["go ahead\n\nmove the release to Friday"]);
+    assert_eq!(manage.status()["short"], 0);
+}
+
+#[test]
+fn a_short_prompt_is_counted_in_characters_without_the_spaces_around_it() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // Three characters in five bytes, and the same with spaces around it.
+    let manage = stand.manager_with_short(3);
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "ок!", 5);
+    wait_for("the first mark", || manage.status()["short"] == 1);
+    live_prompt(&stand, &manage, "  да!  ", 6);
+    wait_for("the second mark", || manage.status()["short"] == 2);
+    live_prompt(&stand, &manage, "окей", 7);
+
+    wait_for("the call", || manage.status()["live"]["sent"] == 1);
+    assert_eq!(host.messages(), ["окей"]);
 }
 
 #[test]

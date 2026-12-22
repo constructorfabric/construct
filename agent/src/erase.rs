@@ -69,6 +69,7 @@ pub fn own_stores(
     screen: Option<&crate::screen::Screen>,
     looks: Option<&crate::looks::LookTimes>,
     screen_texts: Option<&crate::screen_text::ScreenTexts>,
+    sent_records: Option<&crate::sent_records::SentRecords>,
     suggest: Option<&crate::suggest::Suggester>,
     matcher: Option<&crate::memory_match::Matcher>,
     runtime: &tokio::runtime::Handle,
@@ -89,6 +90,11 @@ pub fn own_stores(
     }
     if let Some(texts) = screen_texts {
         stores.push(Arc::new(texts.clone()));
+    }
+    // After the texts: once they are erased the gatherer sends nothing more, so it cannot note a
+    // line in a ledger that is erased already.
+    if let Some(sent) = sent_records {
+        stores.push(Arc::new(sent.clone()));
     }
     // The suggestions hold quotes of the person's records, and the turns waiting to be asked about.
     if let Some(suggest) = suggest {

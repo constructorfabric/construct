@@ -18,12 +18,14 @@ const JOURNAL_FILE: &str = "manage-sent.log";
 const FILE_MODE: u32 = 0o600;
 
 /// The prompts that were sent, one line each: `+` and the key before the call, `-` and the key
-/// when the call is known not to have reached the model, and `!` and the key for a prompt typed
-/// while collection was off, which is never sent.
+/// when the call is known not to have reached the model, `!` and the key for a prompt typed
+/// while collection was off, which is never sent, and `~` and the key for a prompt too short to
+/// send.
 pub(super) struct Journal {
     file: File,
     pub(super) sent: HashSet<u64>,
     pub(super) refused: HashSet<u64>,
+    pub(super) short: HashSet<u64>,
 }
 
 impl Journal {
@@ -39,6 +41,7 @@ impl Journal {
         }
         let mut sent = HashSet::new();
         let mut refused = HashSet::new();
+        let mut short = HashSet::new();
         // A line that is not a sign and 16 hex digits is a torn one: it counts for nothing.
         for line in String::from_utf8_lossy(&text).lines() {
             let (sign, key) = line.split_at_checked(1).unwrap_or_default();
@@ -58,6 +61,9 @@ impl Journal {
                 "!" => {
                     refused.insert(key);
                 }
+                "~" => {
+                    short.insert(key);
+                }
                 _ => {}
             }
         }
@@ -73,6 +79,7 @@ impl Journal {
             file,
             sent,
             refused,
+            short,
         })
     }
 
@@ -82,9 +89,9 @@ impl Journal {
         self.file.sync_data()
     }
 
-    /// Whether the prompt was sent, or was refused and never will be.
+    /// Whether the prompt was sent, or was refused or too short and never will be.
     pub(super) fn is_done(&self, key: u64) -> bool {
-        self.sent.contains(&key) || self.refused.contains(&key)
+        self.sent.contains(&key) || self.refused.contains(&key) || self.short.contains(&key)
     }
 
     /// Marks the prompt as sent, on disk, before the call; false when it was sent already.
@@ -105,12 +112,23 @@ impl Journal {
         self.append('!', key)
     }
 
+    /// Marks the prompt as too short to send, on disk.
+    pub(super) fn too_short(&mut self, key: u64) -> io::Result<()> {
+        if self.is_done(key) {
+            return Ok(());
+        }
+        self.append('~', key)?;
+        self.short.insert(key);
+        Ok(())
+    }
+
     /// Forgets every prompt: the file is emptied and so are the sets.
     pub(super) fn erase(&mut self) -> io::Result<()> {
         self.file.set_len(0)?;
         self.file.sync_all()?;
         self.sent.clear();
         self.refused.clear();
+        self.short.clear();
         Ok(())
     }
 
@@ -215,12 +233,17 @@ mod tests {
         let mut journal = Journal::open(&dir).unwrap();
         assert!(journal.begin(1).unwrap());
         journal.refuse(2).unwrap();
-        assert!(journal.is_done(1) && journal.is_done(2));
+        journal.too_short(3).unwrap();
+        assert!(journal.is_done(1) && journal.is_done(2) && journal.is_done(3));
+        assert!(
+            Journal::open(&dir).unwrap().is_done(3),
+            "read back as too short"
+        );
 
         journal.erase().unwrap();
 
-        assert!(journal.sent.is_empty() && journal.refused.is_empty());
-        assert!(!journal.is_done(1) && !journal.is_done(2));
+        assert!(journal.sent.is_empty() && journal.refused.is_empty() && journal.short.is_empty());
+        assert!(!journal.is_done(1) && !journal.is_done(2) && !journal.is_done(3));
         assert_eq!(fs::metadata(dir.join(JOURNAL_FILE)).unwrap().len(), 0);
         // Appends go on from the start of the emptied file, and a reopen reads only them.
         assert!(journal.begin(1).unwrap());

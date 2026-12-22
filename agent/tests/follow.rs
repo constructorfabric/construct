@@ -1302,7 +1302,7 @@ fn before_the_person_answers_nothing_is_read_and_after_it_the_chosen_tools_are_r
     assert!(!t.s.data.join("records").join("claude-code").exists());
     assert!(!t.s.data.join("records").join("codex").exists());
     assert_eq!(stats.to_json()["claude-code"]["off"], true);
-    assert_eq!(stats.to_json()["claude-code"]["scanning"], false);
+    assert_eq!(stats.to_json()["claude-code"]["scanning"], true);
 
     // The person agrees to Claude Code and leaves Codex off: what Claude Code wrote before the
     // answer is read from its start; Codex is not.
@@ -1311,6 +1311,8 @@ fn before_the_person_answers_nothing_is_read_and_after_it_the_chosen_tools_are_r
     assert_eq!(t.stored("claude-code", "sess-1"), ["c1", "c2"]);
     assert!(t.stored("codex", CODEX_SESSION).is_empty());
     assert_ne!(stats.to_json()["claude-code"]["off"], true);
+    assert_eq!(stats.to_json()["claude-code"]["scanning"], false);
+    assert_eq!(stats.to_json()["codex"]["scanning"], false);
 
     // Codex, switched on later, follows the plain rule: only what is written from then on.
     t.say_codex("x2");
