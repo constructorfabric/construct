@@ -288,6 +288,9 @@ impl ClaudeModel {
             }
         };
         let prompt = request.prompt();
+        if let Some(line) = request.sizes_line(flow) {
+            eprintln!("{line}");
+        }
         // Waiting for a place counts against the caller's own limit for the whole call.
         let Ok(_slot) = self.slots.acquire().await else {
             return None;
@@ -744,9 +747,46 @@ impl Request {
         }
     }
 
-    /// What `claude` is told before the turns: how to answer, the functions it may call and the
+    /// The log line of the sizes in bytes of the parts of a request with functions: the rules of
+    /// the answer with the functions, the functions alone, the request's system texts, the first
+    /// turn and the later turns. Never their text. None for a request without functions.
+    fn sizes_line(&self, flow: Flow) -> Option<String> {
+        if !self.calls_functions() {
+            return None;
+        }
+        let (first, later) = self.turns.split_at(1);
+        let bytes = |turns: &[(&'static str, String)]| -> usize {
+            turns.iter().map(|(_, text)| text.len()).sum()
+        };
+        Some(format!(
+            "model: prompt bytes flow={} rules={} functions={} system={} first_turn={} later_turns={} turns={}",
+            flow.name(),
+            self.rules().len(),
+            self.described().to_string().len(),
+            self.system.iter().map(String::len).sum::<usize>(),
+            bytes(first),
+            bytes(later),
+            self.turns.len(),
+        ))
+    }
+
+    /// The functions as `claude` is told of them.
+    fn described(&self) -> Value {
+        self.functions.iter().map(|f| f.described.clone()).collect()
+    }
+
+    /// What `claude` is told before the turns: the rules of the answer with the functions, and the
     /// request's system texts.
     fn head(&self) -> String {
+        let mut out = self.rules();
+        for text in &self.system {
+            let _ = write!(out, "\n<instructions>\n{text}\n</instructions>\n");
+        }
+        out
+    }
+
+    /// How to answer, and the functions `claude` may call.
+    fn rules(&self) -> String {
         let mut out = String::from(
             "Answer the request below in one reply. You have no tools of your own and no files: do not try to use any.",
         );
@@ -760,13 +800,7 @@ impl Request {
             if self.must_call {
                 out.push_str(" Call at least one function: the final form is not accepted now.");
             }
-            let described: Vec<Value> =
-                self.functions.iter().map(|f| f.described.clone()).collect();
-            let _ = write!(
-                out,
-                "\n<functions>\n{}\n</functions>\n",
-                Value::from(described)
-            );
+            let _ = write!(out, "\n<functions>\n{}\n</functions>\n", self.described());
         } else {
             out.push_str(" Reply with the answer only.\n");
         }
@@ -776,9 +810,6 @@ impl Request {
                 let _ = write!(out, " It must match this JSON Schema: {schema}");
             }
             out.push('\n');
-        }
-        for text in &self.system {
-            let _ = write!(out, "\n<instructions>\n{text}\n</instructions>\n");
         }
         out
     }
@@ -1251,6 +1282,54 @@ mod tests {
             }],
         });
         Request::parse(body.to_string().as_bytes()).expect("a request that parses")
+    }
+
+    #[test]
+    fn the_log_gives_the_size_of_each_part_of_a_request_with_functions_and_none_of_its_text() {
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": "Keep the facts." },
+                { "role": "user", "content": "the person's record" },
+                { "role": "user", "content": "more" },
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "add_fact",
+                    "description": "Adds a fact.",
+                    "parameters": { "type": "object" },
+                },
+            }],
+        });
+        let request = Request::parse(body.to_string().as_bytes()).expect("a request that parses");
+        let functions = json!([{
+            "name": "add_fact",
+            "description": "Adds a fact.",
+            "parameters": { "type": "object" },
+        }]);
+        let line = request
+            .sizes_line(Flow::Planner)
+            .expect("a request with functions");
+        assert_eq!(
+            line,
+            format!(
+                "model: prompt bytes flow=planner rules={} functions={} system=15 first_turn=19 later_turns=4 turns=2",
+                request.rules().len(),
+                functions.to_string().len(),
+            )
+        );
+        assert!(!line.contains("record") && !line.contains("Keep"), "{line}");
+        // The head is the rules and then the system texts.
+        assert_eq!(
+            request.head(),
+            format!(
+                "{}\n<instructions>\nKeep the facts.\n</instructions>\n",
+                request.rules()
+            )
+        );
+        let plain = json!({ "messages": [{ "role": "user", "content": "hello" }] });
+        let plain = Request::parse(plain.to_string().as_bytes()).expect("a request that parses");
+        assert_eq!(plain.sizes_line(Flow::Planner), None);
     }
 
     #[test]
