@@ -45,6 +45,7 @@ import symbol from './components/construct-symbol.png';
 import { MenuItem } from './components/MenuItem';
 import { PageFrame } from './components/PageFrame';
 import { SidebarToggle } from './components/SidebarToggle';
+import { UpdateItem } from './UpdateItem';
 import { activeThread } from './chat-state';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
@@ -511,8 +512,9 @@ function Workspace({
           )}
         </SidebarContent>
         <SidebarFooter>
-          {page === 'glasshouse' && !chatIsPage ? null : (
-            <SidebarMenu>
+          <SidebarMenu>
+            <UpdateItem compact={compact} />
+            {page === 'glasshouse' && !chatIsPage ? null : (
               <MenuItem
                 id="sidebar-feedback"
                 icon={<MessageSquareWarning aria-hidden />}
@@ -522,8 +524,8 @@ function Workspace({
                   void window.constructAgent.openFeedback();
                 }}
               />
-            </SidebarMenu>
-          )}
+            )}
+          </SidebarMenu>
           {userName === '' ? null : (
             <div id="sidebar-user" className={styles.user} title={userName}>
               <span className={styles.avatar} aria-hidden>

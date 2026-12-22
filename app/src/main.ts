@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   clipboard,
   dialog,
@@ -44,6 +45,14 @@ import { TrayShow } from './tray-show';
 import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
 import { appMenuTemplate } from './app-menu';
+import { createAppUpdater, feedAddress, updateAddress } from './app-update';
+import type { AppUpdater, Squirrel } from './app-update';
+import {
+  UPDATE_CHANGED_CHANNEL,
+  UPDATE_CHECK_CHANNEL,
+  UPDATE_INSTALL_CHANNEL,
+  UPDATE_STATE_CHANNEL,
+} from './app-update-protocol';
 import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
 import { createFeedbackHandler, feedbackAddress } from './feedback-calls';
 import {
@@ -399,6 +408,31 @@ const openFeedback = async (): Promise<void> => {
   );
 };
 
+let appUpdater: AppUpdater | null = null;
+
+const updateCheckEveryMs = 4 * 60 * 60 * 1000;
+
+const squirrel: Squirrel = {
+  setFeedURL: (options) => {
+    autoUpdater.setFeedURL(options);
+  },
+  checkForUpdates: () => {
+    autoUpdater.checkForUpdates();
+  },
+  quitAndInstall: () => {
+    autoUpdater.quitAndInstall();
+  },
+  onDownloaded: (listener) => {
+    autoUpdater.on('update-downloaded', listener);
+  },
+  onNotAvailable: (listener) => {
+    autoUpdater.on('update-not-available', listener);
+  },
+  onError: (listener) => {
+    autoUpdater.on('error', listener);
+  },
+};
+
 const refreshMenu = (): void => {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
@@ -409,6 +443,12 @@ const refreshMenu = (): void => {
         sendFeedback: () => {
           void openFeedback();
         },
+        checkForUpdates:
+          appUpdater === null || appUpdater.state().kind === 'off'
+            ? null
+            : () => {
+                void appUpdater?.check();
+              },
       }),
     ),
   );
@@ -552,6 +592,24 @@ function startApp(): void {
       context: feedbackContext,
     });
     ipcMain.handle(FEEDBACK_OPEN_CHANNEL, () => openFeedback());
+    const updates = updateAddress(process.env);
+    const updater = createAppUpdater({
+      feed: updates === null ? null : feedAddress(updates, process.platform, process.arch),
+      currentVersion: app.getVersion(),
+      // Squirrel.Mac installs only into a packaged app; elsewhere the app says a version is out.
+      squirrel: process.platform === 'darwin' && app.isPackaged ? squirrel : null,
+      publish: (state) => {
+        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(UPDATE_CHANGED_CHANNEL, state);
+        }
+      },
+    });
+    appUpdater = updater;
+    ipcMain.handle(UPDATE_STATE_CHANNEL, () => updater.state());
+    ipcMain.handle(UPDATE_CHECK_CHANNEL, () => updater.check());
+    ipcMain.handle(UPDATE_INSTALL_CHANNEL, () => {
+      updater.install();
+    });
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => {
       if (!workspaceOpen()) throw new Error('Construct is locked');
       return sendFeedback(input);
@@ -986,6 +1044,10 @@ function startApp(): void {
     });
     void registerAgent().then(() => vault?.poll());
     createWindow();
+    void updater.check();
+    setInterval(() => {
+      void updater.check();
+    }, updateCheckEveryMs).unref();
     startTray();
     startupDone = true;
 

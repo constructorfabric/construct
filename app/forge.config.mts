@@ -2,6 +2,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
+import { MakerZIP } from '@electron-forge/maker-zip';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import path from 'node:path';
@@ -114,6 +115,10 @@ const osxNotarize =
     ? { appleId, appleIdPassword, teamId }
     : undefined;
 
+// The Mac update: a ZIP of the app, and, with `CONSTRUCT_UPDATE_URL`, the RELEASES.json that names it as
+// the current release. Both are published under `<CONSTRUCT_UPDATE_URL>/darwin/<arch>/`, where the app looks.
+const updateBase = process.env.CONSTRUCT_UPDATE_URL?.trim().replace(/\/+$/, '') ?? '';
+
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
@@ -159,6 +164,11 @@ const config: ForgeConfig = {
       setupIcon: 'assets/icon.ico',
     }),
     new MakerDMG({ icon: 'assets/icon.icns' }),
+    new MakerZIP(
+      (arch) =>
+        updateBase === '' ? {} : { macUpdateManifestBaseUrl: `${updateBase}/darwin/${arch}` },
+      ['darwin'],
+    ),
     new MakerDeb({
       options: { name: 'construct-browser', bin: 'construct-browser', icon: 'assets/icon.png' },
     }),
