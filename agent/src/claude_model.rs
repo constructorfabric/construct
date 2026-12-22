@@ -208,6 +208,13 @@ fn limit_line(flow: Flow) -> String {
     )
 }
 
+/// The log line of an answer of `kind` taken at `attempt` of `attempts`, after the earlier ones
+/// failed; none at the first attempt.
+fn answered_line(attempt: u32, attempts: u32, kind: &str) -> Option<String> {
+    (attempt > 1)
+        .then(|| format!("model: Claude Code answered on attempt {attempt} of {attempts}: {kind}"))
+}
+
 /// What one attempt came to.
 enum Once {
     Answer(String),
@@ -294,11 +301,23 @@ impl ClaudeModel {
             let tokens = spent.map(|s| s.usage).unwrap_or_default();
             let failure = match once {
                 Once::Answer(text) => match request.shape(&text) {
-                    Some(Shaped::Text(text)) => return Some(text_answer(&text, tokens)),
-                    Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls, tokens)),
+                    Some(shaped) => {
+                        if let Some(line) = answered_line(attempt, attempts, &shaped.kind()) {
+                            eprintln!("{line}");
+                        }
+                        return Some(match shaped {
+                            Shaped::Text(text) => text_answer(&text, tokens),
+                            Shaped::Calls(calls) => calls_answer(&calls, tokens),
+                        });
+                    }
                     None => request.why_not_shaped(&text),
                 },
-                Once::Refused(text) => return Some(refusal_answer(&text, tokens)),
+                Once::Refused(text) => {
+                    if let Some(line) = answered_line(attempt, attempts, "a refusal") {
+                        eprintln!("{line}");
+                    }
+                    return Some(refusal_answer(&text, tokens));
+                }
                 // Not retried: the limit stays until it resets.
                 Once::UsageLimit => {
                     eprintln!("{}", limit_line(flow));
@@ -588,6 +607,23 @@ enum Shaped {
     Calls(Vec<(String, Value)>),
 }
 
+impl Shaped {
+    /// What kind of answer it is, for the log: never its text.
+    fn kind(&self) -> String {
+        match self {
+            Self::Text(_) => "a text".to_owned(),
+            Self::Calls(calls) => format!("function calls: {}", calls.len()),
+        }
+    }
+}
+
+/// What a field of an answer that is neither a call nor a final text holds.
+enum Field {
+    Absent,
+    Empty,
+    Other,
+}
+
 impl Request {
     /// Read a chat-completions body; the error is the plain reason it cannot be answered.
     fn parse(body: &[u8]) -> Result<Self, String> {
@@ -824,7 +860,33 @@ impl Request {
             // Only a request that must call a function refuses a final text.
             return "the answer was a final text where a call is required";
         }
-        "the answer was neither a call nor a final text"
+        let Some(object) = answer.as_object() else {
+            return "the answer was a JSON value that is not an object";
+        };
+        // A list of calls with calls in it, and a final text with words in it, were dealt with
+        // above: what is left of each is absent, empty or of another kind.
+        let calls = match object.get("tool_calls") {
+            None | Some(Value::Null) => Field::Absent,
+            Some(Value::Array(_)) => Field::Empty,
+            Some(_) => Field::Other,
+        };
+        let last = match object.get("final") {
+            None | Some(Value::Null) => Field::Absent,
+            Some(Value::String(_)) => Field::Empty,
+            Some(_) => Field::Other,
+        };
+        match (calls, last) {
+            (Field::Absent, Field::Absent) => {
+                "the answer was a JSON object with neither tool_calls nor final"
+            }
+            (Field::Empty, Field::Absent) => "the answer was an empty list of calls",
+            (Field::Absent, Field::Empty) => "the answer was an empty final text",
+            (Field::Empty, Field::Empty) => {
+                "the answer was an empty list of calls and an empty final text"
+            }
+            (Field::Other, _) => "the answer's tool_calls was not a list",
+            (_, Field::Other) => "the answer's final was not text",
+        }
     }
 
     fn calls_or_final(&self, answer: &Value) -> Option<Shaped> {
@@ -1098,6 +1160,21 @@ mod tests {
             limit_line(Flow::Suggestions),
             "model: Claude Code's usage limit is reached flow=suggestions"
         );
+        let calls = Shaped::Calls(vec![
+            ("add_fact".to_owned(), json!({ "text": "x" })),
+            ("add_fact".to_owned(), json!({ "text": "y" })),
+        ]);
+        assert_eq!(
+            answered_line(2, 3, &calls.kind()).as_deref(),
+            Some("model: Claude Code answered on attempt 2 of 3: function calls: 2")
+        );
+        let text = Shaped::Text("the person's words".to_owned());
+        assert_eq!(
+            answered_line(3, 3, &text.kind()).as_deref(),
+            Some("model: Claude Code answered on attempt 3 of 3: a text")
+        );
+        // An answer at the first attempt follows no failure: there is nothing to say.
+        assert_eq!(answered_line(1, 3, &text.kind()), None);
     }
 
     #[test]
@@ -1208,8 +1285,43 @@ mod tests {
             ),
             (
                 &auto,
-                r#"{"final":"  "}"#,
-                "the answer was neither a call nor a final text",
+                r#"{"answer":"done"}"#,
+                "the answer was a JSON object with neither tool_calls nor final",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":[]}"#,
+                "the answer was an empty list of calls",
+            ),
+            (
+                &auto,
+                r#"{"final":"  ","tool_calls":null}"#,
+                "the answer was an empty final text",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":[],"final":""}"#,
+                "the answer was an empty list of calls and an empty final text",
+            ),
+            (
+                &auto,
+                r#"{"final":null}"#,
+                "the answer was a JSON object with neither tool_calls nor final",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":{"name":"add_fact"},"final":""}"#,
+                "the answer's tool_calls was not a list",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":[],"final":5}"#,
+                "the answer's final was not text",
+            ),
+            (
+                &auto,
+                r#"["add_fact"]"#,
+                "the answer was a JSON value that is not an object",
             ),
             (
                 &required,
