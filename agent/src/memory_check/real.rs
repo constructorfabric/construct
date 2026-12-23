@@ -320,8 +320,13 @@ impl Live {
             .env("HOME", root.join("home"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("TMPDIR", root.join("run"))
+            // The agent that runs the check may be a worker of the encrypted volume, and a
+            // worker's variables point at the person's runtime folder and at its own socket.
+            .env_remove("CONSTRUCT_RUNTIME")
+            .env_remove("CONSTRUCT_WORKER_SOCKET")
             .env_remove("CODEX_HOME")
             .stdout(Stdio::null())
             .stderr(log)
