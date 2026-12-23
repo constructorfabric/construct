@@ -102,7 +102,7 @@ class MemoryTabsTest : MemoryTestBase() {
             // One section for each kind in the order of the tabs, each by name, the things of both spaces together.
             assertEquals(
                 listOf(
-                    "project" to listOf("Construct Browser onboarding", "Glasshouse beta", "Marathon", "Q1 roadmap"),
+                    "project" to listOf("Construct onboarding", "Glasshouse beta", "Marathon", "Q1 roadmap"),
                     "person" to listOf("Priya Shah"),
                     PERSONAL_PEOPLE to listOf("Mia", "Sam"),
                 ),
@@ -268,7 +268,7 @@ class MemoryTabsTest : MemoryTestBase() {
             holder.search("  ONBOARD ")
 
             assertEquals(
-                listOf("Construct Browser onboarding"),
+                listOf("Construct onboarding"),
                 holder.state.value.rows
                     .map { it.name },
             )

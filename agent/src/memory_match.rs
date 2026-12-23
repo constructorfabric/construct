@@ -1,6 +1,6 @@
 //! Which entry of the profile a name of the Time tracker stands for, when the names differ: the
 //! project the Time tracker names by its folder (`construct`) and the profile by its title
-//! (`Construct Browser onboarding`), a product written two ways.
+//! (`Construct onboarding`), a product written two ways.
 //!
 //! Memory matches the names that are the same, in any case, itself. It asks `memory-match` only
 //! about the names left, with the entries of the profile no name took, kind by kind. The model of
@@ -387,7 +387,7 @@ mod tests {
 
     const REQUEST: &str = r#"{"kinds": [
         {"kind": "project", "names": ["construct", "rolos-cyber"],
-         "candidates": [{"id": "p1", "name": "Construct Browser onboarding", "summary": "The app"},
+         "candidates": [{"id": "p1", "name": "Construct onboarding", "summary": "The app"},
                         {"id": "p2", "name": "Phone sync"}]},
         {"kind": "product", "names": ["Browser"], "candidates": []}
     ]}"#;
@@ -401,7 +401,7 @@ mod tests {
         let reordered = parse_request(
             r#"{"kinds": [{"kind": "project", "names": ["rolos-cyber", "construct"],
                 "candidates": [{"id": "p2", "name": "Phone sync"},
-                               {"id": "p1", "name": "Construct Browser onboarding", "summary": "The app"}]}]}"#,
+                               {"id": "p1", "name": "Construct onboarding", "summary": "The app"}]}]}"#,
         )
         .unwrap();
         assert_eq!(key_of(&reordered), key_of(&request));

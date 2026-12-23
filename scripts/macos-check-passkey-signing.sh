@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks that a signed Construct Browser app can use native passkeys: its main program carries the entitlements
+# Checks that a signed Construct app can use native passkeys: its main program carries the entitlements
 # of the team and the provisioning profile inside the app allows them, nothing else in the app carries them, and with
 # the browser entitlement the native module of the system's passkeys is in the app and signed by the team.
 # It fails the signed release job when the build was made without the profile or without the entitlements,
@@ -7,7 +7,7 @@
 # passkeys, or macOS refuses to start it, and nobody finds out until a person tries.
 # docs/passkeys-on-macos.md says what each piece is.
 #
-# usage: scripts/macos-check-passkey-signing.sh "app/out/Construct Browser-darwin-arm64/Construct Browser.app"
+# usage: scripts/macos-check-passkey-signing.sh "app/out/Construct-darwin-arm64/Construct.app"
 #
 # Reads, by name:
 #   APPLE_TEAM_ID                   the team identifier of the signature (required)

@@ -94,11 +94,11 @@ describe('startCollectionTray', () => {
       'Construct is locked',
       'Agent running',
       'separator',
-      'Open Construct Browser',
-      'Quit Construct Browser',
+      'Open Construct',
+      'Quit Construct',
     ]);
-    item('Open Construct Browser')?.click?.();
-    item('Quit Construct Browser')?.click?.();
+    item('Open Construct')?.click?.();
+    item('Quit Construct')?.click?.();
     expect(calls).toEqual(['open', 'quit']);
     started.setState('error');
     expect(item('Agent running')).toBeUndefined();
@@ -125,7 +125,7 @@ describe('startCollectionTray', () => {
     started.setState('unlocked');
     await vi.advanceTimersByTimeAsync(0);
     for (const read of Object.values(reads)) expect(read).toHaveBeenCalledTimes(2);
-    expect(tray.tooltip).toBe('Construct Browser: Collecting');
+    expect(tray.tooltip).toBe('Construct: Collecting');
     expect(made.trays).toHaveLength(1);
     pause?.click?.();
     expect(calls).toEqual([]);
@@ -144,23 +144,23 @@ describe('startCollectionTray', () => {
 
   it('pauses and resumes collection from the menu, and the icon follows', async () => {
     const { started, tray, calls, item, ready } = start('darwin', settingsResult(true));
-    await ready('Construct Browser: Collecting');
+    await ready('Construct: Collecting');
     expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
     expect(tray.image.template).toBe(true);
 
     item('Until I resume')?.click?.();
-    await ready('Construct Browser: Collection paused');
+    await ready('Construct: Collection paused');
     expect(tray.image.dataUrls.get(1)).toBe(pausedTemplate);
     expect(tray.menu.map((entry) => entry.label ?? entry.type)).toEqual([
       'Collection paused',
       'Resume collection',
       'separator',
-      'Open Construct Browser',
-      'Quit Construct Browser',
+      'Open Construct',
+      'Quit Construct',
     ]);
 
     item('Resume collection')?.click?.();
-    await ready('Construct Browser: Collecting');
+    await ready('Construct: Collecting');
     expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
     expect(calls).toEqual(['save false', 'changed', 'save true', 'changed']);
     started.stop();
@@ -173,31 +173,31 @@ describe('startCollectionTray', () => {
       release = resolve;
     });
     const { started, tray, item, ready } = start('darwin', settingsResult(true), hold);
-    await ready('Construct Browser: Collecting');
+    await ready('Construct: Collecting');
     const pairs = () => tray.menu.map(({ label, type, enabled }) => [label ?? type, enabled]);
     expect(pairs()).toEqual([
       ['Collecting', false],
       ['Pause collection', undefined],
       ['separator', undefined],
-      ['Open Construct Browser', true],
-      ['Quit Construct Browser', true],
+      ['Open Construct', true],
+      ['Quit Construct', true],
     ]);
     item('Until I resume')?.click?.();
     await vi.waitFor(() => {
       expect(tray.menu[1]?.submenu?.map(({ enabled }) => enabled)).toEqual([false, false, false]);
     });
     release();
-    await ready('Construct Browser: Collection paused');
+    await ready('Construct: Collection paused');
     expect(pairs()[1]).toEqual(['Resume collection', true]);
     started.stop();
   });
 
   it('does not pause collection from a Resume item shown before Settings resumed it', async () => {
     const { started, calls, item, ready, tray } = start('darwin', settingsResult(false));
-    await ready('Construct Browser: Collection paused');
+    await ready('Construct: Collection paused');
     const resume = item('Resume collection');
     started.seen(settingsResult(true));
-    expect(tray.tooltip).toBe('Construct Browser: Collecting');
+    expect(tray.tooltip).toBe('Construct: Collecting');
     resume?.click?.();
     await Promise.resolve();
     expect(calls).toEqual([]);
@@ -205,11 +205,11 @@ describe('startCollectionTray', () => {
   });
 
   it.each([
-    ['Open Construct Browser', 'open'],
-    ['Quit Construct Browser', 'quit'],
+    ['Open Construct', 'open'],
+    ['Quit Construct', 'quit'],
   ])('%s calls %s', async (label, call) => {
     const { started, calls, item, ready } = start('linux', settingsResult(false));
-    await ready('Construct Browser: Collection paused');
+    await ready('Construct: Collection paused');
     item(label)?.click?.();
     expect(calls).toEqual([call]);
     started.stop();
@@ -217,7 +217,7 @@ describe('startCollectionTray', () => {
 
   it('opens the window at the question before the first-start question is answered', async () => {
     const { started, calls, item, ready } = start('darwin', settingsResult(false, false));
-    await ready('Construct Browser: Not collecting until you choose what to collect');
+    await ready('Construct: Not collecting until you choose what to collect');
     item('Choose what to collect…')?.click?.();
     expect(calls).toEqual(['choose']);
     started.stop();
@@ -225,11 +225,11 @@ describe('startCollectionTray', () => {
 
   it('uses the blue icons, not templates, on other systems', async () => {
     const { started, tray, item, ready } = start('linux', settingsResult(true));
-    await ready('Construct Browser: Collecting');
+    await ready('Construct: Collecting');
     expect(tray.image.dataUrls.get(1)).toBe(onColour);
     expect(tray.image.template).toBe(false);
     item('Until I resume')?.click?.();
-    await ready('Construct Browser: Collection paused');
+    await ready('Construct: Collection paused');
     expect(tray.image.dataUrls.get(1)).toBe(pausedColour);
     started.stop();
   });
@@ -241,7 +241,7 @@ describe('startCollectionTray', () => {
       undefined,
       noAccessibility,
     );
-    await ready('Construct Browser: Collecting. Accessibility is not allowed');
+    await ready('Construct: Collecting. Accessibility is not allowed');
     expect(tray.image.dataUrls.get(1)).toBe(onMarkTemplate);
     started.stop();
   });
@@ -253,7 +253,7 @@ describe('startCollectionTray', () => {
       undefined,
       noAccessibility,
     );
-    await ready('Construct Browser: Collecting. Accessibility is not allowed');
+    await ready('Construct: Collecting. Accessibility is not allowed');
     item('Allow Accessibility…')?.click?.();
     expect(calls).toEqual(['pane accessibility']);
     started.stop();
@@ -261,7 +261,7 @@ describe('startCollectionTray', () => {
 
   it('pauses for an hour from the submenu', async () => {
     const { started, calls, item, ready } = start('darwin', settingsResult(true));
-    await ready('Construct Browser: Collecting');
+    await ready('Construct: Collecting');
     item('For 1 hour')?.click?.();
     await vi.waitFor(() => {
       expect(calls).toContain('save false 15:00');

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Construct Browser on an Apple Silicon Mac from a disk image: the newest snapshot release of this
+# Installs Construct on an Apple Silicon Mac from a disk image: the newest snapshot release of this
 # repository (the default), a given release, or a .dmg on this Mac. It replaces the app as a whole, gives the app
 # and its agent the signature identity that macOS keeps its permissions and keychain access under, and starts the app.
 #
@@ -13,14 +13,15 @@
 # Downloading needs the GitHub CLI (`gh`), signed in. CONSTRUCT_REPO names another repository than the default.
 #
 # Why it signs: the designated requirement of an ad hoc signature is, by default, the hash of that one build. macOS
-# keeps the grants of Accessibility and Automation, and the keychain access of "Construct Browser Safe Storage",
+# keeps the grants of Accessibility and Automation, and the keychain access of "Construct Safe Storage",
 # under that requirement, so every update lost them or asked again. The app gets the requirement
 # `identifier "cf.construct.browser"` and the agent `identifier "cf.construct.agent"`, which stay the same from build
 # to build. The build signs them so already; this fixes a disk image made before that, and does nothing to one that
 # holds the requirement. A build signed with a Developer ID is left as it is: its requirement names the team.
 set -euo pipefail
 
-app_name='Construct Browser'
+app_name='Construct'
+previous_name='Construct Browser'
 app_identifier='cf.construct.browser'
 agent_identifier='cf.construct.agent'
 apps_dir=/Applications
@@ -75,8 +76,7 @@ newest_snapshot() {
     | awk -F'\t' '$2 ~ /^snapshot-/ && $1 > newest { newest = $1; tag = $2 } END { print tag }'
 }
 
-# The SHA-256 a release lists for its Apple Silicon disk image. The list names the file as it was built, with a
-# space, and the release asset has a dot there, so the line is found by its ending.
+# Match by suffix so checksums from before the rename still work.
 listed_checksum() {
   awk '$NF ~ /-arm64\.dmg$/ { print $1; exit }' "$1"
 }
@@ -113,10 +113,17 @@ same_program() {
   cmp -s "$copies/a" "$copies/b"
 }
 
+# Check both paths before stopping anything. A different app could already have the shorter name.
+check_bundle() {
+  local identifier
+  identifier=$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null) || identifier=''
+  [ ! -L "$1" ] && [ "$identifier" = "$app_identifier" ] || die "$1 is not a $app_name installation"
+}
+
 # The process id the agent reports, empty when it does not answer.
 agent_pid() {
   local out
-  out=$("$dest/$agent_path" status 2>/dev/null) || return 0
+  out=$("$1/$agent_path" status 2>/dev/null) || return 0
   status_number "$out" pid
 }
 
@@ -135,21 +142,22 @@ cleanup() {
 # question that nobody answers (whether this shell may control the app), and the app is stopped after 20 seconds
 # whatever came of it.
 stop_app() {
-  if pgrep -f "$dest/Contents/MacOS/" >/dev/null; then
+  local bundle="${1%.app}[.]app"
+  if pgrep -f "^$bundle/Contents/MacOS/" >/dev/null; then
     osascript -e "tell application id \"$app_identifier\" to quit" >/dev/null 2>&1 &
     local asking=$!
     for _ in $(seq 1 40); do
-      pgrep -f "$dest/Contents/MacOS/" >/dev/null || break
+      pgrep -f "^$bundle/Contents/MacOS/" >/dev/null || break
       sleep 0.5
     done
     kill "$asking" 2>/dev/null || true
     wait "$asking" 2>/dev/null || true
-    pkill -f "$dest/Contents/MacOS/" 2>/dev/null || true
+    pkill -f "^$bundle/Contents/MacOS/" 2>/dev/null || true
   fi
   launchctl bootout "gui/$(id -u)/$agent_identifier" 2>/dev/null || true
-  pkill -f "$dest/$agent_path" 2>/dev/null || true
+  pkill -f "^$bundle/$agent_path" 2>/dev/null || true
   for _ in $(seq 1 20); do
-    pgrep -f "$dest/$agent_path" >/dev/null || return 0
+    pgrep -f "^$bundle/$agent_path" >/dev/null || return 0
     sleep 0.5
   done
   die 'the old agent did not stop'
@@ -220,7 +228,14 @@ main() {
   opened=$(hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$dmg" 2>&1 >/dev/null) \
     || die "cannot open $dmg: $opened"
   local source="$mounted/$app_name.app"
+  if [ ! -d "$source" ]; then source="$mounted/$previous_name.app"; fi
   [ -d "$source" ] || die "$tag holds no $app_name.app"
+
+  check_bundle "$source"
+  local previous="$apps_dir/$previous_name.app" installed
+  for installed in "$dest" "$previous"; do
+    if [ -e "$installed" ] || [ -L "$installed" ]; then check_bundle "$installed"; fi
+  done
 
   # The new app is made whole beside the old one, and replaces it only when it checks out.
   stage=$(mktemp -d "$apps_dir/.construct-install.XXXXXX")
@@ -244,15 +259,18 @@ main() {
   same_program "$source/$agent_path" "$staged_agent" || die 'the agent in the new app is not the one on the disk image'
 
   local old_pid
-  old_pid=$(agent_pid)
+  old_pid=$(agent_pid "$dest")
+  if [ -z "$old_pid" ]; then old_pid=$(agent_pid "$previous"); fi
   say "Stopping $app_name${old_pid:+ (agent $old_pid)}"
-  stop_app
+  if [ -d "$previous" ]; then stop_app "$previous"; fi
+  stop_app "$dest"
 
   if [ -e "$dest" ]; then mv "$dest" "$stage/previous.app"; fi
   if ! mv "$staged" "$dest"; then
     [ ! -e "$stage/previous.app" ] || mv "$stage/previous.app" "$dest"
     die "cannot put the new app in place; the previous one is back"
   fi
+  if [ -d "$previous" ]; then mv "$previous" "$stage/legacy.app"; fi
   say "Installed $tag in $dest"
 
   if [ "$open_app" = 1 ]; then

@@ -18,7 +18,7 @@ Without `CONSTRUCT_UPDATE_URL` the app does not look for updates, and shows no u
 
 The ZIP maker puts two files in `app/out/make/zip/darwin/<arch>/`:
 
-- `Construct Browser-darwin-<arch>-<version>.zip`, the app.
+- `Construct-darwin-<arch>-<version>.zip`, the app.
 - `RELEASES.json`, the manifest. The maker reads the published manifest at
   `<CONSTRUCT_UPDATE_URL>/darwin/<arch>/RELEASES.json`, adds this version and makes it the current
   release. A missing manifest (404) starts a new one. A server that does not answer fails the build.

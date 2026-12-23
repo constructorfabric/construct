@@ -404,7 +404,7 @@ it('an old read does not overwrite a newer change', async () => { /* existing te
 
 ```ts
 it('shows the marked icon while there is a problem', async () => {
-  // readStatus resolves needs_permission accessibility → tray.image is onMarkTemplate; tooltip 'Construct Browser: Accessibility is not allowed'
+  // readStatus resolves needs_permission accessibility → tray.image is onMarkTemplate; tooltip 'Construct: Accessibility is not allowed'
 });
 it('opens the pane of a missing permission', async () => { /* click 'Allow Accessibility…' → calls ['pane accessibility'] */ });
 it('pauses for an hour from the submenu', async () => { /* click submenu item 'For 1 hour' → calls ['save false 15:00'] */ });

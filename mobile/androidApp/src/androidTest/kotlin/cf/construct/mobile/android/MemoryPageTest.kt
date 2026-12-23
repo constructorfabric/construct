@@ -122,7 +122,7 @@ class MemoryPageTest {
         show()
         waitForText("Projects · 9")
         compose.onNode(hasText("Products") and hasClickAction()).assertExists()
-        compose.onNodeWithText("Construct Browser onboarding").assertExists()
+        compose.onNodeWithText("Construct onboarding").assertExists()
         compose.onAllNodesWithText("Last worked on").onFirst().assertExists()
         shot("memory")
 
@@ -187,19 +187,19 @@ class MemoryPageTest {
         show { asked += it }
         waitForText("Projects · 9")
 
-        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        compose.onNodeWithText("Construct onboarding").performClick()
         waitForText("Ask Construct")
         shot("memory-thing")
         compose.onNode(hasText("Ask Construct") and hasClickAction()).performClick()
 
         compose.waitForIdle()
-        assertEquals(listOf("Construct Browser onboarding"), asked)
+        assertEquals(listOf("Construct onboarding"), asked)
     }
 
     private fun openTheProject() {
         show()
         waitForText("Projects · 9")
-        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        compose.onNodeWithText("Construct onboarding").performClick()
         waitForText("Ask Construct")
         waitForNoText("Projects · 9")
     }
@@ -212,7 +212,7 @@ class MemoryPageTest {
         waitForText("Projects · 9")
         compose.mainClock.autoAdvance = false
 
-        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        compose.onNodeWithText("Construct onboarding").performClick()
         compose.mainClock.advanceTimeBy(HALF_A_SLIDE_MS)
 
         // Halfway through, the page comes in over the list, which is still there under it.

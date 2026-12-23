@@ -113,9 +113,9 @@ good_profile_entitlements=$(entitlements_xml "$team.$bundle_id" "$team" "$team.*
 app() {
   # Made in a subshell by the caller, so each app has a directory of its own from mktemp, not from a counter.
   local dir
-  dir="$(mktemp -d "$base/app.XXXXXX")/Construct Browser.app"
+  dir="$(mktemp -d "$base/app.XXXXXX")/Construct.app"
   mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Frameworks/Helper.app/Contents/MacOS" "$dir/Contents/Resources"
-  cp /bin/echo "$dir/Contents/MacOS/construct-browser"
+  cp /bin/echo "$dir/Contents/MacOS/Construct"
   cp /bin/echo "$dir/Contents/Resources/construct-agent"
   # The native module of the system's passkeys: $MODULE is the program to use as it, or `none`.
   case "${MODULE:-universal}" in
@@ -125,7 +125,7 @@ app() {
   esac
   cp /bin/echo "$dir/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"
   for name in Contents/Info.plist Contents/Frameworks/Helper.app/Contents/Info.plist; do
-    local exe=construct-browser id=$bundle_id
+    local exe=Construct id=$bundle_id
     case "$name" in *Helper*) exe=Helper id=$bundle_id.helper ;; esac
     printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>%s</string><key>CFBundleIdentifier</key><string>%s</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' \
       "$exe" "$id" >"$dir/$name"

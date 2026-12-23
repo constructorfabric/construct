@@ -439,7 +439,7 @@ function Workspace({
           {compact ? null : (
             <div className={styles.brand}>
               <img className={styles.brandSymbol} src={symbol} alt="" />
-              <span className={styles.brandName}>{t(vault ? 'App.Browser' : 'App.Name')}</span>
+              <span className={styles.brandName}>{t('App.Name')}</span>
             </div>
           )}
           {!compact && vault && (vault.privacy?.enabled ?? true) && (

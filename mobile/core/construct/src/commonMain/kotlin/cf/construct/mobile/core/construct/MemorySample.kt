@@ -239,12 +239,12 @@ private val workThings: List<SampleThing> =
         SampleThing(
             "p-onboarding",
             "project",
-            "Construct Browser onboarding",
+            "Construct onboarding",
             "Active",
             2.hours,
             "First-run chat that connects tools and builds the user’s plan, tracker and projects.",
             summary =
-                "You are designing the first-run experience of Construct Browser: a chat that asks which tools the " +
+                "You are designing the first-run experience of Construct: a chat that asks which tools the " +
                     "user works with, connects them, reads recent work and hands over three starting points " +
                     "(My plan, My tracker, My projects). The goal is a useful first answer in under 10 minutes, " +
                     "without a settings page.",
@@ -393,7 +393,7 @@ private val workThings: List<SampleThing> =
             "VS Code on a virtual machine, opened from the browser with Fabric Pass sign-in.",
             summary =
                 "Private beta of Glasshouse for 30 internal developers. Each user gets VS Code on a virtual machine, " +
-                    "opened from the Construct Browser sidebar after signing in with Fabric Pass (GitHub SSO).",
+                    "opened from the Construct sidebar after signing in with Fabric Pass (GitHub SSO).",
             details =
                 listOf(
                     "Your role" to "Product manager",
@@ -532,7 +532,7 @@ private val workThings: List<SampleThing> =
             8.days,
             "What the browser team commits to for January–March.",
             summary =
-                "Quarterly roadmap for Construct Browser. Three candidate themes: onboarding, Glasshouse public beta " +
+                "Quarterly roadmap for Construct. Three candidate themes: onboarding, Glasshouse public beta " +
                     "and mobile scenarios.",
             details = listOf("Your role" to "Author", "Management review" to inDays(22)),
             actions =
@@ -564,7 +564,7 @@ private val workThings: List<SampleThing> =
         SampleThing(
             "pr-browser",
             "product",
-            "Construct Browser",
+            "Construct",
             "In development",
             3.hours,
             "Desktop browser with a personal agent that learns from your work tools.",
@@ -583,7 +583,7 @@ private val workThings: List<SampleThing> =
             "Beta",
             1.days,
             "VS Code on a virtual machine inside the browser.",
-            summary = "Remote development environment opened from Construct Browser. Uses Fabric Pass for sign-in.",
+            summary = "Remote development environment opened from Construct. Uses Fabric Pass for sign-in.",
             details = listOf("Stage" to "Private beta", "Sign-in" to "Fabric Pass"),
             related = listOf("p-glasshouse-beta", "pr-fabric-pass", "pr-browser"),
             sources = listOf("Zulip" to 31),
@@ -678,7 +678,7 @@ private val workThings: List<SampleThing> =
             "Browser team",
             "6 people",
             2.days,
-            "Builds Construct Browser.",
+            "Builds Construct.",
             summary = "The team you work in. Led by Maria Lopez.",
             details = listOf("Lead" to "Maria Lopez", "Members" to "Daniel, Priya, Tom, Lena, you"),
             related = listOf("pr-browser", "a-planning"),
@@ -835,7 +835,7 @@ private val workThings: List<SampleThing> =
             "Helix Learning",
             "Pilot",
             4.hours,
-            "Training company piloting Construct Browser.",
+            "Training company piloting Construct.",
             summary =
                 "Pilot customer since September. They want time tracking that fills in timesheets automatically.",
             details = listOf("Seats" to "40", "Pilot ends" to inDays(69), "Contact" to "Through Omar Haddad"),

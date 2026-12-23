@@ -182,7 +182,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// The agent's path in the app bundle has a space, as the real one has.
-    const AGENT: &str = "/Apps/Construct Browser.app/agent";
+    const AGENT: &str = "/My Apps/Construct.app/agent";
     const RUNTIME: &str = "/var/folders/xy/abc/T/";
 
     /// The entry a connect writes.
@@ -248,7 +248,7 @@ mod tests {
     fn a_construct_server_of_another_binary_is_not_this_one_and_a_connect_replaces_it() {
         let mut config = app_config();
         config["mcpServers"]["construct"] =
-            json!({ "command": "/Old/Construct Browser.app/agent", "args": ["mcp"] });
+            json!({ "command": "/Old/Construct.app/agent", "args": ["mcp"] });
         let (dir, app) = app_with(Some(&config));
         assert_eq!(state(&app.get()), "not_connected");
         assert_eq!(state(&app.connect()), "connected");

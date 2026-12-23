@@ -207,7 +207,7 @@ mod tests {
     use std::fs;
 
     /// The agent's path in the app bundle has a space, as the real one has.
-    const AGENT: &str = "/Apps/Construct Browser.app/agent";
+    const AGENT: &str = "/My Apps/Construct.app/agent";
     const RUNTIME: &str = "/var/folders/xy/abc/T/";
 
     /// What `codex mcp get construct --json` printed for a server added by `connect` (Codex 0.172).
@@ -217,7 +217,7 @@ mod tests {
   "disabled_reason": null,
   "transport": {
     "type": "stdio",
-    "command": "/Apps/Construct Browser.app/agent",
+    "command": "/My Apps/Construct.app/agent",
     "args": [
       "mcp"
     ],
@@ -278,10 +278,7 @@ mod tests {
         let mut answer: Value = serde_json::from_str(&real).unwrap();
         for (pointer, value) in [
             ("/enabled", json!(false)),
-            (
-                "/transport/command",
-                json!("/Old/Construct Browser.app/agent"),
-            ),
+            ("/transport/command", json!("/Old/Construct.app/agent")),
             ("/transport/args", json!(["run"])),
             (
                 "/transport/env",
@@ -327,7 +324,7 @@ mod tests {
     #[test]
     fn a_construct_server_that_would_not_find_this_agent_is_not_connected_and_a_connect_mends_it() {
         for (exe, runtime_dir) in [
-            ("/Old/Construct Browser.app/agent", Some(RUNTIME)),
+            ("/Old/Construct.app/agent", Some(RUNTIME)),
             (AGENT, Some("/var/folders/old/T/")),
             (AGENT, None),
         ] {

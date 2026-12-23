@@ -37,15 +37,15 @@ const weekGoals: readonly Goal[] = [
 ];
 
 export const sampleTasks: readonly PlanTask[] = [
-  { id: 't1', title: 'Fix the sidebar rail focus ring', project: 'Construct Browser', dueIn: -1 },
-  { id: 't2', title: 'Write the release notes', project: 'Construct Browser', dueIn: 0 },
+  { id: 't1', title: 'Fix the sidebar rail focus ring', project: 'Construct', dueIn: -1 },
+  { id: 't2', title: 'Write the release notes', project: 'Construct', dueIn: 0 },
   { id: 't3', title: 'Check the phone pairing on Android', project: 'Construct Mobile', dueIn: 1 },
   { id: 't4', title: 'Draft the sprint plan', project: 'Planning', dueIn: 3 },
   { id: 't5', title: 'Review the agent socket change', project: 'Construct Agent', dueIn: 6 },
 ];
 
 export const sampleProjects: readonly SampleProject[] = [
-  { id: 'p1', name: 'Construct Browser', summary: 'The app on the computer' },
+  { id: 'p1', name: 'Construct', summary: 'The app on the computer' },
   { id: 'p2', name: 'Construct Mobile', summary: 'The app on the phone' },
   { id: 'p3', name: 'Construct Agent', summary: 'The agent that collects and answers' },
 ];

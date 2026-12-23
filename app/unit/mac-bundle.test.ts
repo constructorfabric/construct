@@ -8,6 +8,7 @@ import {
   agentIdentifier,
   agentRequirement,
   appBundleName,
+  appExecutableName,
   appIdentifier,
   appRequirement,
   entitlementsFile,
@@ -22,12 +23,12 @@ function readPlist(path: string): Record<string, unknown> {
   return plist.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
 }
 
-/** The Info.plist of every packaged macOS app under `out/`; none on a system that did not package one. */
+/** The Info.plist of each packaged Construct.app under `out/`; none on a system that did not package one. */
 function packagedInfoPlists(): string[] {
   const out = join(appDir, 'out');
   if (!existsSync(out)) return [];
   return readdirSync(out)
-    .filter((dir) => dir.includes('-darwin-'))
+    .filter((dir) => dir.startsWith('Construct-darwin-'))
     .flatMap((dir) =>
       readdirSync(join(out, dir))
         .filter((name) => name.endsWith('.app'))
@@ -72,10 +73,12 @@ describe('what macOS needs from the app', () => {
   });
 
   it.skipIf(packagedInfoPlists().length === 0)(
-    'carries the usage description in a packaged bundle',
+    'carries the name and usage description in a packaged bundle',
     () => {
       for (const path of packagedInfoPlists()) {
-        expect(readPlist(path)['NSAppleEventsUsageDescription']).toBe(
+        const info = readPlist(path);
+        expect(info['CFBundleDisplayName']).toBe('Construct');
+        expect(info['NSAppleEventsUsageDescription']).toBe(
           macInfoPlist.NSAppleEventsUsageDescription,
         );
       }
@@ -102,9 +105,17 @@ describe('what macOS needs from the app', () => {
         requirements: `=${appRequirement}`,
         additionalArguments: ['--identifier', appIdentifier],
       });
+      expect(
+        sign.optionsForFile(`/Out/${appBundleName}/Contents/Resources/Construct.app`, {
+          platform: 'darwin',
+        }),
+      ).toMatchObject({
+        requirements: '=designated => identifier "cf.construct.memory"',
+        additionalArguments: ['--identifier', 'cf.construct.memory'],
+      });
       for (const other of [
-        '/App/Contents/MacOS/construct-browser',
-        '/App/Contents/Frameworks/Construct Browser Helper.app',
+        '/App/Contents/MacOS/Construct',
+        '/App/Contents/Frameworks/Construct Helper.app',
         '/App/Contents/Frameworks/Electron Framework.framework',
       ])
         expect(sign.optionsForFile(other, { platform: 'darwin' })).not.toHaveProperty(
@@ -122,7 +133,11 @@ describe('what macOS needs from the app', () => {
     const { productName } = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as {
       productName: string;
     };
+    expect(productName).toBe('Construct');
     expect(appBundleName).toBe(`${productName}.app`);
+    expect(appExecutableName).toBe(productName);
+    if (process.platform === 'darwin')
+      expect(config.packagerConfig?.executableName).toBe(productName);
   });
 
   it.skipIf(!adHocOnMac || packagedInfoPlists().length === 0)(

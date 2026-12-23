@@ -36,9 +36,9 @@ async function fakeUpdates(): Promise<{
             version,
             updateTo: {
               version,
-              name: `Construct Browser v${version}`,
+              name: `Construct v${version}`,
               pub_date: '2026-12-22T10:00:00.000Z',
-              url: `${address}/darwin/arm64/Construct-${version}.zip`,
+              url: `${address}/darwin/arm64/Construct-darwin-arm64-${version}.zip`,
               notes: '',
             },
           },

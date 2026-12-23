@@ -6,7 +6,7 @@ final class MovingBetweenPagesTests: XCTestCase {
 
     /// The row of the sample project on the Memory page; the row is one button whose label starts with its name.
     private var projectRow: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Construct Browser onboarding")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Construct onboarding")).firstMatch
     }
 
     override func setUp() {
@@ -221,6 +221,6 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Chat"].isSelected, "Ask Construct did not open Chat")
         let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat has no composer")
-        XCTAssertEqual(composer.value as? String, "About “Construct Browser onboarding”: ")
+        XCTAssertEqual(composer.value as? String, "About “Construct onboarding”: ")
     }
 }

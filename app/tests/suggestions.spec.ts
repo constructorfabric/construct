@@ -53,7 +53,7 @@ const finished = (n: number, message: string, fields: Fields = {}): Fields =>
   });
 
 const links = [
-  { id: project, name: 'Construct Browser onboarding' },
+  { id: project, name: 'Construct onboarding' },
   { id: priya, name: 'Priya Shah' },
 ];
 
@@ -308,9 +308,7 @@ test('new suggestions are short rows with their options, and a click on a row op
         'Could you make a short deck on time tracking by Friday?',
       );
       await expect(request).toContainText('Construct would make the deck');
-      await expect(
-        request.getByRole('button', { name: 'Construct Browser onboarding' }),
-      ).toBeVisible();
+      await expect(request.getByRole('button', { name: 'Construct onboarding' })).toBeVisible();
       await expect(request.getByRole('button', { name: 'Priya Shah' })).toBeVisible();
       expect(await optionIds(request)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
       for (const option of options) {
@@ -1393,7 +1391,7 @@ test('the preview lists the skills and the preferences the run will use, or says
 const knownFacts = [
   {
     kind: 'project',
-    name: 'Construct Browser onboarding',
+    name: 'Construct onboarding',
     link: 'https://github.com/acme/onboarding',
   },
   { kind: 'person', name: 'Priya Shah' },
@@ -1436,7 +1434,7 @@ test('a card shows what Construct knows of the work, and nothing it does not kno
       await expect(knows.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
       await expect(knows.locator('[data-fact="task"] button')).toHaveText('PRJ-9');
       await expect(knows.locator('[data-fact="project"]')).toContainText(
-        'project Construct Browser onboarding',
+        'project Construct onboarding',
       );
       // A fact with a link is a button; one without is text.
       await expect(knows.locator('[data-fact="project"] button')).toHaveCount(1);

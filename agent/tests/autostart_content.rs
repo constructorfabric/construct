@@ -11,8 +11,8 @@ use common::{LINUX_INSTALL, Scenario};
 
 #[test]
 fn linux_unit_file_restarts_and_starts_at_login() {
-    let unit = linux::unit_file(Path::new("/opt/Construct Browser/construct-agent"));
-    assert!(unit.contains("ExecStart=\"/opt/Construct Browser/construct-agent\" run\n"));
+    let unit = linux::unit_file(Path::new("/opt/Construct Desktop/construct-agent"));
+    assert!(unit.contains("ExecStart=\"/opt/Construct Desktop/construct-agent\" run\n"));
     assert!(unit.contains("Restart=always\n"));
     assert!(unit.contains("WantedBy=default.target\n"));
     assert!(unit.contains("Type=simple\n"));

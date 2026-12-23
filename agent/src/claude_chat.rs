@@ -1235,7 +1235,7 @@ mod tests {
     fn a_chat_turn_has_the_apps_servers_next_to_the_persons_own() {
         let root = Path::new("/w/space");
         let app = AppServer::with_runtime_dir(
-            PathBuf::from("/Apps/Construct Browser.app/agent"),
+            PathBuf::from("/My Apps/Construct.app/agent"),
             PathBuf::from("/run/u"),
         )
         .with_token("t0k3n");
@@ -1278,7 +1278,7 @@ mod tests {
             json!({ "mcpServers": {
                 "construct": {
                     "type": "stdio",
-                    "command": "/Apps/Construct Browser.app/agent",
+                    "command": "/My Apps/Construct.app/agent",
                     "args": ["mcp", "--chat"],
                     "env": {
                         crate::ipc::RUNTIME_VAR: "/run/u",

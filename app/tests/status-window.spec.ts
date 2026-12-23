@@ -413,8 +413,7 @@ test('the window tells the user to move the app only when the app asks for it', 
 
   // The notice is an alert for assistive technology, not only a paragraph with an id.
   const notice = page.getByRole('alert').filter({
-    hasText:
-      'Move Construct Browser to Applications, then reopen it, so the agent starts at login.',
+    hasText: 'Move Construct to Applications, then reopen it, so the agent starts at login.',
   });
   await expect(notice).toHaveCount(1);
   await expect(notice).toHaveAttribute('id', 'needs-move');

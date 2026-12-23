@@ -44,7 +44,7 @@ function categories(...facts: ProfileNodeFact[]): ProfileCategory[] {
   }));
 }
 
-const project = fact('p', 'project', { name: 'Construct Browser onboarding', status: 'Active' });
+const project = fact('p', 'project', { name: 'Construct onboarding', status: 'Active' });
 const priya = fact('priya', 'person', { name: 'Priya Shah', space: 'work' });
 
 describe('the rows of a thing page', () => {
@@ -178,7 +178,7 @@ describe('the tabs and the things', () => {
 
   it('counts a thing without a space as work, and never lists an entry or a source as a thing', () => {
     expect(book.things.map((thing) => thing.name).sort()).toEqual([
-      'Construct Browser onboarding',
+      'Construct onboarding',
       'Design',
       'Hike',
       'Mia',
@@ -359,7 +359,7 @@ describe('the page of a thing', () => {
           {
             direction: 'out',
             fields: {},
-            node: fact('prod', 'product', { name: 'Construct Browser' }),
+            node: fact('prod', 'product', { name: 'Construct' }),
           },
           {
             direction: 'out',
@@ -381,7 +381,7 @@ describe('the page of a thing', () => {
       { id: 'priya', name: 'Priya Shah', what: 'Loader screens', since: new Date(2026, 10, 22) },
     ]);
     // A source is not a thing: no page of its own, so not listed.
-    expect(page.related.map((one) => one.name)).toEqual(['Construct Browser']);
+    expect(page.related.map((one) => one.name)).toEqual(['Construct']);
     expect(page.metrics.map((one) => one.value)).toEqual(['7 min']);
     expect(page.counts).toEqual({ overdue: 0, dueSoon: 2 });
     expect(page.learnedFrom).toEqual([{ tool: 'Claude Code', count: 18 }]);
@@ -411,9 +411,9 @@ describe('the page of a thing', () => {
     );
     expect(page.rows).toEqual([
       { label: 'Team', value: 'Design' },
-      { label: 'Works on', value: 'Construct Browser onboarding' },
+      { label: 'Works on', value: 'Construct onboarding' },
     ]);
-    expect(page.related.map((one) => one.name)).toEqual(['Construct Browser onboarding', 'Design']);
+    expect(page.related.map((one) => one.name)).toEqual(['Construct onboarding', 'Design']);
     expect(page.working).toEqual([]);
   });
 });

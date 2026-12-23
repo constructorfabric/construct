@@ -183,11 +183,11 @@ pub(crate) mod tests {
 
     /// What `claude mcp get construct` printed for a server added by `connect` (Claude Code 2.x).
     const GET_ANSWER: &str = "construct:\n  Scope: User config (available in all your projects)\n  \
-Status: ✔ Connected\n  Type: stdio\n  Command: /Apps/Construct Browser.app/agent\n  Args: mcp\n  Environment:\n\n\
+Status: ✔ Connected\n  Type: stdio\n  Command: /My Apps/Construct.app/agent\n  Args: mcp\n  Environment:\n\n\
 To remove this server, run: claude mcp remove construct -s user\n";
 
     /// The agent's path in the app bundle has a space, as the real one has.
-    const AGENT: &str = "/Apps/Construct Browser.app/agent";
+    const AGENT: &str = "/My Apps/Construct.app/agent";
 
     /// A `claude` in `dir` that keeps its one server in a file next to it, as `claude mcp` keeps
     /// them in its own: `add` writes the program after `--` and its arguments, `remove` empties
@@ -219,7 +219,7 @@ To remove this server, run: claude mcp remove construct -s user\n";
     fn the_answer_of_get_is_of_this_binary_only_when_its_command_is_this_binary() {
         assert!(starts(GET_ANSWER, AGENT));
         assert!(!starts(GET_ANSWER, "/Apps/Construct"));
-        assert!(!starts(GET_ANSWER, "/Apps/Construct Browser.app/agent-old"));
+        assert!(!starts(GET_ANSWER, "/My Apps/Construct.app/agent-old"));
         assert!(!starts("No MCP server named \"construct\".", AGENT));
     }
 
@@ -266,7 +266,7 @@ To remove this server, run: claude mcp remove construct -s user\n";
     fn a_construct_server_of_another_binary_is_not_this_one_and_a_connect_replaces_it() {
         let dir = scratch("mcp-replace");
         let search = fake_claude(&dir);
-        let old = ClaudeMemory::new(search.clone(), "/Old/Construct Browser.app/agent".into());
+        let old = ClaudeMemory::new(search.clone(), "/Old/Construct.app/agent".into());
         assert_eq!(state(&old.connect()), "connected");
         let new = ClaudeMemory::new(search, AGENT.into());
         assert_eq!(state(&new.get()), "not_connected");

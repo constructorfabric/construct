@@ -98,7 +98,7 @@ describe('the start address given when the app is packaged', () => {
 
 describe('the User-Agent of the page', () => {
   const base =
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ConstructBrowser/1.0.0 Chrome/150.0.1.2 Electron/45.2.3 Safari/537.36';
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Construct/1.0.0 Chrome/150.0.1.2 Electron/45.2.3 Safari/537.36';
 
   it('names Construct, keeps Chrome and drops Electron and the app’s own token', () => {
     expect(glasshouseUserAgent(base, '1.0.0')).toBe(

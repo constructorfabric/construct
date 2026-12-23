@@ -286,7 +286,7 @@ test('a name the Time tracker writes another way takes the profile entry the age
     {
       id: 'p-onboarding',
       kind: 'project',
-      value: { name: 'Construct Browser onboarding', status: 'Active' },
+      value: { name: 'Construct onboarding', status: 'Active' },
     },
   ];
   const rows = [
@@ -339,7 +339,7 @@ test('a name the Time tracker writes another way takes the profile entry the age
           {
             kind: 'project',
             names: ['construct'],
-            candidates: [{ id: 'p-onboarding', name: 'Construct Browser onboarding', summary: '' }],
+            candidates: [{ id: 'p-onboarding', name: 'Construct onboarding', summary: '' }],
           },
         ],
       });

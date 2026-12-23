@@ -12,6 +12,7 @@ import {
   shell,
   systemPreferences,
 } from 'electron';
+import { desktopProfile } from './desktop-profile';
 import { t } from './translation';
 import { Vault, callVault, vaultRequired } from './vault';
 import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
@@ -210,6 +211,13 @@ import {
   PHONE_UNPAIR_CHANNEL,
 } from './phone-protocol';
 
+// Configure both paths before opening any sessions or taking the single-instance lock.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const profile = desktopProfile(app.getPath('appData'));
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+}
+
 let mainWindow: BrowserWindow | null = null;
 let vault: Vault | null = null;
 let memoryGeneration = 0;
@@ -331,7 +339,7 @@ const moveToApplications = (): Promise<boolean> => {
     ask: async () => {
       const { response } = await dialog.showMessageBox({
         type: 'question',
-        message: 'Move Construct Browser to the Applications folder?',
+        message: 'Move Construct to the Applications folder?',
         detail: 'The agent starts at login only when the app is installed in Applications.',
         buttons: ['Move to Applications', 'Not now'],
         defaultId: 0,

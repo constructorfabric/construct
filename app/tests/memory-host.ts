@@ -251,7 +251,7 @@ export const project = 'construct:t:project-onboarding';
 export const priya = 'construct:t:person-priya';
 
 /**
- * The example of the gear's acceptance criteria: Priya Shah works on the Construct Browser
+ * The example of the gear's acceptance criteria: Priya Shah works on the Construct
  * onboarding project and promised to send the interview script by Friday.
  */
 export function fillOnboarding(host: Host): void {
@@ -260,7 +260,7 @@ export function fillOnboarding(host: Host): void {
       id: project,
       kind: 'project',
       value: {
-        name: 'Construct Browser onboarding',
+        name: 'Construct onboarding',
         status: 'Active',
         stage: 'UI prototype',
         summary: 'First-run chat that connects tools and builds the plan.',
@@ -290,7 +290,7 @@ export function fillOnboarding(host: Host): void {
     {
       id: 'construct:t:product-browser',
       kind: 'product',
-      value: { name: 'Construct Browser', summary: 'A desktop browser with a personal agent.' },
+      value: { name: 'Construct', summary: 'A desktop browser with a personal agent.' },
     },
     {
       id: 'construct:t:c-promise',
