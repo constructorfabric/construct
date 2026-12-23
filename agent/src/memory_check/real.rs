@@ -1,10 +1,10 @@
 //! The memory check on this computer: the sessions and the judge of [`super::run`] as they are for
 //! a person, and `memory-check` as the socket serves it.
 //!
-//! A session is a second agent, this program started with `run` on a scratch home with its own
+//! A session is a second agent, this program started with `scratch-run` on a scratch home with its own
 //! PostgreSQL, its own settings and its own socket, so the person's memory, logs and settings are
 //! never read or changed. It gets the model the person connected: the same Claude Code (the
-//! sign-in file is copied into the scratch home when there is one) or the same address, name and
+//! sign-in is read in place when available) or the same address, name and
 //! key. The messages of a case are written as the lines of a Claude Code log in the scratch home,
 //! and the memory is read back as the app reads it. The scratch home goes when the session ends.
 //!
@@ -240,9 +240,35 @@ impl Sessions for Scratch {
     }
 }
 
+/// A worker's temporary home is on the encrypted volume, often too deep for macOS Unix
+/// sockets. Give the scratch agent a short name in the private runtime directory. Its
+/// sockets and connection file still live in the scratch tree, separate from the live agent.
+#[cfg(target_os = "macos")]
+struct RuntimeAlias(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl RuntimeAlias {
+    fn create(parent: &Path, root: &Path, random: [u8; 8]) -> std::io::Result<Self> {
+        let target = root.join("run/construct");
+        crate::ipc::create_private_dir(&target)?;
+        let path = parent.join(format!("m{}", hex::encode(random)));
+        std::os::unix::fs::symlink(target, &path)?;
+        Ok(Self(path))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for RuntimeAlias {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// A scratch agent and the home it runs on.
 struct Live {
     root: PathBuf,
+    #[cfg(target_os = "macos")]
+    runtime: Option<RuntimeAlias>,
     child: Child,
     sent: u64,
     /// The log of the session, started with its first step.
@@ -277,6 +303,18 @@ impl Live {
         if matches!(setup, Setup::ClaudeCode(_)) {
             apply_claude_sign_in(&mut command, &claude_sign_in());
         }
+        #[cfg(target_os = "macos")]
+        let runtime = {
+            command.env_remove("CONSTRUCT_WORKER_SOCKET");
+            let alias = crate::ipc::absolute_env_path("CONSTRUCT_RUNTIME")
+                .map(|parent| RuntimeAlias::create(&parent, &root, random))
+                .transpose()
+                .map_err(gone)?;
+            if let Some(alias) = &alias {
+                command.env("CONSTRUCT_RUNTIME", &alias.0);
+            }
+            alias
+        };
         let child = command
             .arg("scratch-run")
             .env("HOME", root.join("home"))
@@ -292,6 +330,8 @@ impl Live {
         // From here the guard removes the home and stops the agent, however this ends.
         let mut live = Self {
             root,
+            #[cfg(target_os = "macos")]
+            runtime,
             child,
             sent: 0,
             log: None,
@@ -314,6 +354,10 @@ impl Live {
     }
 
     fn socket(&self) -> PathBuf {
+        #[cfg(target_os = "macos")]
+        if let Some(alias) = &self.runtime {
+            return alias.0.join(crate::ipc::SOCKET_NAME);
+        }
         self.root.join("run/construct/agent.sock")
     }
 
@@ -715,6 +759,30 @@ mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn scratch_socket_is_short_and_keeps_the_live_socket_intact() -> std::io::Result<()> {
+        use std::os::unix::net::UnixListener;
+
+        let parent = Path::new("/private/tmp").join(uuid::Uuid::new_v4().to_string());
+        let root = parent.join("data/construct-vaults/profile/memory/tmp/cb-mc-0123456789abcdef");
+        crate::ipc::create_private_dir(&parent)?;
+        let public = parent.join(crate::ipc::SOCKET_NAME);
+        let live = UnixListener::bind(&public)?;
+        let alias = RuntimeAlias::create(&parent, &root, [1; 8])?;
+        let link = alias.0.clone();
+        let scratch = link.join(crate::ipc::SOCKET_NAME);
+        let listener = UnixListener::bind(&scratch)?;
+        assert!(root.join("run/construct/agent.sock").exists());
+        assert!(UnixStream::connect(&scratch).is_ok());
+        drop(listener);
+        drop(alias);
+        assert!(!link.is_symlink());
+        assert!(UnixStream::connect(&public).is_ok());
+        drop(live);
+        std::fs::remove_dir_all(parent)
+    }
 
     #[test]
     fn the_add_body_carries_the_owner_with_or_without_links() {
