@@ -841,7 +841,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-api-gateway"
 version = "0.7.8"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -875,6 +875,7 @@ dependencies = [
  "opentelemetry",
  "parking_lot",
  "rust-embed",
+ "secrecy",
  "serde",
  "serde_json",
  "tokio",
@@ -889,7 +890,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-authn-resolver"
 version = "0.3.6"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -913,7 +914,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-authn-resolver-sdk"
 version = "0.3.47"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -943,7 +944,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-authz-resolver"
 version = "0.6.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -967,7 +968,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-authz-resolver-sdk"
 version = "0.8.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "axum",
@@ -994,7 +995,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-cluster"
 version = "0.4.8"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1027,7 +1028,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-cluster-sdk"
 version = "0.3.10"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -1060,7 +1061,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-construct"
 version = "0.2.3"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1112,7 +1113,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-construct-sdk"
 version = "0.2.6"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-toolkit",
@@ -1132,7 +1133,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-graph-storage"
 version = "0.4.3"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1173,7 +1174,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-graph-storage-sdk"
 version = "0.4.3"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-toolkit-canonical-errors",
@@ -1192,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-grpc-hub"
 version = "0.5.6"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1217,7 +1218,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-oagw-sdk"
 version = "0.8.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1230,6 +1231,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
  "tracing",
  "uuid",
 ]
@@ -1237,7 +1240,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-settings-service-sdk"
 version = "0.3.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-toolkit-canonical-errors",
@@ -1261,7 +1264,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-standalone-cluster-plugin"
 version = "0.2.18"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-cluster-sdk",
@@ -1275,7 +1278,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-static-authn-plugin"
 version = "0.4.5"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1296,7 +1299,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-static-authz-plugin"
 version = "0.2.5"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1316,22 +1319,24 @@ dependencies = [
 [[package]]
 name = "cf-gears-system-sdk-directory"
 version = "0.5.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
  "cf-gears-toolkit-transport-grpc",
+ "http",
  "prost",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
 name = "cf-gears-system-sdks"
 version = "0.1.57"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "cf-gears-system-sdk-directory",
 ]
@@ -1339,7 +1344,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-tenant-resolver-sdk"
 version = "0.4.16"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-toolkit",
@@ -1357,7 +1362,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit"
 version = "0.16.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1420,7 +1425,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-canonical-errors"
 version = "0.11.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "axum",
  "cf-gears-toolkit-canonical-errors-macro",
@@ -1436,7 +1441,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-canonical-errors-macro"
 version = "0.7.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "gts-id",
  "proc-macro-crate",
@@ -1448,7 +1453,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-contract"
 version = "0.5.4"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -1484,8 +1489,9 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-contract-macros"
 version = "0.3.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
+ "cf-gears-toolkit-macro-model",
  "heck 0.5.0",
  "proc-macro-crate",
  "proc-macro2",
@@ -1496,7 +1502,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-db"
 version = "0.19.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1519,6 +1525,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sqlx",
  "thiserror 2.0.21",
  "time",
@@ -1534,7 +1541,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-db-macros"
 version = "0.8.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1545,7 +1552,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-gateway"
 version = "0.3.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "axum",
@@ -1569,7 +1576,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-gts"
 version = "0.3.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "cf-gears-toolkit-gts-macros",
@@ -1584,7 +1591,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-gts-macros"
 version = "0.3.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "gts",
  "gts-id",
@@ -1597,7 +1604,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-http"
 version = "0.9.4"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "bytes",
  "cf-gears-toolkit-security",
@@ -1629,21 +1636,35 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-http-middleware"
 version = "0.3.10"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "axum",
+ "bytes",
  "cf-gears-toolkit-canonical-errors",
+ "cf-gears-toolkit-gts",
  "cf-gears-toolkit-security",
+ "cf-gears-toolkit-trace-context",
+ "dashmap",
+ "glob",
+ "governor",
  "http",
+ "http-body",
+ "humantime-serde",
+ "nanoid",
+ "opentelemetry",
  "secrecy",
+ "serde",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower-http 0.7.1",
  "tracing",
 ]
 
 [[package]]
-name = "cf-gears-toolkit-macros"
-version = "0.8.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+name = "cf-gears-toolkit-macro-model"
+version = "0.1.0"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1653,9 +1674,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cf-gears-toolkit-macros"
+version = "0.8.0"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
+dependencies = [
+ "cf-gears-toolkit-macro-model",
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "cf-gears-toolkit-odata"
 version = "0.10.7"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "base64 0.22.1",
  "bigdecimal",
@@ -1674,7 +1707,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-odata-macros"
 version = "0.7.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1685,7 +1718,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-resilience"
 version = "0.1.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "cf-gears-toolkit-utils",
  "parking_lot",
@@ -1700,7 +1733,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-sdk"
 version = "0.7.21"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "cf-gears-toolkit-odata",
  "cf-gears-toolkit-security",
@@ -1711,7 +1744,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-security"
 version = "0.17.0"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1737,7 +1770,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-taskward"
 version = "0.1.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "futures-util",
  "tokio",
@@ -1749,7 +1782,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-trace-context"
 version = "0.3.2"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "http",
  "opentelemetry",
@@ -1761,7 +1794,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-transport-grpc"
 version = "0.10.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "cf-gears-toolkit-security",
@@ -1784,7 +1817,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-utils"
 version = "0.7.3"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "humantime",
  "regex",
@@ -1796,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-types-registry"
 version = "0.9.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1835,7 +1868,7 @@ dependencies = [
 [[package]]
 name = "cf-gears-types-registry-sdk"
 version = "0.7.1"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1863,7 +1896,7 @@ dependencies = [
 [[package]]
 name = "cf-postgres-cluster-plugin"
 version = "0.5.9"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-cluster-sdk",
@@ -1884,7 +1917,7 @@ dependencies = [
 [[package]]
 name = "cf-redis-cluster-plugin"
 version = "0.2.7"
-source = "git+https://github.com/constructorfabric/gears-rust?rev=f325545709a841d21c30ae45d4845a3720c6bc7e#f325545709a841d21c30ae45d4845a3720c6bc7e"
+source = "git+https://github.com/constructorfabric/gears-rust?rev=77b6bfd02add81c410b18e762bbaa6946dc53176#77b6bfd02add81c410b18e762bbaa6946dc53176"
 dependencies = [
  "async-trait",
  "cf-gears-cluster-sdk",
@@ -6385,6 +6418,17 @@ dependencies = [
 
 [[package]]
 name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
@@ -6676,7 +6720,7 @@ dependencies = [
  "percent-encoding",
  "rust_decimal",
  "serde",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.1",
  "sqlx-core",
  "thiserror 2.0.21",
@@ -7083,6 +7127,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7402,6 +7458,22 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "typenum"
