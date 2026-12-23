@@ -31,24 +31,24 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal",
 [target.'cfg(unix)'.dependencies]
 # One toolkit generation, every crate from the same gears-rust commit: the Construct gear with the
 # linked profile schema is not on crates.io yet. Back to published versions once it is.
-# This commit is the head of gears-rust main, which holds the project, commitment, customer and
+# This commit is the head of gears-rust main, which holds the add route that takes an owner and the project, commitment, customer and
 # ticket rules and the belongs_to link.
-toolkit = { package = "cf-gears-toolkit", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e", features = ["bootstrap"] }
-construct = { package = "cf-gears-construct", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-graph-storage = { package = "cf-gears-graph-storage", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-types-registry = { package = "cf-gears-types-registry", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-authn-resolver = { package = "cf-gears-authn-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-authz-resolver = { package = "cf-gears-authz-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-static-authn-plugin = { package = "cf-gears-static-authn-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-static-authz-plugin = { package = "cf-gears-static-authz-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-cluster = { package = "cf-gears-cluster", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-grpc-hub = { package = "cf-gears-grpc-hub", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-api-gateway = { package = "cf-gears-api-gateway", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-toolkit-gts = { package = "cf-gears-toolkit-gts", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-toolkit-security = { package = "cf-gears-toolkit-security", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-toolkit-db = { package = "cf-gears-toolkit-db", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-oagw-sdk = { package = "cf-gears-oagw-sdk", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
-toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", git = "https://github.com/constructorfabric/gears-rust", rev = "f325545709a841d21c30ae45d4845a3720c6bc7e" }
+toolkit = { package = "cf-gears-toolkit", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176", features = ["bootstrap"] }
+construct = { package = "cf-gears-construct", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+graph-storage = { package = "cf-gears-graph-storage", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+types-registry = { package = "cf-gears-types-registry", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+authn-resolver = { package = "cf-gears-authn-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+authz-resolver = { package = "cf-gears-authz-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+static-authn-plugin = { package = "cf-gears-static-authn-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+static-authz-plugin = { package = "cf-gears-static-authz-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+cluster = { package = "cf-gears-cluster", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+grpc-hub = { package = "cf-gears-grpc-hub", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+api-gateway = { package = "cf-gears-api-gateway", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+toolkit-gts = { package = "cf-gears-toolkit-gts", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+toolkit-security = { package = "cf-gears-toolkit-security", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+toolkit-db = { package = "cf-gears-toolkit-db", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+oagw-sdk = { package = "cf-gears-oagw-sdk", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
+toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", git = "https://github.com/constructorfabric/gears-rust", rev = "77b6bfd02add81c410b18e762bbaa6946dc53176" }
 # The agent's own SQL (the activity store), over the socket. The version is the one the gear
 # crates already build, so there is one copy.
 sqlx = { version = "=0.9.0", default-features = false, features = ["postgres", "runtime-tokio"] }
