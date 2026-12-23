@@ -65,6 +65,7 @@ fn run_in_foreground() -> std::io::Result<()> {
         if vault::worker_root().is_some() {
             run()
         } else {
+            repoint_memory_servers();
             vault::service::run(vault::macos::MacStorage::default(), || {
                 (
                     mac_signals::screen_locked_or_off(None),
@@ -117,6 +118,30 @@ fn run_on_agent_thread() -> std::io::Result<()> {
 #[cfg(not(target_os = "macos"))]
 fn run_on_agent_thread() -> std::io::Result<()> {
     run()
+}
+
+/// What still starts the agent of the app under its old name now starts this one. The supervisor
+/// does it: a memory worker runs only once memory is unlocked.
+#[cfg(target_os = "macos")]
+fn repoint_memory_servers() {
+    let Ok(exe) = agent_exe() else {
+        return;
+    };
+    // `agent_exe` answers only a path that is valid UTF-8.
+    let exe = exe.to_string_lossy().into_owned();
+    // The other tools' commands take seconds, and the agent does not wait for them.
+    std::thread::spawn(move || {
+        construct_agent::codex_mcp::CodexMemory::of_this_agent(exe.clone()).repoint();
+        if let Some(home) = std::env::home_dir() {
+            construct_agent::claude_app_mcp::ClaudeAppMemory::of_this_agent(&home, exe.clone())
+                .repoint();
+        }
+        construct_agent::claude_mcp::ClaudeMemory::new(
+            construct_agent::claude_code::Search::from_env(),
+            exe,
+        )
+        .repoint();
+    });
 }
 
 /// The path of this binary, which the service file must be able to hold.

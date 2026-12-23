@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::claude_mcp::{State, outcome_name, reply};
+use crate::claude_mcp::{State, left_by_the_rename, outcome_name, reply};
 use crate::host::write_private;
 use crate::mcp::SERVER_NAME;
 
@@ -52,7 +52,7 @@ impl ClaudeAppMemory {
         Self::new(
             connectors::claude_app_dir(home),
             exe,
-            crate::ipc::absolute_env_path(crate::ipc::RUNTIME_VAR),
+            crate::ipc::server_runtime_dir(),
         )
     }
 
@@ -148,6 +148,36 @@ impl ClaudeAppMemory {
         self.state()
     }
 
+    /// Points the `construct` server at this agent when it still starts the one of the app under
+    /// its old name. The command changes, and the runtime directory when the entry names one,
+    /// as an old entry may name a directory that is gone; the rest is kept.
+    pub fn repoint(&self) {
+        let Ok(mut config) = self.read() else {
+            return;
+        };
+        let Some(server) = config
+            .get_mut(SERVERS)
+            .and_then(|servers| servers.get_mut(SERVER_NAME))
+        else {
+            return;
+        };
+        if !server["command"]
+            .as_str()
+            .is_some_and(|old| left_by_the_rename(old, &self.exe))
+        {
+            return;
+        }
+        server["command"] = Value::String(self.exe.clone());
+        let named = server
+            .get_mut("env")
+            .and_then(|env| env.get_mut(crate::ipc::RUNTIME_VAR));
+        if let (Some(dir), Some(value)) = (&self.runtime_dir, named) {
+            *value = json!(dir.to_string_lossy());
+        }
+        let written = self.write(&config).map(|()| State::Connected);
+        eprintln!("claude app memory: repoint: {}", outcome_name(written));
+    }
+
     /// The answer to `claude-app-memory-disconnect`.
     #[must_use]
     pub fn disconnect(&self) -> String {
@@ -188,6 +218,23 @@ mod tests {
     /// The entry a connect writes.
     fn ours() -> Value {
         json!({ "command": AGENT, "args": ["mcp"], "env": { crate::ipc::RUNTIME_VAR: RUNTIME } })
+    }
+
+    #[test]
+    fn only_the_command_of_the_old_app_s_server_is_repointed() {
+        let new = "/Apps/Construct.app/Contents/Resources/construct-agent";
+        let mut config = app_config();
+        config[SERVERS][SERVER_NAME] = json!({
+            "command": "/nonexistent/Construct Browser.app/Contents/Resources/construct-agent",
+            "args": ["mcp"],
+            "env": { "A": "b", crate::ipc::RUNTIME_VAR: "/gone/memory/tmp" }
+        });
+        let (dir, _) = app_with(Some(&config));
+        ClaudeAppMemory::new(dir.clone(), new.into(), Some(RUNTIME.into())).repoint();
+        config[SERVERS][SERVER_NAME]["command"] = json!(new);
+        config[SERVERS][SERVER_NAME]["env"][crate::ipc::RUNTIME_VAR] = json!(RUNTIME);
+        assert_eq!(on_disk(&dir), config);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// What the app keeps in the file besides the servers, and a server of the person's own.

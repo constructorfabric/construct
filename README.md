@@ -495,7 +495,12 @@ The script does the following, in this order, and stops at the first step that f
 1. It checks the signature of the copy, and that the agent in it is the agent of the disk image.
 1. It quits the app, stops the agent and installs `/Applications/Construct.app`. On upgrade it removes
    the previous `Construct Browser.app` after checking the bundle identifier. Construct reuses the existing
-   desktop profile for bookmarks and settings. The encrypted memory stays in place.
+   desktop profile for bookmarks and settings. The encrypted memory stays in place. When the new agent starts, it
+   points a `construct` memory server of Claude Code, the Claude app or Codex that still starts the removed app's
+   agent at itself; restart those tools afterwards. In Claude Code and Codex, an entry with arguments, variables or
+   settings of your own is left as it is. Settings that `claude mcp get` or `codex mcp get` does not show, such as
+   per-tool approvals, are lost when an entry is connected again. In the Claude app, only the program and the
+   runtime directory of the entry change.
 1. It starts the app, waits for the agent of the new app to report `running`, and prints the permissions the
    agent reports. `--no-open` skips this step. The script ends with the two requirements of the installed app.
 

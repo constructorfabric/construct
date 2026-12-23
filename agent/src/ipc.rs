@@ -203,6 +203,24 @@ pub const RUNTIME_VAR: &str = if cfg!(target_os = "macos") {
     "XDG_RUNTIME_DIR"
 };
 
+/// The value of [`RUNTIME_VAR`] with which a program that another tool starts finds this agent.
+/// A Mac's memory worker has a `TMPDIR` of its own, inside the encrypted volume, so it takes the
+/// one that holds the supervisor's runtime directory.
+#[must_use]
+pub fn server_runtime_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Some(runtime) = absolute_env_path("CONSTRUCT_RUNTIME") {
+        return holder_of(&runtime);
+    }
+    absolute_env_path(RUNTIME_VAR)
+}
+
+/// The directory that holds `runtime`, written as macOS writes `TMPDIR`: with a slash at its end.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn holder_of(runtime: &std::path::Path) -> Option<PathBuf> {
+    runtime.parent().map(|dir| dir.join(""))
+}
+
 /// Socket path of the agent.
 ///
 /// # Errors
@@ -1528,6 +1546,16 @@ mod unix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_supervisor_s_tmpdir_is_read_back_from_its_runtime_directory() {
+        let held = holder_of(std::path::Path::new("/var/folders/xy/abc/T/construct"));
+        assert_eq!(
+            held.as_deref().and_then(std::path::Path::to_str),
+            Some("/var/folders/xy/abc/T/")
+        );
+    }
 
     #[test]
     fn status_carries_the_state_and_the_reason_of_the_database_and_construct() {
