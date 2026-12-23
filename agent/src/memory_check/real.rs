@@ -521,7 +521,8 @@ fn owner_text(profile: &Value, owner_id: &str) -> String {
 
 /// The facts of a profile as the judge holds them: kind, value, and the whole fact as text with
 /// its links (`links_of` reads them by fact id) and the activity or fact that owns it.
-fn held_of_profile(profile: &Value, links_of: impl Fn(&str) -> String) -> Vec<Held> {
+#[must_use]
+pub fn held_of_profile(profile: &Value, links_of: impl Fn(&str) -> String) -> Vec<Held> {
     let mut held = Vec::new();
     for category in profile["categories"].as_array().into_iter().flatten() {
         for fact in category["facts"].as_array().into_iter().flatten() {
@@ -537,6 +538,7 @@ fn held_of_profile(profile: &Value, links_of: impl Fn(&str) -> String) -> Vec<He
                     .as_str()
                     .map_or_else(|| value.to_string(), str::to_owned),
                 text: format!("{value} {links} {owner}").trim_end().to_owned(),
+                owner,
             });
         }
     }
