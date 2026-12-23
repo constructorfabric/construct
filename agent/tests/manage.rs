@@ -2031,7 +2031,16 @@ fn the_totals_of_a_backfill_are_the_sum_of_its_calls_and_status_estimates_before
     stand.link.set(host.connection());
     manage.spawn();
 
+    // Before the run, `status` gives the estimate; the dry-run reply gives the same as an extra.
+    let idle = manage.status()["backfill"].clone();
+    assert_eq!(idle["state"], "idle");
+    assert_eq!(idle["estimate"]["estimate"], true, "{idle}");
+    assert_eq!(idle["estimate"]["basis"], "default");
+    assert_eq!(idle["estimate"]["prompts"], 5);
+    assert_eq!(idle["estimate"]["in"], 5 * 24_000);
+    assert_eq!(idle["estimate"]["usd"], 0.3);
     let dry: Value = serde_json::from_str(&manage.backfill(r#"{"dry_run":true}"#)).unwrap();
+    assert_eq!(dry["estimate"], idle["estimate"]);
     assert_eq!(dry["estimate"]["estimate"], true, "{dry}");
     assert_eq!(dry["estimate"]["basis"], "default");
     assert_eq!(dry["estimate"]["prompts"], 5);
@@ -2047,10 +2056,10 @@ fn the_totals_of_a_backfill_are_the_sum_of_its_calls_and_status_estimates_before
     assert_eq!(backfill["used"]["in"], 10_000);
     assert_eq!(backfill["used"]["out"], 100);
     assert_eq!(backfill["used"]["usd"], 0.1);
-    // Nothing is left to send, so the estimate that `status` gives for the next run is empty,
-    // and it rests on what this run used for each prompt.
-    assert_eq!(backfill["estimate"]["prompts"], 0, "{backfill}");
-    assert_eq!(backfill["estimate"]["basis"], "measured");
+    assert!(
+        backfill.get("estimate").is_none(),
+        "no history prompt waits, so there is nothing to estimate"
+    );
     // The next run is estimated from what this one used for each prompt.
     let next: Value =
         serde_json::from_str(&manage.backfill(r#"{"dry_run":true,"days":30}"#)).unwrap();
@@ -2091,6 +2100,15 @@ fn an_idle_status_estimates_the_backfill_before_it_starts() {
     assert_eq!(status["estimate"]["basis"], "default");
     assert_eq!(status["estimate"]["prompts"], 5);
     assert_eq!(status["estimate"]["in"], 5 * 24_000);
+}
+
+#[test]
+fn an_idle_status_has_no_estimate_when_no_history_prompt_waits() {
+    let stand = Stand::new();
+    let manage = stand.manager();
+    let status = manage.status()["backfill"].clone();
+    assert_eq!(status["state"], "idle");
+    assert!(status.get("estimate").is_none(), "{status}");
 }
 
 #[test]

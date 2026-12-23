@@ -1460,12 +1460,12 @@ impl Inner {
             "left": backfill_left,
             "used": used_json(b.used),
         });
-        // While a run goes the estimate is for what is left; otherwise it is for the default
-        // backfill, the prompts a `backfill` without arguments would send.
+        // While a run goes the estimate is for what is left; otherwise it is for the history
+        // prompts that wait, the ones a `backfill` without arguments would send.
         let ahead = if backfill_left > 0 {
             Some(backfill_left)
         } else {
-            would_send
+            would_send.filter(|waiting| *waiting > 0)
         };
         if let Some(prompts) = ahead {
             backfill["estimate"] = lock(&self.average).estimate(prompts as u64);
