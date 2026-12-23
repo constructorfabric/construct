@@ -226,22 +226,30 @@ fn run() -> std::io::Result<()> {
         Ok(exe) => {
             // `agent_exe` answers only a path that is valid UTF-8.
             let exe = exe.to_string_lossy().into_owned();
-            let server = server.with_codex_memory(
-                construct_agent::codex_mcp::CodexMemory::of_this_agent(exe.clone()),
-            );
-            let server = match std::env::home_dir() {
-                Some(home) => server.with_claude_app_memory(
-                    construct_agent::claude_app_mcp::ClaudeAppMemory::of_this_agent(
-                        &home,
-                        exe.clone(),
-                    ),
-                ),
-                None => server,
-            };
-            server.with_claude_memory(construct_agent::claude_mcp::ClaudeMemory::new(
+            let codex = construct_agent::codex_mcp::CodexMemory::of_this_agent(exe.clone());
+            let claude_app = std::env::home_dir().map(|home| {
+                construct_agent::claude_app_mcp::ClaudeAppMemory::of_this_agent(&home, exe.clone())
+            });
+            let claude = construct_agent::claude_mcp::ClaudeMemory::new(
                 construct_agent::claude_code::Search::from_env(),
                 exe,
-            ))
+            );
+            // What still starts the agent of the app under its old name now starts this one.
+            let (old_codex, old_claude_app, old_claude) =
+                (codex.clone(), claude_app.clone(), claude.clone());
+            std::thread::spawn(move || {
+                old_codex.repoint();
+                if let Some(claude_app) = old_claude_app {
+                    claude_app.repoint();
+                }
+                old_claude.repoint();
+            });
+            let server = server.with_codex_memory(codex);
+            let server = match claude_app {
+                Some(claude_app) => server.with_claude_app_memory(claude_app),
+                None => server,
+            };
+            server.with_claude_memory(claude)
         }
         Err(e) => {
             eprintln!("claude memory unavailable: {e}");
