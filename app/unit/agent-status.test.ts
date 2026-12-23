@@ -93,6 +93,43 @@ describe('parseStatusReply', () => {
     }
   });
 
+  it('reads the spend cap and when it frees, and skips one it does not know', () => {
+    const cap = (spendCap: unknown) => {
+      const status = parseStatusReply(
+        JSON.stringify({ status: 'running', version: '1', pid: 1, spend_cap: spendCap }),
+      );
+      return status.state === 'running' ? status.spendCap : undefined;
+    };
+    expect(
+      cap({
+        state: 'reached',
+        cap_usd_per_hour: 2,
+        spent_usd: 2.1,
+        frees_at: '2026-12-06T21:30:00Z',
+      }),
+    ).toEqual({
+      state: 'reached',
+      capUsdPerHour: 2,
+      spentUsd: 2.1,
+      freesAt: Date.parse('2026-12-06T21:30:00Z'),
+    });
+    expect(cap({ state: 'under', cap_usd_per_hour: 2, spent_usd: 0.5 })).toEqual({
+      state: 'under',
+      capUsdPerHour: 2,
+      spentUsd: 0.5,
+    });
+    expect(cap({ state: 'off', cap_usd_per_hour: 0, spent_usd: 0 })?.state).toBe('off');
+    for (const odd of [
+      null,
+      7,
+      { state: 'paused', cap_usd_per_hour: 2, spent_usd: 0 },
+      { state: 'under', cap_usd_per_hour: 'two', spent_usd: 0 },
+      { state: 'under', cap_usd_per_hour: 2 },
+    ]) {
+      expect(cap(odd), JSON.stringify(odd)).toBeUndefined();
+    }
+  });
+
   it('reads the plain state strings of an older agent', () => {
     expect(
       parseStatusReply(

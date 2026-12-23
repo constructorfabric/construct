@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -35,6 +35,7 @@ use crate::screen::{Clock, SystemClock};
 use crate::screen_text::{Observer, ScreenTexts};
 use crate::sent_records::{Forgetting, LineKey, SentRecord, SentRecords};
 use crate::settings::Settings;
+use crate::spend::Spend;
 use crate::suggest::OWN_APPLICATION;
 use crate::sync::lock;
 
@@ -239,6 +240,9 @@ struct Batch {
     sealed: bool,
     tries: u32,
     not_before: Option<SystemTime>,
+    /// How long it waited because the spend was at the cap: that time is no try and does not age
+    /// the batch towards [`GIVE_UP_AFTER`].
+    held_up: Duration,
     /// The batch's line in the ledger, once it is noted there.
     noted: Option<SentRecord>,
 }
@@ -256,6 +260,7 @@ impl Batch {
             sealed: false,
             tries: 0,
             not_before: None,
+            held_up: Duration::ZERO,
             noted: None,
         }
     }
@@ -334,6 +339,8 @@ struct State {
     forget_not_before: Option<SystemTime>,
     /// The host has not taken a call to forget since this was set, and the log said so.
     forget_failing: bool,
+    /// The time of the last check that found the spend at the cap, while it stays there.
+    capped_at: Option<SystemTime>,
 }
 
 impl State {
@@ -341,6 +348,7 @@ impl State {
         self.remembered.clear();
         self.batches.clear();
         self.current = None;
+        self.capped_at = None;
     }
 }
 
@@ -352,6 +360,9 @@ struct Inner {
     intake: Arc<dyn Intake>,
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
+    /// What the calls on Claude Code cost, when the host keeps the record: over the cap on it, no
+    /// record is sent.
+    spend: OnceLock<Spend>,
 }
 
 /// What the host answered to a call to forget records.
@@ -490,6 +501,13 @@ impl Inner {
             return false;
         }
         true
+    }
+
+    /// Whether the calls on Claude Code of the last hour cost the cap the person set, or more.
+    fn over_cap(&self) -> bool {
+        self.spend
+            .get()
+            .is_some_and(|spend| spend.check(self.settings.spend_cap()).reached())
     }
 
     /// Whether `batch` may still be sent: collection is on, the texts were not erased since
@@ -716,7 +734,16 @@ impl ScreenRecords {
             intake,
             clock,
             state: Mutex::new(state),
+            spend: OnceLock::new(),
         }))
+    }
+
+    /// Holds the records back while the calls on Claude Code cost the cap the person set on them
+    /// (the gear's planner reads each record with the model). A batch that waits for the cap is no
+    /// try and does not age towards giving up, and it goes on by itself once the spend is under
+    /// the cap; a call to forget records is never held. Set once; a second call does nothing.
+    pub fn set_spend(&self, spend: Spend) {
+        let _ = self.0.spend.set(spend);
     }
 
     /// Takes one read of a window: a kept text with its whole text, or a mark with none (the person
@@ -787,7 +814,8 @@ impl ScreenRecords {
     /// Sends the batches that are due, oldest first. A batch the host does not take is tried again
     /// at a later call: [`MAX_TRIES`] times in all, or for [`GIVE_UP_AFTER`] while no host listens.
     /// A window's records go in the order they were gathered: none goes while an older one of the
-    /// same window waits to be tried again.
+    /// same window waits to be tried again. While the spend is at the cap (see
+    /// [`ScreenRecords::set_spend`]) none is sent, tried or aged.
     ///
     /// Then tells the host to forget the records marked in the ledger, see
     /// [`ScreenRecords::forget_unallowed_places`].
@@ -798,12 +826,28 @@ impl ScreenRecords {
 
     fn deliver_records(&self) {
         let inner = &self.0;
+        let over_cap = inner.over_cap();
         let (due, wipes, now) = {
             let mut state = lock(&inner.state);
             if !inner.sync(&mut state) {
                 return;
             }
             let now = inner.clock.now();
+            let checked_before = if over_cap {
+                state.capped_at.replace(now)
+            } else {
+                state.capped_at.take()
+            };
+            if over_cap {
+                // The time since the last check is no try and does not age a batch.
+                let held = checked_before.map_or(Duration::ZERO, |at| {
+                    now.duration_since(at).unwrap_or_default()
+                });
+                for batch in &mut state.batches {
+                    batch.held_up += held;
+                }
+                return;
+            }
             let current = state.current.clone();
             let mut retrying = HashSet::new();
             let mut due = Vec::new();
@@ -858,7 +902,8 @@ impl ScreenRecords {
                     kept.push(batch);
                 }
                 Sent::NoHost => {
-                    if now.duration_since(batch.first).unwrap_or_default() >= GIVE_UP_AFTER {
+                    let waited = now.duration_since(batch.first).unwrap_or_default();
+                    if waited.saturating_sub(batch.held_up) >= GIVE_UP_AFTER {
                         inner.let_go(&batch);
                         eprintln!("screen records: not sent: no host");
                         continue;

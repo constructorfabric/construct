@@ -26,6 +26,7 @@ use construct_agent::screen_records::{
 use construct_agent::screen_text::ScreenTexts;
 use construct_agent::sent_records::SentRecords;
 use construct_agent::settings::{Settings, Update};
+use construct_agent::spend::{Spend, WINDOW};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -1419,6 +1420,108 @@ fn a_record_given_up_for_want_of_a_host_after_an_unknown_outcome_keeps_its_line(
     rig.pass(GIVE_UP_AFTER);
     assert_eq!(rig.intake.count(), 1);
     assert_eq!(ledger_titles(&rig), ["Ann"]);
+}
+
+/// The calls on Claude Code cost `dollars` in the last hour, on the rig's clock, and the gatherer is
+/// told. The cap is the person's, so it is set in the settings.
+fn spent(rig: &Rig, dollars: f64) {
+    let spend = Spend::with_clock(rig.clock.clone());
+    spend.add(dollars);
+    rig.records.set_spend(spend);
+}
+
+const CAP_ONE_DOLLAR: &str = r#"{"chat":{"spend_cap_usd_per_hour":1.0}}"#;
+
+#[test]
+fn a_batch_waits_over_the_cap_with_all_its_tries_and_is_sent_once_the_hour_has_freed_it() {
+    let rig = Rig::new();
+    set(&rig.settings, CAP_ONE_DOLLAR);
+    spent(&rig, 2.0);
+    for _ in 0..MAX_TRIES - 1 {
+        rig.intake.status(503, "{}");
+    }
+    rig.read("Zulip", "Ann", "hello");
+    rig.read("Notes", "Plan", "");
+    for _ in 0..MAX_TRIES * 3 {
+        rig.pass(CHECK_EVERY);
+    }
+    assert_eq!(rig.intake.count(), 0, "a record was sent over the cap");
+    assert_eq!(ledger_titles(&rig), Vec::<String>::new());
+    // The hour has passed: every try is still there, so the last of them takes the record.
+    rig.pass(WINDOW);
+    for _ in 0..MAX_TRIES {
+        rig.pass(CHECK_EVERY);
+    }
+    assert_eq!(rig.intake.count(), usize::try_from(MAX_TRIES).unwrap());
+    assert_eq!(rig.intake.texts().last().unwrap(), "hello");
+}
+
+#[test]
+fn the_wait_for_the_cap_does_not_age_a_batch_towards_giving_up() {
+    let rig = Rig::new();
+    set(&rig.settings, CAP_ONE_DOLLAR);
+    spent(&rig, 2.0);
+    rig.link.clear();
+    rig.read("Zulip", "Ann", "hello");
+    rig.read("Notes", "Plan", "");
+    // Checks every 20 seconds, as the thread makes them, until the cost leaves the hour.
+    rig.pass(CHECK_EVERY);
+    rig.pass(WINDOW.checked_sub(CHECK_EVERY * 2).unwrap());
+    rig.pass(CHECK_EVERY);
+    assert_eq!(rig.intake.count(), 0);
+    rig.link.set(connection());
+    rig.pass(CHECK_EVERY);
+    assert_eq!(rig.intake.texts(), ["hello"]);
+}
+
+#[test]
+fn the_time_collection_was_off_is_no_wait_for_the_cap_of_a_later_batch() {
+    let rig = Rig::new();
+    set(&rig.settings, CAP_ONE_DOLLAR);
+    let spend = Spend::with_clock(rig.clock.clone());
+    spend.add(2.0);
+    rig.records.set_spend(spend.clone());
+    rig.read("Zulip", "Ann", "hello");
+    rig.read("Notes", "Plan", "");
+    // Collection goes off while the spend is at the cap and stays off for hours.
+    set(&rig.settings, r#"{"collection":{"screen":false}}"#);
+    rig.pass(CHECK_EVERY);
+    rig.pass(WINDOW * 5);
+    set(&rig.settings, r#"{"collection":{"screen":true}}"#);
+    spend.add(2.0);
+    rig.link.clear();
+    rig.read("Zulip", "Ann", "again");
+    rig.read("Notes", "Plan", "");
+    rig.pass(CHECK_EVERY);
+    // The cost leaves the hour; the batch has waited no longer than GIVE_UP_AFTER with no host.
+    rig.pass(WINDOW);
+    rig.link.set(connection());
+    rig.pass(CHECK_EVERY);
+    assert_eq!(rig.intake.count(), 0);
+}
+
+#[test]
+fn forgetting_records_goes_on_over_the_cap() {
+    let rig = Rig::new();
+    rig.read("Mail", "Inbox", "a mail");
+    rig.read("Notes", "Plan", "");
+    assert_eq!(rig.intake.count(), 1);
+    set(&rig.settings, CAP_ONE_DOLLAR);
+    spent(&rig, 2.0);
+    rig.allow(MAIL_OFF);
+    rig.read("Zulip", "Ann", "hello");
+    rig.read("Chess", "Game", "");
+    assert_eq!(rig.intake.forget_count(), 1);
+    assert_eq!(rig.intake.count(), 1, "a record was sent over the cap");
+}
+
+#[test]
+fn with_no_cap_set_no_record_waits_however_much_was_spent() {
+    let rig = Rig::new();
+    spent(&rig, 500.0);
+    rig.read("Zulip", "Ann", "hello");
+    rig.read("Notes", "Plan", "");
+    assert_eq!(rig.intake.texts(), ["hello"]);
 }
 
 #[test]

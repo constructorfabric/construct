@@ -30,6 +30,7 @@ import {
   TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
+  SETTINGS_SPEND_CAP_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -770,6 +771,9 @@ function startApp(): void {
     );
     handleWorkspace(SETTINGS_FLOW_MODEL_CHANNEL, (_event, input: unknown) =>
       settings.saveFlowModel(input),
+    );
+    handleWorkspace(SETTINGS_SPEND_CAP_CHANNEL, (_event, dollars: unknown) =>
+      settings.saveSpendCap(dollars),
     );
     handleWorkspace(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     handleWorkspace(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>

@@ -7,16 +7,25 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
+use connectors::{Author, Role, Turn};
 use construct_agent::claude_code::Search;
 use construct_agent::claude_model::ClaudeModel;
 use construct_agent::model::{Flow, ModelGateway, ModelState};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::spend::{Spend, WINDOW};
+use construct_agent::suggest::store::Suggestions;
+use construct_agent::suggest::{Config, Suggester};
 use http::{Method, Request, StatusCode};
 use oagw_sdk::{Body, ServiceGatewayClientV1};
 use serde_json::{Value, json};
 use toolkit_security::SecurityContext;
+
+mod common;
+
+use common::step_clock::StepClock;
 
 const SECRET: &str = "the-persons-own-words-4711";
 
@@ -24,6 +33,10 @@ struct Rig {
     base: PathBuf,
     gateway: ModelGateway,
     settings: Settings,
+    /// What the calls cost, on `clock`.
+    state: ModelState,
+    clock: Arc<StepClock>,
+    claude: ClaudeModel,
 }
 
 impl Rig {
@@ -59,15 +72,37 @@ impl Rig {
         if let Some(search) = search {
             claude = claude.with_search(search);
         }
-        let gateway =
-            ModelGateway::with_attempt_timeout(settings.clone(), ModelState::default(), attempt)
-                .unwrap()
-                .with_claude(claude);
+        let clock = Arc::new(StepClock(Mutex::new(
+            SystemTime::UNIX_EPOCH + Duration::from_hours(500_000),
+        )));
+        let state = ModelState::default().with_spend(Spend::with_clock(clock.clone()));
+        let gateway = ModelGateway::with_attempt_timeout(settings.clone(), state.clone(), attempt)
+            .unwrap()
+            .with_claude(claude.clone());
         Self {
             base,
             gateway,
             settings,
+            state,
+            clock,
+            claude,
         }
+    }
+
+    /// Another gateway of the rig, for `flow`: it shares the settings, `claude` and the spend.
+    fn gateway_for(&self, flow: Flow) -> ModelGateway {
+        ModelGateway::with_attempt_timeout(self.settings.clone(), self.state.clone(), SECOND)
+            .unwrap()
+            .with_flow(flow)
+            .with_claude(self.claude.clone())
+    }
+
+    /// The most that background work may spend in an hour, in dollars, as Settings holds it.
+    fn cap(&self, dollars: f64) {
+        let update = json!({ "chat": { "spend_cap_usd_per_hour": dollars } });
+        self.settings
+            .apply(Update::parse(&update.to_string()).unwrap())
+            .unwrap();
     }
 
     /// The rig with its calls made as `flow`.
@@ -914,6 +949,116 @@ async fn with_my_model_chosen_the_call_goes_to_the_api_and_claude_is_not_started
         "from the api"
     );
     assert_eq!(rig.runs(), 0);
+}
+
+/// A fake `claude` that answers `text` at `cost` dollars.
+fn costing(text: &str, cost: f64) -> String {
+    spending(
+        &json!({ "result": text, "total_cost_usd": cost }),
+        &json!({ "input_tokens": 1, "output_tokens": 1 }),
+    )
+}
+
+/// What `rig` counted as spent in the last hour, against its cap.
+fn spent(rig: &Rig) -> f64 {
+    rig.state.spend().check(rig.settings.spend_cap()).spent
+}
+
+#[tokio::test]
+async fn every_flow_adds_its_cost_and_the_calls_a_person_waits_on_go_on_over_the_cap() {
+    let rig = Rig::new(&costing("a fact", 0.6), SECOND);
+    rig.cap(1.0);
+    for flow in [Flow::Planner, Flow::Recommendations, Flow::MemoryMatch] {
+        let response = rig
+            .gateway_for(flow)
+            .proxy_request(SecurityContext::anonymous(), request(&plain()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{flow:?}");
+    }
+    assert!((spent(&rig) - 1.8).abs() < 1e-9);
+    assert!(rig.state.spend().check(rig.settings.spend_cap()).reached());
+    // Over the cap the chat still gets its answer, and the call is counted as well.
+    assert_eq!(rig.call(plain()).await.status(), StatusCode::OK);
+    assert_eq!(rig.runs(), 4);
+    assert!((spent(&rig) - 2.4).abs() < 1e-9);
+}
+
+/// The person's "now" for the suggester: only a turn of the same day is read.
+const THE_PERSONS_NOW: &str = "2026-12-06T23:00:00+02:00";
+
+/// The turn of a person that the suggester reads.
+fn something_said() -> Turn {
+    Turn {
+        tool: "claude-code".into(),
+        session: "s1".into(),
+        time: "2026-12-06T20:55:00Z".into(),
+        folder: "/w/atlas".into(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Person,
+        text: "Anna asks: can you send me the Q3 numbers by Friday?".into(),
+        tools: Vec::new(),
+    }
+}
+
+/// Polls until `claude` has run `runs` times, five seconds at most.
+async fn wait_for_runs(rig: &Rig, runs: usize) {
+    for _ in 0..250 {
+        if rig.runs() >= runs {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("claude ran {} times, not {runs}", rig.runs());
+}
+
+/// A suggester that asks through `rig`'s Claude Code, with a pass every 20 ms, and a turn queued.
+fn suggester(rig: &Rig) -> Suggester {
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+        .unwrap();
+    let suggest = Suggester::new(
+        Suggestions::open(&rig.base.join("data")),
+        rig.settings.clone(),
+        Arc::new(rig.gateway_for(Flow::Suggestions)),
+        Config {
+            every: Duration::from_millis(20),
+        },
+    );
+    suggest.set_clock(Arc::new(|| {
+        chrono::DateTime::parse_from_rfc3339(THE_PERSONS_NOW).unwrap()
+    }));
+    suggest.set_spend(rig.state.spend().clone());
+    suggest.offer(&something_said());
+    suggest
+}
+
+#[tokio::test]
+async fn the_suggestions_wait_over_the_cap_and_go_on_once_the_hour_has_freed_it() {
+    let rig = Rig::new(&costing("{}", 0.6), SECOND);
+    rig.cap(1.0);
+    // Two calls of the planner reach the cap.
+    for _ in 0..2 {
+        rig.call(plain()).await;
+    }
+    let looping = tokio::spawn(suggester(&rig).run());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(rig.runs(), 2, "a pass ran over the cap");
+    // The two costs leave the window: the spend is under the cap again, with nobody to tell.
+    rig.clock.advance(WINDOW + SECOND);
+    wait_for_runs(&rig, 3).await;
+    looping.abort();
+}
+
+#[tokio::test]
+async fn with_no_cap_set_the_suggestions_never_wait_however_much_was_spent() {
+    let rig = Rig::new(&costing("{}", 50.0), SECOND);
+    rig.call(plain()).await;
+    assert!(spent(&rig) > 49.0);
+    let looping = tokio::spawn(suggester(&rig).run());
+    wait_for_runs(&rig, 2).await;
+    looping.abort();
 }
 
 #[tokio::test]
