@@ -76,7 +76,7 @@
 //! `MAX_REQUEST` bytes, and a `chat-send` or `chat-tool-call` line at most `chat::MAX_REQUEST`.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Socket file name inside the `construct` runtime directory.
 pub const SOCKET_NAME: &str = "agent.sock";
@@ -216,8 +216,8 @@ pub fn server_runtime_dir() -> Option<PathBuf> {
 }
 
 /// The directory that holds `runtime`, written as macOS writes `TMPDIR`: with a slash at its end.
-#[cfg(any(target_os = "macos", test))]
-fn holder_of(runtime: &Path) -> Option<PathBuf> {
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn holder_of(runtime: &std::path::Path) -> Option<PathBuf> {
     runtime.parent().map(|dir| dir.join(""))
 }
 
@@ -1547,11 +1547,12 @@ mod unix {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_supervisor_s_tmpdir_is_read_back_from_its_runtime_directory() {
-        let held = holder_of(Path::new("/var/folders/xy/abc/T/construct"));
+        let held = holder_of(std::path::Path::new("/var/folders/xy/abc/T/construct"));
         assert_eq!(
-            held.as_deref().and_then(Path::to_str),
+            held.as_deref().and_then(std::path::Path::to_str),
             Some("/var/folders/xy/abc/T/")
         );
     }
