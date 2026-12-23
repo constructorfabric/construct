@@ -28,7 +28,7 @@ const DEFAULT: PerPrompt = PerPrompt {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Average {
-    /// Prompts the backfills sent.
+    /// Prompts the backfills tried, sent or failed.
     prompts: u64,
     prompt: u64,
     answer: u64,
@@ -52,7 +52,7 @@ impl Average {
             .unwrap_or_default()
     }
 
-    /// Adds a backfill that sent `prompts` and used `used`, and keeps the file.
+    /// Adds a backfill that tried `prompts` and used `used`, and keeps the file.
     pub(super) fn record(&mut self, dir: &Path, prompts: u64, used: Used) {
         if prompts == 0 {
             return;
@@ -65,8 +65,12 @@ impl Average {
             self.priced_prompts += prompts;
         }
         if let Ok(text) = serde_json::to_string(self) {
-            // A file that cannot be written leaves the average of this run of the agent only.
-            let _ = fs::write(path(dir), text);
+            // Through a temporary file, so a crash leaves the old file whole. A file that cannot be
+            // written leaves the average of this run of the agent only.
+            let tmp = dir.join(format!("{FILE}.tmp"));
+            if fs::write(&tmp, text).is_ok() {
+                let _ = fs::rename(&tmp, path(dir));
+            }
         }
     }
 

@@ -1358,24 +1358,28 @@ impl Inner {
             || Target::from_settings(&self.settings.model()).is_some()
     }
 
-    fn backfill(&self, request: &BackfillRequest) -> Result<Value, String> {
-        let since = days_ago(request.days).map_err(|e| e.to_string())?;
+    /// The prompts of the last `days` days that a backfill would send.
+    fn candidates(&self, days: u32) -> Result<Vec<Prompt>, String> {
+        let since = days_ago(days).map_err(|e| e.to_string())?;
         // The files are read before the journal is locked: the readers and `status` use it.
         let all = self
             .prompts()
             .map_err(|e| format!("cannot read the records: {e}"))?;
         let first_start = self.since();
-        let candidates: Vec<Prompt> = {
-            let journal = lock(&self.journal);
-            all.into_iter()
-                .filter(|p| {
-                    self.settings.collects(&p.tool)
-                        && compare_times(&p.time, &since).is_ge()
-                        && compare_times(&p.time, &first_start).is_lt()
-                        && !journal.is_done(p.key())
-                })
-                .collect()
-        };
+        let journal = lock(&self.journal);
+        Ok(all
+            .into_iter()
+            .filter(|p| {
+                self.settings.collects(&p.tool)
+                    && compare_times(&p.time, &since).is_ge()
+                    && compare_times(&p.time, &first_start).is_lt()
+                    && !journal.is_done(p.key())
+            })
+            .collect())
+    }
+
+    fn backfill(&self, request: &BackfillRequest) -> Result<Value, String> {
+        let candidates = self.candidates(request.days)?;
         let mut per_tool: BTreeMap<&str, usize> =
             self.tools.iter().map(|tool| (*tool, 0)).collect();
         for p in &candidates {
@@ -1425,6 +1429,11 @@ impl Inner {
     }
 
     fn status(&self) -> Value {
+        // Read before any lock of `counts` is taken, as `backfill` does.
+        let would_send = self
+            .candidates(DEFAULT_DAYS)
+            .ok()
+            .map(|candidates| candidates.len());
         let (queued, backfill_left) = {
             let queue = lock(&self.queue);
             (
@@ -1451,8 +1460,15 @@ impl Inner {
             "left": backfill_left,
             "used": used_json(b.used),
         });
-        if backfill_left > 0 {
-            backfill["estimate"] = lock(&self.average).estimate(backfill_left as u64);
+        // While a run goes the estimate is for what is left; otherwise it is for the default
+        // backfill, the prompts a `backfill` without arguments would send.
+        let ahead = if backfill_left > 0 {
+            Some(backfill_left)
+        } else {
+            would_send
+        };
+        if let Some(prompts) = ahead {
+            backfill["estimate"] = lock(&self.average).estimate(prompts as u64);
         }
         if let Some(error) = &b.error {
             backfill["error"] = error.clone().into();
@@ -1697,9 +1713,14 @@ impl Inner {
         self.spend.get().map(Spend::planner).unwrap_or_default()
     }
 
-    /// Keeps what a finished or stopped run used per prompt, for the estimate of the next one.
+    /// Keeps what a finished or stopped run used per prompt tried (sent or failed: both spend), for
+    /// the estimate of the next one.
     fn learn_from(&self, backfill: &BackfillCounts) {
-        lock(&self.average).record(&self.data_dir, backfill.sent, backfill.used);
+        lock(&self.average).record(
+            &self.data_dir,
+            backfill.sent + backfill.failed,
+            backfill.used,
+        );
     }
 
     fn stop_backfill(&self, reason: &str) {
