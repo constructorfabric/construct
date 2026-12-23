@@ -75,6 +75,9 @@ use journal::{Journal, days_ago, first_start};
 pub const CONTEXT_TURNS: usize = 10;
 /// Days of history `backfill` looks at when none is given.
 const DEFAULT_DAYS: u32 = 30;
+/// How long `status` keeps the count of the prompts that wait, which it reads from every record
+/// file: the Settings window asks every few seconds.
+const WAITING_FRESH: Duration = Duration::from_secs(30);
 /// Calls on one prompt before it is given up for now.
 const ATTEMPTS: usize = 3;
 /// Calls on one message of a request the person waits for: the second is for a call whose model
@@ -291,6 +294,9 @@ struct Inner {
     counts: Mutex<Counts>,
     /// What the backfills that ran here used for each prompt, for the estimate of the next.
     average: Mutex<Average>,
+    /// How many history prompts a default backfill would send, and when that was counted: `status`
+    /// is polled every few seconds and counting reads and parses every record file.
+    waiting: Mutex<Option<(Instant, usize)>>,
     /// Held while the agent reads or changes the person's settings in the host, so an erasure
     /// and a switch-on never overlap.
     person: Mutex<()>,
@@ -505,6 +511,7 @@ impl Manager {
                 timing,
                 journal: Arc::new(Mutex::new(Journal::open(data_dir)?)),
                 average: Mutex::new(Average::load(data_dir)),
+                waiting: Mutex::new(None),
                 queue: Mutex::new(Queue::default()),
                 wake: Condvar::new(),
                 gate: Gate::default(),
@@ -1419,6 +1426,7 @@ impl Inner {
             total: chosen as u64,
             ..BackfillCounts::default()
         };
+        self.forget_waiting();
         self.wake.notify_all();
         Ok(json!({
             "started": chosen > 0,
@@ -1429,17 +1437,19 @@ impl Inner {
     }
 
     fn status(&self) -> Value {
-        // Read before any lock of `counts` is taken, as `backfill` does.
-        let would_send = self
-            .candidates(DEFAULT_DAYS)
-            .ok()
-            .map(|candidates| candidates.len());
         let (queued, backfill_left) = {
             let queue = lock(&self.queue);
             (
                 queue.live.len(),
                 queue.backfill.as_ref().map_or(0, VecDeque::len),
             )
+        };
+        // Read before any lock of `counts` is taken, as `backfill` does, and only when no run
+        // goes: a run's estimate is for what is left.
+        let would_send = if backfill_left > 0 {
+            None
+        } else {
+            self.waiting_prompts()
         };
         let (sent, refused, short) = {
             let journal = lock(&self.journal);
@@ -1708,6 +1718,25 @@ impl Inner {
         }
     }
 
+    /// How many history prompts a default backfill would send, counted again when the last count
+    /// is older than [`WAITING_FRESH`] or a backfill has started, stopped or finished since.
+    fn waiting_prompts(&self) -> Option<usize> {
+        let mut waiting = lock(&self.waiting);
+        if let Some((counted, n)) = *waiting
+            && counted.elapsed() < WAITING_FRESH
+        {
+            return Some(n);
+        }
+        let n = self.candidates(DEFAULT_DAYS).ok()?.len();
+        *waiting = Some((Instant::now(), n));
+        Some(n)
+    }
+
+    /// Drops the last count of the waiting prompts: a backfill changed what waits.
+    fn forget_waiting(&self) {
+        *lock(&self.waiting) = None;
+    }
+
     /// What the planner's calls used so far; nothing without a record of the spend.
     fn planner_used(&self) -> Used {
         self.spend.get().map(Spend::planner).unwrap_or_default()
@@ -1730,6 +1759,7 @@ impl Inner {
             self.learn_from(&counts.backfill);
         }
         counts.backfill.state = "stopped";
+        self.forget_waiting();
         counts.backfill.error = Some(reason.to_owned());
     }
 
@@ -1776,6 +1806,7 @@ impl Inner {
         if finished && counts.backfill.state == "running" {
             self.learn_from(&counts.backfill);
             counts.backfill.state = "done";
+            self.forget_waiting();
         }
     }
 

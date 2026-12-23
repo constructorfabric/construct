@@ -2103,6 +2103,68 @@ fn an_idle_status_estimates_the_backfill_before_it_starts() {
 }
 
 #[test]
+fn status_counts_the_waiting_prompts_once_for_the_polls_that_follow() {
+    let stand = Stand::new();
+    history(stand.data(), 5, 0);
+    let manage = stand.manager();
+    let first = manage.status()["backfill"]["estimate"]["prompts"].clone();
+    assert_eq!(first, 5);
+    // A prompt that comes in between two polls is not read again by the second one.
+    store(
+        stand.data(),
+        &[
+            turn(
+                "claude-code",
+                "later",
+                &ago(2, 0),
+                Role::User,
+                "a later prompt",
+            ),
+            turn("claude-code", "later", &ago(2, 1), Role::Assistant, "ok"),
+        ],
+    );
+    assert_eq!(manage.status()["backfill"]["estimate"]["prompts"], 5);
+    // The files do hold it: only the count is kept for the polls.
+    let dry: Value = serde_json::from_str(&manage.backfill(r#"{"dry_run":true}"#)).unwrap();
+    assert_eq!(dry["would_send"], 6, "the files hold the new prompt");
+}
+
+#[test]
+fn status_does_not_read_the_history_while_a_backfill_runs() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 4, 0);
+    *host.delay.lock().unwrap() = Duration::from_millis(300);
+    let manage = stand.manager();
+    let spend = Spend::default();
+    manage.set_spend(spend.clone());
+    scripted_model(&host, &spend, 1);
+    stand.link.set(host.connection());
+    manage.spawn();
+    let _ = manage.backfill("{}");
+    // A prompt that arrives now would change a fresh count; the estimate is for what is left.
+    store(
+        stand.data(),
+        &[
+            turn(
+                "claude-code",
+                "later",
+                &ago(2, 0),
+                Role::User,
+                "a later prompt",
+            ),
+            turn("claude-code", "later", &ago(2, 1), Role::Assistant, "ok"),
+        ],
+    );
+    let running = manage.status()["backfill"].clone();
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["estimate"]["prompts"], running["left"]);
+    wait_for("the backfill", || backfill_state(&manage) == "done");
+    // The backfill is over, so what waits is counted again, the later prompt included.
+    assert_eq!(manage.status()["backfill"]["estimate"]["prompts"], 1);
+}
+
+#[test]
 fn an_idle_status_has_no_estimate_when_no_history_prompt_waits() {
     let stand = Stand::new();
     let manage = stand.manager();
