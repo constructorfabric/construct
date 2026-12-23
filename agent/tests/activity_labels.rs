@@ -824,8 +824,9 @@ async fn a_labels_file_that_cannot_be_written_labels_nothing_and_counts_nothing(
     // A folder where the file goes: the save fails.
     rig.workspace.write("labels.json/x", "x").unwrap();
     let model = Arc::new(Fake::default());
-    let outcome = rig.labeller(model.clone()).pass(now()).await;
-    assert_eq!(outcome, Outcome::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
     assert_eq!(model.users().len(), 1);
 }
 
