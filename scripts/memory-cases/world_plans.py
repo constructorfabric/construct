@@ -48,7 +48,7 @@ THE PLAN (one JSON object for each sequence of messages; the format `memory-plan
     id          "s<seed>-<persona>-w<world>-<recipe>-<n>"
     recipe      what the plan tests: plain-<type>, short-form-<type>, ticket-id-project, request-<type>,
                 context-tracker-ticket, context-part, partial-name-project, passing-name-project,
-                passing-work-project, mixed, product_with_project_like_name,
+                passing-work-project, passing-other-side, mixed, product_with_project_like_name,
                 product_and_project, routine_work, one_off_task
     seed, world, persona, role
     tool        {name, text}: the tool and the kind of text the messages are written in
@@ -514,6 +514,22 @@ class Planner:
             used=[project["id"], product["id"]],
         )
 
+    # The other side of a meeting or a handoff that is not a team: a customer or one person, named in one
+    # short request. It is the control of the team shape: the planner must keep the kind the text gives.
+    def passing_other_side(self, entity):
+        label = self.label(entity["type"])
+        task = self.rng.choice([
+            f"asks for an agenda for a meeting with the {label}, in one short request",
+            f"asks for a handoff note for the {label}, in one short request",
+            f"asks for talking points for a call with the {label}, in one short request",
+        ])
+        mention = self._mention(entity, "plain", entity["value"], ["nothing more is said about it"])
+        step = self._step((task, [mention]))
+        return self._plan(
+            "passing-other-side", [step], [self._expect(entity, [])],
+            forbid=[{"type": "team", "value": entity["value"]}], used=[entity["id"]],
+        )
+
     def context_ticket(self, ticket):
         product = self.by_id[ticket["product"]]
         key = ticket["facts"]["tracker"]
@@ -637,6 +653,10 @@ class Planner:
                 plans.append(self.partial_name_project(pick(partial)))
             plans.append(self.passing_name_project(pick(self._pool("project")), self._beside(None)))
             plans.append(self.passing_work_project(pick(worked_projects), self._beside(None)))
+        # The other side of a meeting or a handoff that is not a team.
+        for kind in ("customer", "person"):
+            if self._pool(kind):
+                plans.append(self.passing_other_side(pick(self._pool(kind))))
         return plans
 
 

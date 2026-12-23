@@ -2732,5 +2732,117 @@
         }
       }
     ]
+  },
+  {
+    "name": "s1-designer-w0-passing-other-side-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review of Vlumskimsi Vlaltralgim's checkout mock-up, empty cart state: the illustration and the single CTA work well, but the helper copy is too long and the secondary link gets lost. Try shorter copy and bump the link contrast."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Vlumskimsi Vlaltralgim",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Vlumskimsi Vlaltralgim"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w1-passing-other-side-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Vinvloxrek Partners wants a call about the dashboard mock-up, so I need talking points. The empty state still feels too cramped, with the 16px padding around the chart and the grey text on white."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Vinvloxrek Partners",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Vinvloxrek Partners"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w1-passing-other-side-2",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a few talking points for my call with Pumkrolbo Nixskilkri?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Pumkrolbo Nixskilkri",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Pumkrolbo Nixskilkri"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w2-passing-other-side-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff note for Ranskaxson Group please, one short one: checklist of states, sizes and behaviour for the dev."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Ranskaxson Group",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Ranskaxson Group"
+      }
+    ]
   }
 ]

@@ -315,6 +315,18 @@ class PlanTest(unittest.TestCase):
             (link,) = plan["profile"]["links"]
             self.assertEqual(link["from"]["value"], by_type["project"]["surface"])
 
+    def test_the_other_side_of_a_meeting_is_not_a_team(self):
+        # A customer or one person named in a short request keeps its own kind; a team is forbidden.
+        plans = self.of("passing-other-side")
+        self.assertEqual({p["expect"][0]["type"] for p in plans}, {"customer", "person"})
+        for plan in plans:
+            (m,) = self.mentions(plan)
+            (expected,) = plan["expect"]
+            self.assertEqual(m["mode"], "plain")
+            self.assertEqual(m["surface"], expected["value"])
+            self.assertEqual(plan["forbid"], [{"type": "team", "value": expected["value"]}])
+            self.assertEqual(plan["profile"]["links"], [])
+
     def test_every_persona_has_the_artifacts_a_request_asks_for(self):
         for name, persona in wp.load_personas().items():
             self.assertGreaterEqual(len(persona["vocabulary"]["artifacts"]), 3, name)
