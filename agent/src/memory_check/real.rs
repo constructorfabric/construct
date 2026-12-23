@@ -278,7 +278,7 @@ impl Live {
             apply_claude_sign_in(&mut command, &claude_sign_in());
         }
         let child = command
-            .arg("run")
+            .arg("scratch-run")
             .env("HOME", root.join("home"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CONFIG_HOME", root.join("config"))

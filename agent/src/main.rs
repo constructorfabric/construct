@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         Some("backfill") => return backfill(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("memory-check") => return memory_check(),
         Some("run") => run_in_foreground(),
+        Some("scratch-run") => run_scratch(),
         #[cfg(target_os = "macos")]
         Some("memory-worker") => {
             construct_agent::vault::worker::initialize().and_then(|()| run_in_foreground())
@@ -80,6 +81,41 @@ fn run_in_foreground() -> std::io::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn run_in_foreground() -> std::io::Result<()> {
+    run()
+}
+
+/// Run the throwaway agent of the memory check. Its files are under a folder the check made for it,
+/// and it holds nothing of the person's, so on a Mac it runs without the encrypted volume. It
+/// refuses any other data folder, so it cannot open the person's profile unprotected.
+fn run_scratch() -> std::io::Result<()> {
+    let own = construct_agent::ipc::absolute_env_path("XDG_DATA_HOME")
+        .and_then(|data| {
+            data.parent()?
+                .file_name()?
+                .to_str()
+                .map(|name| name.starts_with("cb-mc-"))
+        })
+        .unwrap_or(false);
+    if !own {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "scratch-run is for the memory check's own folder only",
+        ));
+    }
+    run_on_agent_thread()
+}
+
+#[cfg(target_os = "macos")]
+fn run_on_agent_thread() -> std::io::Result<()> {
+    let worker = std::thread::Builder::new().stack_size(8 << 20).spawn(run)?;
+    construct_agent::mac_signals::run_main_loop_until(|| worker.is_finished());
+    worker
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("the agent stopped unexpectedly")))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_on_agent_thread() -> std::io::Result<()> {
     run()
 }
 
