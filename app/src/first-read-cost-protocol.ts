@@ -1,4 +1,4 @@
-import { isCount, isRecord, parseLine, replyError } from './agent-json';
+import { isCount, isRecord, parseLine } from './agent-json';
 
 /**
  * What the first read of the history costs, as the agent counts it: numbers only, never the text
@@ -34,65 +34,53 @@ export interface FirstReadCostApi {
 
 export const FIRST_READ_COST_CHANNEL = 'first-read-cost:get';
 
-/** The agent's `status`, and the same read of the history with nothing sent. */
+/** The agent's `status`: it holds the used totals of a run, and the estimate while none goes. */
 export const statusLine = 'status';
-export const estimateLine = `backfill ${JSON.stringify({ dry_run: true })}`;
 
-/** The `backfill` of the status; `null` when the agent has no such part or no run has begun. */
-export function parseUsed(line: string): FirstReadCost | null {
+/** The `backfill` of the status; `null` when the agent has none, or has no estimate yet. */
+export function parseCost(line: string): FirstReadCost | null {
   const reply = parseLine(line);
   const backfill = isRecord(reply.facts) ? reply.facts.backfill : undefined;
   if (!isRecord(backfill)) {
     return null;
   }
-  const { state, used } = backfill;
-  if (state !== 'running' && state !== 'done' && state !== 'stopped') {
+  const { state, used, estimate } = backfill;
+  if (state === 'running' || state === 'done' || state === 'stopped') {
+    if (
+      !isRecord(used) ||
+      !isCount(used.in) ||
+      !isCount(used.out) ||
+      !isCount(used.usd) ||
+      !isCount(used.unpriced_calls)
+    ) {
+      throw new Error('the agent reply has a backfill with usage that is not numbers');
+    }
+    return {
+      kind: 'used',
+      phase: state,
+      tokensIn: used.in,
+      tokensOut: used.out,
+      // A call without a price leaves the total of the prices short, so none is shown.
+      usd: used.unpriced_calls === 0 ? used.usd : null,
+    };
+  }
+  if (!isRecord(estimate)) {
     return null;
   }
   if (
-    !isRecord(used) ||
-    !isCount(used.in) ||
-    !isCount(used.out) ||
-    !isCount(used.usd) ||
-    !isCount(used.unpriced_calls)
-  ) {
-    throw new Error('the agent reply has a backfill with usage that is not numbers');
-  }
-  return {
-    kind: 'used',
-    phase: state,
-    tokensIn: used.in,
-    tokensOut: used.out,
-    // A call without a price leaves the total of the prices short, so none is shown.
-    usd: used.unpriced_calls === 0 ? used.usd : null,
-  };
-}
-
-/** The reply of `backfill` with `dry_run`: the estimate, or that nothing is left to read. */
-export function parseEstimate(line: string): FirstReadCost {
-  const reply = parseLine(line);
-  const error = replyError(reply);
-  if (error !== null) {
-    throw new Error(error);
-  }
-  const { would_send: wouldSend, estimate } = reply;
-  if (!isCount(wouldSend)) {
-    throw new Error('the agent reply is not an estimate');
-  }
-  if (wouldSend === 0) {
-    return { kind: 'nothing' };
-  }
-  if (
-    !isRecord(estimate) ||
     estimate.estimate !== true ||
+    !isCount(estimate.prompts) ||
     !isCount(estimate.in) ||
     !isCount(estimate.out)
   ) {
-    throw new Error('the agent reply has no estimate');
+    throw new Error('the agent reply has an estimate that is not marked or not numbers');
+  }
+  if (estimate.prompts === 0) {
+    return { kind: 'nothing' };
   }
   return {
     kind: 'estimate',
-    prompts: wouldSend,
+    prompts: estimate.prompts,
     tokensIn: estimate.in,
     tokensOut: estimate.out,
     usd: isCount(estimate.usd) ? estimate.usd : null,

@@ -12,6 +12,23 @@ interface Read {
   readonly wouldSend: number;
 }
 
+/** An idle manager: the estimate for the prompts a backfill would send. */
+function idle(prompts: number): Record<string, unknown> {
+  return {
+    state: 'idle',
+    left: 0,
+    used: { calls: 0, in: 0, out: 0, usd: 0, unpriced_calls: 0 },
+    estimate: {
+      estimate: true,
+      basis: 'default',
+      prompts,
+      in: prompts * 24_000,
+      out: prompts * 450,
+      usd: Math.round(prompts * 0.06 * 100) / 100,
+    },
+  };
+}
+
 function reply(read: Read, started: { value: boolean }, line: string): string {
   if (line === 'settings-get') {
     return settingsReply(false, { supported: true, on: false }, false, {
@@ -29,22 +46,8 @@ function reply(read: Read, started: { value: boolean }, line: string): string {
     const state = started.value ? 'reading_and_building' : 'idle';
     return JSON.stringify({ state, sessions: 0, text_bytes: 0, sent: 0, received: 0 });
   }
-  if (line.startsWith('backfill')) {
-    return JSON.stringify({
-      dry_run: true,
-      would_send: read.wouldSend,
-      estimate: {
-        estimate: true,
-        basis: 'default',
-        prompts: read.wouldSend,
-        in: read.wouldSend * 24_000,
-        out: read.wouldSend * 450,
-        usd: Math.round(read.wouldSend * 0.06 * 100) / 100,
-      },
-    });
-  }
   return runningReply({
-    ...(read.backfill === undefined ? {} : { facts: { backfill: read.backfill } }),
+    facts: { backfill: read.backfill ?? idle(read.wouldSend) },
   });
 }
 
