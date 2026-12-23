@@ -38,6 +38,7 @@ import {
   callAgent,
   failureText,
   settingsLimits,
+  settingsReadLimits,
   streamAgent,
 } from './agent-socket';
 import type { CallLimits, StreamLimits, Where } from './agent-socket';
@@ -51,7 +52,7 @@ const invalidInput = 'the window sent settings in a form the app does not accept
 
 async function settingsCall(where: Where, line: string): Promise<SettingsResult> {
   try {
-    return parseSettingsReply(await callAgent(where.env, where.platform, line, settingsLimits));
+    return parseSettingsReply(await callAgent(where.env, where.platform, line, settingsReadLimits));
   } catch (error) {
     return { ok: false, error: failureText(error) };
   }

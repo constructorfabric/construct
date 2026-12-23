@@ -65,7 +65,41 @@ const collectionOut = {
   sources: ['claude_code', 'codex', 'chatgpt', 'claude_app', 'screen'],
 };
 
+// The reply of an agent that has seen `count` applications and `count` websites, as the agent
+// writes them: one entry each, in the agent's names.
+function settingsSeen(count: number): string {
+  const apps = Array.from(
+    { length: count },
+    (_, n) =>
+      `{"bundle_id":"com.example.application${n}","name":"Application ${n}","on":true,"chats":[]}`,
+  );
+  const hosts = Array.from(
+    { length: count },
+    (_, n) => `{"host":"site${n}.example.com","on":true,"chats":[]}`,
+  );
+  return `{"reads":{"apps":[${apps.join(',')}],"hosts":[${hosts.join(',')}]},${saved.slice(1)}`;
+}
+
 describe('the settings handlers', () => {
+  it.each([53, 1000])(
+    'get opens with the %i websites and applications the agent has seen',
+    async (count) => {
+      const reply = settingsSeen(count);
+      expect(reply.length).toBeGreaterThan(count === 53 ? 4096 : 100_000);
+      await withFakeAgent(
+        () => reply,
+        async (handlers) => {
+          const result = await handlers.get();
+          expect(result.ok).toBe(true);
+          if (result.ok) {
+            expect(result.reads.apps).toHaveLength(count);
+            expect(result.reads.hosts).toHaveLength(count);
+          }
+        },
+      );
+    },
+  );
+
   it('get asks settings-get and gives the settings, without any key', async () => {
     await withFakeAgent(
       () => saved,

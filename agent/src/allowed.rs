@@ -361,7 +361,12 @@ impl Allowed {
     #[must_use]
     pub fn answer(&self, seen: &Seen, names: impl Fn(&str) -> Option<String>) -> Value {
         let mut apps = self.apps.clone();
+        // What was only seen is shown up to the same count as the lists, so the answer stays
+        // bounded however many applications and sites the screen has shown.
         for (id, name) in &seen.apps {
+            if apps.len() >= MAX_ENTRIES {
+                break;
+            }
             if !apps.iter().any(|e| e.id.eq_ignore_ascii_case(id)) {
                 apps.push(Entry {
                     id: id.clone(),
@@ -377,6 +382,9 @@ impl Allowed {
         }
         let mut hosts = self.hosts.clone();
         for host in &seen.hosts {
+            if hosts.len() >= MAX_ENTRIES {
+                break;
+            }
             if !hosts.iter().any(|e| e.id == *host) {
                 hosts.push(Entry {
                     id: host.clone(),
@@ -980,6 +988,27 @@ mod tests {
         assert_eq!(on("hosts", "host", "d.example"), Some(true));
         assert_eq!(on("hosts", "host", "b.example"), Some(false));
         assert_eq!(answer["apps"].as_array().unwrap().len(), 4);
+    }
+
+    /// The app reads a `settings-get` answer of at most 1 MiB (`settingsReadLimits`).
+    #[test]
+    fn the_answer_stays_inside_what_the_app_reads_however_much_was_seen() {
+        let allowed = lists(LISTS);
+        let seen = Seen {
+            apps: (0..5000)
+                .map(|n| {
+                    (
+                        format!("com.example.application{n}"),
+                        format!("Application {n}"),
+                    )
+                })
+                .collect(),
+            hosts: (0..5000).map(|n| format!("site{n}.example.com")).collect(),
+        };
+        let answer = allowed.answer(&seen, |_| None);
+        assert_eq!(answer["apps"].as_array().unwrap().len(), MAX_ENTRIES);
+        assert_eq!(answer["hosts"].as_array().unwrap().len(), MAX_ENTRIES);
+        assert!(answer.to_string().len() < 1024 * 1024);
     }
 
     #[test]
