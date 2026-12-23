@@ -39,6 +39,14 @@
           "name": "Finish the practice test by Thursday",
           "summary": "It includes the balzhirpem course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Finish the practice test by Thursday"
+        },
+        "owner": "Finish the practice test by Thursday"
       }
     ]
   },
@@ -216,6 +224,14 @@
           "name": "Revise for the midterm quiz by Tuesday",
           "summary": "It includes the dokkrerbin course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Revise for the midterm quiz by Tuesday"
+        },
+        "owner": "Revise for the midterm quiz by Tuesday"
       }
     ]
   },
@@ -470,6 +486,14 @@
           "name": "Pass the practice test by Wednesday",
           "summary": "It includes the dukskekre course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Pass the practice test by Wednesday"
+        },
+        "owner": "Pass the practice test by Wednesday"
       }
     ]
   },
@@ -661,6 +685,14 @@
           "name": "Pass the practice test by Thursday",
           "summary": "It includes the drimdrilfek course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Pass the practice test by Thursday"
+        },
+        "owner": "Pass the practice test by Thursday"
       }
     ]
   },
@@ -1148,6 +1180,14 @@
           "name": "Revise for the lab report by Wednesday",
           "summary": "It includes the nakzhanru course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Revise for the lab report by Wednesday"
+        },
+        "owner": "Revise for the lab report by Wednesday"
       }
     ]
   },
@@ -1758,6 +1798,14 @@
           "name": "Pass the final exam by Thursday",
           "summary": "It includes the lalkrixbi course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Pass the final exam by Thursday"
+        },
+        "owner": "Pass the final exam by Thursday"
       }
     ]
   },
@@ -2077,6 +2125,14 @@
           "name": "Finish the practice test by Wednesday",
           "summary": "It includes the tontrolder course."
         }
+      },
+      {
+        "property": "commitment",
+        "value": {
+          "kind": "action",
+          "text": "Finish the practice test by Wednesday"
+        },
+        "owner": "Finish the practice test by Wednesday"
       }
     ]
   },

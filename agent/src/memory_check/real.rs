@@ -444,12 +444,14 @@ pub fn links_text(root: &Path, fact_id: &str) -> String {
 }
 
 /// Adds the facts of a starting profile to the memory of the scratch agent whose files are
-/// under `root`, in order; a link of a fact points to one added before it.
+/// under `root`, in order; a link of a fact points to one added before it, and a fact with an
+/// `owner` goes under the earlier fact of that name.
 ///
 /// # Errors
 /// A fixed text with the status the host answered, never a fact.
 pub fn add_facts(root: &Path, facts: &[Fact]) -> Result<(), String> {
     let mut ids: Vec<String> = Vec::with_capacity(facts.len());
+    let mut named: Vec<(String, String)> = Vec::new();
     for fact in facts {
         let links = fact
             .links
@@ -462,18 +464,50 @@ pub fn add_facts(root: &Path, facts: &[Fact]) -> Result<(), String> {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        ids.push(add_fact(root, fact, &links)?);
+        let owner = match &fact.owner {
+            None => None,
+            Some(name) => Some(
+                named
+                    .iter()
+                    .find(|(held, _)| held == name)
+                    .map(|(_, id)| id.clone())
+                    .ok_or("a fact of the starting profile names an owner that is not before it")?,
+            ),
+        };
+        let id = add_fact(root, fact, &links, owner.as_deref())?;
+        if let Some(name) = fact.value["name"].as_str() {
+            named.push((name.to_owned(), id.clone()));
+        }
+        ids.push(id);
     }
     Ok(())
 }
 
-/// Adds `fact` with `links` (`{kind, to}`, `to` the id of a fact held already) to the memory of
-/// the scratch agent whose files are under `root`, as an administrator does through the host's
-/// own port and token. Nothing is sent to a model. Gives the id of the new fact.
+/// The body of the administrator's add: the fact, with its links and its owner when it has them.
+fn fact_body(fact: &Fact, links: &[Value], owner: Option<&str>) -> Value {
+    let mut body = json!({ "property": fact.property, "value": fact.value });
+    if !links.is_empty() {
+        body["links"] = Value::Array(links.to_vec());
+    }
+    if let Some(owner) = owner {
+        body["owner"] = json!(owner);
+    }
+    body
+}
+
+/// Adds `fact` with `links` (`{kind, to}`, `to` the id of a fact held already) and under the
+/// stored fact `owner`, when it has one, to the memory of the scratch agent whose files are under
+/// `root`, as an administrator does through the host's own port and token. Nothing is sent to a
+/// model. Gives the id of the new fact.
 ///
 /// # Errors
 /// A fixed text with the status the host answered, never the fact.
-fn add_fact(root: &Path, fact: &Fact, links: &[Value]) -> Result<String, String> {
+fn add_fact(
+    root: &Path,
+    fact: &Fact,
+    links: &[Value],
+    owner: Option<&str>,
+) -> Result<String, String> {
     let connection: Value = std::fs::read_to_string(root.join("run/construct/connection.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -487,10 +521,7 @@ fn add_fact(root: &Path, fact: &Fact, links: &[Value]) -> Result<String, String>
         .http_status_as_error(false)
         .build()
         .into();
-    let mut body = json!({ "property": fact.property, "value": fact.value });
-    if !links.is_empty() {
-        body["links"] = Value::Array(links.to_vec());
-    }
+    let body = fact_body(fact, links, owner);
     let mut response = agent
         .post(&format!(
             "http://127.0.0.1:{}/construct/v1/admin/subjects/{subject}/facts",
@@ -684,6 +715,39 @@ mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn the_add_body_carries_the_owner_with_or_without_links() {
+        let facts: Vec<Fact> = serde_json::from_value(json!([
+            { "property": "commitment", "value": { "kind": "action", "text": "x" }, "owner": "Plan" }
+        ]))
+        .unwrap();
+        let body = fact_body(&facts[0], &[], Some("owner-id"));
+        assert_eq!(body["owner"], "owner-id");
+        assert!(body.get("links").is_none());
+        let linked = fact_body(
+            &facts[0],
+            &[json!({ "kind": "belongs_to", "to": "t" })],
+            Some("owner-id"),
+        );
+        assert_eq!(linked["owner"], "owner-id");
+        assert_eq!(linked["links"][0]["to"], "t");
+        assert!(fact_body(&facts[0], &[], None).get("owner").is_none());
+    }
+
+    #[test]
+    fn a_fact_names_its_owner_and_the_owner_must_come_first() {
+        let facts: Vec<Fact> = serde_json::from_value(json!([
+            { "property": "commitment", "value": { "kind": "action", "text": "x" }, "owner": "Plan" },
+            { "property": "activity", "value": { "name": "Plan" } }
+        ]))
+        .unwrap();
+        assert_eq!(facts[0].owner.as_deref(), Some("Plan"));
+        assert_eq!(facts[1].owner, None);
+
+        let refused = add_facts(Path::new("/nonexistent"), &facts).unwrap_err();
+        assert!(refused.contains("owner that is not before it"), "{refused}");
+    }
 
     fn os(s: &str) -> OsString {
         s.into()

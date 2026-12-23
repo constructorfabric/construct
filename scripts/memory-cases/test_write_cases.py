@@ -408,7 +408,7 @@ class StartingProfile(unittest.TestCase):
         plan = next(p for p in plans_of() if p["recipe"].startswith("plain-"))
         self.assertNotIn("profile", wc.to_case(plan, [["text"]]))
 
-    def test_a_commitment_is_seeded_as_an_activity_with_the_link_in_its_summary(self):
+    def test_a_commitment_is_seeded_under_an_activity_that_holds_the_link_in_its_summary(self):
         facts = wc.profile_facts(
             [{"type": "commitment", "value": "Finish the test by Friday"}],
             [{"from": {"kind": "part", "value": "maths course"}, "to": {"type": "commitment", "value": "Finish the test by Friday"}}],
@@ -416,6 +416,9 @@ class StartingProfile(unittest.TestCase):
         self.assertEqual(facts[0]["property"], "activity")
         self.assertEqual(facts[0]["value"]["name"], "Finish the test by Friday")
         self.assertIn("maths course", facts[0]["value"]["summary"])
+        self.assertEqual(facts[1]["property"], "commitment")
+        self.assertEqual(facts[1]["value"]["text"], "Finish the test by Friday")
+        self.assertEqual(facts[1]["owner"], facts[0]["value"]["name"])
 
     def test_the_committed_cases_of_the_implied_ways_have_a_profile_and_no_other_does(self):
         directory = Path(__file__).resolve().parents[2] / "agent/tests/eval/generated"

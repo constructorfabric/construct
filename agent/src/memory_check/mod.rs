@@ -47,6 +47,10 @@ pub struct Fact {
     /// Links from this fact to facts added before it.
     #[serde(default)]
     pub links: Vec<FactLink>,
+    /// The name of an earlier fact of the same profile that owns this one, for a node another
+    /// node owns, such as a commitment under its activity or project.
+    #[serde(default)]
+    pub owner: Option<String>,
 }
 
 /// A link from a fact of the starting profile to an earlier fact of it.
