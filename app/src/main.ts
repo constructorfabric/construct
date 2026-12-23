@@ -552,7 +552,6 @@ function startApp(): void {
   });
 
   void app.whenReady().then(async () => {
-    app.setAboutPanelOptions({ applicationName: t('App.Name') });
     // Touch ID passkeys, and the system's with Apple's browser entitlement, as far as the signature of this
     // build allows; first, so that the sessions of the pages made later have the chooser (native-passkeys.ts).
     void startNativePasskeys({ window: () => mainWindow });

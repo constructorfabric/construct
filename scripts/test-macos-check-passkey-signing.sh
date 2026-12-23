@@ -132,6 +132,14 @@ app() {
   done
   sign "$dir/Contents/Resources/construct-agent" ''
   sign "$dir/Contents/Frameworks/Helper.app" "${3:-}"
+  # The memory helper, which has the app's bundle name, when $MEMORY_ENTITLEMENTS gives it a signature to check.
+  if [ -n "${MEMORY_ENTITLEMENTS:-}" ]; then
+    local memory="$dir/Contents/Resources/Construct.app"
+    mkdir -p "$memory/Contents/MacOS"
+    cp /bin/echo "$memory/Contents/MacOS/Construct"
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Construct</string><key>CFBundleIdentifier</key><string>cf.construct.memory</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' >"$memory/Contents/Info.plist"
+    sign "$memory" "$MEMORY_ENTITLEMENTS"
+  fi
   if [ "$1" != none ]; then cp "$1" "$dir/Contents/embedded.provisionprofile"; fi
   sign "$dir" "$2"
   echo "$dir"
@@ -222,6 +230,9 @@ check 'the switch is off and the signature has the entitlement' fails \
 # --- the other programs of the app
 check 'a helper that carries the keychain group' fails \
   "$(app "$base/good.provisionprofile" "$good_entitlements" "$good_entitlements")" 'only the main program does'
+check 'the memory helper carries the keychain group' fails \
+  "$(MEMORY_ENTITLEMENTS="$good_entitlements" app "$base/good.provisionprofile" "$good_entitlements")" \
+  'Construct.app carries the entitlements of the team'
 
 # --- the native module of the system's passkeys, which the browser entitlement is for
 check 'the module is in the app, universal and signed by the team' passes \

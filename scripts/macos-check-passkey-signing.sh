@@ -137,7 +137,7 @@ if [ "$browser" = true ]; then
 fi
 
 # --- no other program carries them: a helper or the agent that did would hold the keychain group too
-others=("$app/Contents/Resources/construct-agent" "$module")
+others=("$app/Contents/Resources/construct-agent" "$module" "$app/Contents/Resources/Construct.app")
 while IFS= read -r helper; do
   others+=("$helper")
 done < <(find "$app/Contents/Frameworks" -maxdepth 1 -name '*.app' 2>/dev/null)

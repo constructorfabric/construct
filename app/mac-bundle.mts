@@ -18,6 +18,11 @@ export const appDisplayName = 'Construct';
 /** The name of the app's bundle, which the packager makes from `appDisplayName`. */
 export const appBundleName = `${appDisplayName}.app`;
 
+/** Whether the file is the memory helper, which has the app's bundle name and is told apart by its place in it. */
+export function isMemoryHelper(file: string): boolean {
+  return file.endsWith(`/Contents/Resources/${appBundleName}`);
+}
+
 /** The name of the app's main program in `Contents/MacOS`, which the packager takes from `executableName`. */
 export const appExecutableName = 'construct-browser';
 

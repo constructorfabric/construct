@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { MakerDeb } from '@electron-forge/maker-deb';
 import plist from 'plist';
 import { describe, expect, it } from 'vitest';
 import config from '../forge.config.mjs';
@@ -94,6 +95,28 @@ describe('what macOS needs from the app', () => {
       productName: string;
     };
     expect(packageJson.productName).toBe('Construct Browser');
+  });
+
+  it('says the same name everywhere the person sees it, and the agent knows its own windows by it', async () => {
+    const source = (...file: string[]) => readFileSync(join(appDir, ...file), 'utf8');
+    const en = JSON.parse(source('src', 'en.json')) as Record<string, string>;
+    expect(en['App.Name']).toBe(appDisplayName);
+    expect(source('index.html')).toContain(`<title>${appDisplayName}</title>`);
+    const main = source('src', 'main.ts');
+    expect(main).toContain("appName: t('App.Name')");
+    expect(main).toContain(`message: 'Move ${appDisplayName} to the Applications folder?'`);
+    // The agent skips the text it read in its own app: macOS calls that application by the bundle's name.
+    expect(
+      /const OWN_APPLICATION: &str = "([^"]+)";/.exec(
+        source('..', 'agent', 'src', 'suggest', 'mod.rs'),
+      )?.[1],
+    ).toBe(appDisplayName);
+    const deb = config.makers?.find((maker) => 'name' in maker && maker.name === 'deb') as MakerDeb;
+    await deb.prepareConfig('x64');
+    expect(deb.config.options).toMatchObject({
+      productName: appDisplayName,
+      genericName: appDisplayName,
+    });
   });
 
   it.skipIf(packagedInfoPlists().length === 0)('names a packaged bundle Construct', () => {

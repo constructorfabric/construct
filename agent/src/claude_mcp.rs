@@ -64,6 +64,21 @@ pub fn starts(answer: &str, exe: &str) -> bool {
         .any(|line| line.trim().strip_prefix("Command:").map(str::trim) == Some(exe))
 }
 
+/// Where the agent is in the app, and where it was while the app was `Construct Browser.app`.
+const AGENT_OF_APP: &str = "/Construct.app/Contents/Resources/construct-agent";
+const AGENT_BEFORE_RENAME: &str = "/Construct Browser.app/Contents/Resources/construct-agent";
+
+/// Whether `exe` is the agent of an installed app, one that may take over from the old name.
+pub(crate) fn is_agent_of_app(exe: &str) -> bool {
+    exe.ends_with(AGENT_OF_APP)
+}
+
+/// Whether a server's `command` is the agent of the app under its old name, which is gone, and
+/// `exe` the agent that took its place. A program that is still there is left as it is.
+pub(crate) fn left_by_the_rename(command: &str, exe: &str) -> bool {
+    is_agent_of_app(exe) && command.ends_with(AGENT_BEFORE_RENAME) && !Path::new(command).exists()
+}
+
 /// The arguments of `claude mcp add` that make `exe` the `construct` server of every folder.
 #[must_use]
 pub fn add_args(exe: &str) -> Vec<&str> {
@@ -154,6 +169,36 @@ impl ClaudeMemory {
         self.state_with(&claude)
     }
 
+    /// Connects again when the `construct` server of every folder still starts the agent of the
+    /// app under its old name.
+    pub fn repoint(&self) {
+        if !is_agent_of_app(&self.exe) {
+            return;
+        }
+        let Some(claude) = self.claude() else {
+            return;
+        };
+        let Some(done) = claude_code::run(
+            &self.search,
+            &claude,
+            &["mcp", "get", SERVER_NAME],
+            CALL_LIMIT,
+        ) else {
+            return;
+        };
+        let mut lines = done.out.lines().map(str::trim);
+        let of_every_folder = lines
+            .clone()
+            .any(|line| line.starts_with("Scope: User config"));
+        let command = lines.find_map(|line| line.strip_prefix("Command:"));
+        if done.success
+            && of_every_folder
+            && command.is_some_and(|c| left_by_the_rename(c.trim(), &self.exe))
+        {
+            let _ = self.connect();
+        }
+    }
+
     /// The answer to `claude-memory-disconnect`.
     #[must_use]
     pub fn disconnect(&self) -> String {
@@ -221,6 +266,41 @@ To remove this server, run: claude mcp remove construct -s user\n";
         assert!(!starts(GET_ANSWER, "/Apps/Construct"));
         assert!(!starts(GET_ANSWER, "/Apps/Construct Browser.app/agent-old"));
         assert!(!starts("No MCP server named \"construct\".", AGENT));
+    }
+
+    #[test]
+    fn a_server_of_the_old_app_is_repointed_only_when_that_program_is_gone() {
+        let dir = scratch("mcp-renamed");
+        let search = fake_claude(&dir);
+        // `get` of the real one names the scope, which the stub leaves out.
+        let claude = dir.join("claude");
+        let script = fs::read_to_string(&claude).unwrap();
+        fs::write(
+            &claude,
+            script.replace(
+                "echo 'construct:'; ",
+                "echo 'construct:'; echo '  Scope: User config'; ",
+            ),
+        )
+        .unwrap();
+        let old = dir.join("Construct Browser.app/Contents/Resources/construct-agent");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "").unwrap();
+        let new = dir.join("Construct.app/Contents/Resources/construct-agent");
+        let before = ClaudeMemory::new(search.clone(), old.to_str().unwrap().into());
+        let after = ClaudeMemory::new(search.clone(), new.to_str().unwrap().into());
+        assert_eq!(state(&before.connect()), "connected");
+
+        after.repoint();
+        assert_eq!(state(&before.get()), "connected");
+        fs::remove_file(&old).unwrap();
+        // An agent that is not in the app, such as a developer's build, takes nothing over.
+        let other = ClaudeMemory::new(search, AGENT.into());
+        other.repoint();
+        assert_eq!(state(&before.get()), "connected");
+        after.repoint();
+        assert_eq!(state(&after.get()), "connected");
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// The state a command answered.

@@ -16,6 +16,7 @@ import {
   appIdentifier,
   appRequirement,
   entitlementsFile,
+  isMemoryHelper,
   macInfoPlist,
 } from './mac-bundle.mjs';
 import {
@@ -78,8 +79,7 @@ const developerIdSign: OsxSignOptions = {
 // only (Accessibility and Automation for the agent, the keychain entry "Construct Browser Safe Storage" for the
 // app). A Developer ID signature needs none, as its requirement names the team.
 const fixedRequirement = (file: string) => {
-  // The memory helper has the same bundle name as the app, so it is told apart by its place in the app.
-  if (file.endsWith(path.join('Contents', 'Resources', 'Construct.app'))) {
+  if (isMemoryHelper(file)) {
     return {
       requirements: '=designated => identifier "cf.construct.memory"',
       additionalArguments: ['--identifier', 'cf.construct.memory'],
@@ -133,7 +133,8 @@ const config: ForgeConfig = {
     // The name the person sees. `productName` in package.json stays "Construct Browser": Electron keeps the app's
     // data folder and its keychain entry "Construct Browser Safe Storage" under it, so renaming it would lose both.
     name: appDisplayName,
-    // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
+    // The name of the program in the package, which installs, scripts and /usr/bin/construct-browser go by.
+    // Without it the packager names the program after `name`.
     executableName: appExecutableName,
     // Only macOS reads these keys; the other systems ignore them.
     extendInfo: macInfoPlist,

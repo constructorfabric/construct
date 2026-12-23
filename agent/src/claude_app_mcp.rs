@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::claude_mcp::{State, outcome_name, reply};
+use crate::claude_mcp::{State, left_by_the_rename, outcome_name, reply};
 use crate::host::write_private;
 use crate::mcp::SERVER_NAME;
 
@@ -148,6 +148,29 @@ impl ClaudeAppMemory {
         self.state()
     }
 
+    /// Points the `construct` server at this agent when it still starts the one of the app under
+    /// its old name. Only the command changes.
+    pub fn repoint(&self) {
+        let Ok(mut config) = self.read() else {
+            return;
+        };
+        let Some(command) = config
+            .get_mut(SERVERS)
+            .and_then(|servers| servers.get_mut(SERVER_NAME))
+            .and_then(|server| server.get_mut("command"))
+        else {
+            return;
+        };
+        if command
+            .as_str()
+            .is_some_and(|old| left_by_the_rename(old, &self.exe))
+        {
+            *command = Value::String(self.exe.clone());
+            let written = self.write(&config).map(|()| State::Connected);
+            eprintln!("claude app memory: repoint: {}", outcome_name(written));
+        }
+    }
+
     /// The answer to `claude-app-memory-disconnect`.
     #[must_use]
     pub fn disconnect(&self) -> String {
@@ -188,6 +211,22 @@ mod tests {
     /// The entry a connect writes.
     fn ours() -> Value {
         json!({ "command": AGENT, "args": ["mcp"], "env": { crate::ipc::RUNTIME_VAR: RUNTIME } })
+    }
+
+    #[test]
+    fn only_the_command_of_the_old_app_s_server_is_repointed() {
+        let new = "/Apps/Construct.app/Contents/Resources/construct-agent";
+        let mut config = app_config();
+        config[SERVERS][SERVER_NAME] = json!({
+            "command": "/nonexistent/Construct Browser.app/Contents/Resources/construct-agent",
+            "args": ["mcp"],
+            "env": { "A": "b" }
+        });
+        let (dir, _) = app_with(Some(&config));
+        ClaudeAppMemory::new(dir.clone(), new.into(), None).repoint();
+        config[SERVERS][SERVER_NAME]["command"] = json!(new);
+        assert_eq!(on_disk(&dir), config);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// What the app keeps in the file besides the servers, and a server of the person's own.

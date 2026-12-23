@@ -26,7 +26,6 @@ old_app_name='Construct Browser'
 app_identifier='cf.construct.browser'
 agent_identifier='cf.construct.agent'
 apps_dir=/Applications
-dest="$apps_dir/$app_name.app"
 agent_path='Contents/Resources/construct-agent'
 default_repo='constructorfabric/construct'
 
@@ -158,6 +157,42 @@ stop_app() {
   die 'the old agent did not stop'
 }
 
+# The name the app has on the volume $1: a disk image made before the rename holds the old one.
+name_on_image() {
+  if [ ! -d "$1/$app_name.app" ] && [ -d "$1/$old_app_name.app" ]; then
+    printf '%s\n' "$old_app_name"
+  else
+    printf '%s\n' "$app_name"
+  fi
+}
+
+# The name that an install of the app named $1 replaces besides its own.
+other_name() {
+  if [ "$1" = "$app_name" ]; then printf '%s\n' "$old_app_name"; else printf '%s\n' "$app_name"; fi
+}
+
+# The process id of the agent that runs before the install: of the app at $1, else of the app at $2.
+running_agent() {
+  local pid
+  pid=$(agent_pid "$1")
+  [ -n "$pid" ] || pid=$(agent_pid "$2")
+  printf '%s\n' "$pid"
+}
+
+# Stops both apps, puts the staged app $1 in place as $2 and takes away the app $3, which holds the other name.
+# What is taken away goes into the folder $4. The previous app comes back when the new one cannot be put in place.
+replace_app() {
+  local staged=$1 dest=$2 other=$3 keep=$4
+  stop_app "$other"
+  stop_app "$dest"
+  if [ -e "$dest" ]; then mv "$dest" "$keep/previous.app"; fi
+  if ! mv "$staged" "$dest"; then
+    [ ! -e "$keep/previous.app" ] || mv "$keep/previous.app" "$dest"
+    die "cannot put the new app in place; the previous one is back"
+  fi
+  if [ -e "$other" ]; then mv "$other" "$keep/other.app"; fi
+}
+
 main() {
   local tag='' force=0 open_app=1 dmg='' repo="${CONSTRUCT_REPO:-$default_repo}"
   while [ $# -gt 0 ]; do
@@ -222,14 +257,13 @@ main() {
   local opened
   opened=$(hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$dmg" 2>&1 >/dev/null) \
     || die "cannot open $dmg: $opened"
-  local name=$app_name other_name=$old_app_name
-  if [ ! -d "$mounted/$app_name.app" ] && [ -d "$mounted/$old_app_name.app" ]; then
-    name=$old_app_name other_name=$app_name
-  fi
+  local name
+  name=$(name_on_image "$mounted")
   local source="$mounted/$name.app"
   [ -d "$source" ] || die "$tag holds no $app_name.app"
-  dest="$apps_dir/$name.app"
-  local other="$apps_dir/$other_name.app"
+  local dest="$apps_dir/$name.app"
+  local other
+  other="$apps_dir/$(other_name "$name").app"
 
   # The new app is made whole beside the old one, and replaces it only when it checks out.
   stage=$(mktemp -d "$apps_dir/.construct-install.XXXXXX")
@@ -253,19 +287,15 @@ main() {
   same_program "$source/$agent_path" "$staged_agent" || die 'the agent in the new app is not the one on the disk image'
 
   local old_pid
-  old_pid=$(agent_pid "$dest")
-  [ -n "$old_pid" ] || old_pid=$(agent_pid "$other")
+  old_pid=$(running_agent "$dest" "$other")
   say "Stopping $name${old_pid:+ (agent $old_pid)}"
-  stop_app "$other"
-  stop_app "$dest"
-
-  if [ -e "$dest" ]; then mv "$dest" "$stage/previous.app"; fi
-  if ! mv "$staged" "$dest"; then
-    [ ! -e "$stage/previous.app" ] || mv "$stage/previous.app" "$dest"
-    die "cannot put the new app in place; the previous one is back"
-  fi
-  if [ -e "$other" ]; then mv "$other" "$stage/other.app"; fi
+  local renamed=0
+  if [ "$name" = "$app_name" ] && [ -d "$other" ]; then renamed=1; fi
+  replace_app "$staged" "$dest" "$other" "$stage"
   say "Installed $tag in $dest"
+  if [ "$renamed" = 1 ]; then
+    say "The app is now $dest. macOS may ask you to grant Accessibility, Automation and Screen Recording to its agent again."
+  fi
 
   if [ "$open_app" = 1 ]; then
     open "$dest"

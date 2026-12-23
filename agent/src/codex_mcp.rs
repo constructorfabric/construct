@@ -21,7 +21,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::claude_code::{self, Search};
-use crate::claude_mcp::{State, outcome_name, reply};
+use crate::claude_mcp::{State, is_agent_of_app, left_by_the_rename, outcome_name, reply};
 use crate::ipc::RUNTIME_VAR;
 use crate::mcp::SERVER_NAME;
 
@@ -171,6 +171,39 @@ impl CodexMemory {
             return Err("Codex did not add Construct");
         }
         self.state_with(&codex)
+    }
+
+    /// Connects again when Codex's `construct` server still starts the agent of the app under
+    /// its old name. A server the person changed is left alone: `codex mcp add` would drop what
+    /// they set.
+    pub fn repoint(&self) {
+        if !is_agent_of_app(&self.exe) {
+            return;
+        }
+        let Some(codex) = self.codex() else {
+            return;
+        };
+        let Some(done) = claude_code::run(
+            &self.search,
+            &codex,
+            &["mcp", "get", SERVER_NAME, "--json"],
+            CALL_LIMIT,
+        ) else {
+            return;
+        };
+        let Ok(server) = serde_json::from_str::<Value>(&done.out) else {
+            return;
+        };
+        let unchanged =
+            server["enabled"] == true && UNSET_BY_ADD.iter().all(|key| server[*key].is_null());
+        if done.success
+            && unchanged
+            && server["transport"]["command"]
+                .as_str()
+                .is_some_and(|command| left_by_the_rename(command, &self.exe))
+        {
+            let _ = self.connect();
+        }
     }
 
     /// The answer to `codex-memory-disconnect`.

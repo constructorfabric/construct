@@ -121,4 +121,52 @@ ok 'an unknown option is refused'
 if "$script" --tag snapshot-x some.dmg >/dev/null 2>&1; then fail 'a tag and a disk image were both accepted'; fi
 ok 'a tag together with a disk image is refused'
 
+# --- the rename: which name the disk image holds, and that installing either one replaces the other
+image="$base/image"
+mkdir -p "$image/Construct.app"
+expect 'a disk image of the app' 'Construct' "$(name_on_image "$image")"
+mv "$image/Construct.app" "$image/Construct Browser.app"
+expect 'a disk image made before the rename' 'Construct Browser' "$(name_on_image "$image")"
+expect 'the app replaces the old name' 'Construct Browser' "$(other_name Construct)"
+expect 'an older release replaces the new name' 'Construct' "$(other_name 'Construct Browser')"
+
+# the agent that ran before is the one of either app
+expect 'the agent of the app being replaced' 11 \
+  "$(agent_pid() { [ "$1" = dest ] && echo 11 || echo 22; }; running_agent dest other)"
+expect 'else the agent of the other name' 22 \
+  "$(agent_pid() { [ "$1" = dest ] || echo 22; }; running_agent dest other)"
+
+# `stop_app` is stubbed: it writes down what it was asked to stop
+stopped="$base/stopped"
+stop_app() { printf '%s\n' "${1##*/}" >>"$stopped"; }
+# replace <directory> <apps that are there>...: installs a staged Construct.app over them
+replace() {
+  local dir=$1 there
+  shift
+  mkdir -p "$dir/apps" "$dir/keep" "$dir/staged/Construct.app"
+  echo new >"$dir/staged/Construct.app/version"
+  for there in "$@"; do
+    mkdir -p "$dir/apps/$there.app"
+    echo old >"$dir/apps/$there.app/version"
+  done
+  : >"$stopped"
+  replace_app "$dir/staged/Construct.app" "$dir/apps/Construct.app" "$dir/apps/Construct Browser.app" "$dir/keep"
+}
+replace "$base/upgrade" 'Construct Browser'
+expect 'an upgrade stops both apps' $'Construct Browser.app\nConstruct.app' "$(cat "$stopped")"
+expect 'an upgrade leaves only the new app' 'Construct.app' "$(ls "$base/upgrade/apps")"
+expect 'the new app is in place' new "$(cat "$base/upgrade/apps/Construct.app/version")"
+replace "$base/both" 'Construct' 'Construct Browser'
+expect 'with both apps there, only the new one stays' 'Construct.app' "$(ls "$base/both/apps")"
+expect 'the previous app is kept aside' old "$(cat "$base/both/keep/previous.app/version")"
+
+# a staged app that cannot be moved leaves what was there
+mkdir -p "$base/broken/apps/Construct.app" "$base/broken/apps/Construct Browser.app" "$base/broken/keep"
+if (replace_app "$base/broken/missing.app" "$base/broken/apps/Construct.app" \
+  "$base/broken/apps/Construct Browser.app" "$base/broken/keep") >/dev/null 2>&1; then
+  fail 'a missing staged app was installed'
+fi
+expect 'a failed install keeps both apps' $'Construct Browser.app\nConstruct.app' \
+  "$(ls "$base/broken/apps" | LC_ALL=C sort)"
+
 echo 'all passed'

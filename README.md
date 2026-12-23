@@ -518,6 +518,12 @@ System Settings. The entry that an older build made trusts only the hashes of ol
 the app with the new requirement asks for the login password once: choose **Always Allow**, and the updates
 after it do not ask again.
 
+Upgrading from `Construct Browser.app` moves the agent to `/Applications/Construct.app`. macOS lists a program
+such as the agent by its path, so expect to grant Accessibility, Automation and Screen Recording again: remove
+the old entry and add the new one as above. When the new agent starts, it points the `construct` memory server of
+Claude Code, the Claude app and Codex at itself if it was the old app's and that app is gone. Restart those tools
+afterwards. A server entry that you changed in Codex is left as it is: connect it again from the app.
+
 ### Windows
 
 To start the window in development mode, install Node.js and run in PowerShell:

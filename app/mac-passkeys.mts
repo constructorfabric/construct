@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import plist from 'plist';
 import type { PlistObject } from 'plist';
-import { appBundleName, appExecutableName, appIdentifier } from './mac-bundle.mjs';
+import { appBundleName, appExecutableName, appIdentifier, isMemoryHelper } from './mac-bundle.mjs';
 import {
   APPLICATION_IDENTIFIER_ENTITLEMENT,
   BROWSER_PASSKEY_ENTITLEMENT,
@@ -120,9 +120,11 @@ export function mainEntitlements(signing: PasskeySigning): PlistObject {
 
 /**
  * Whether the file is the main program of the app: the bundle, which is signed last, or the program in it.
- * The helpers, the frameworks and the agent have names of their own and are not.
+ * The helpers, the frameworks and the agent have names of their own and are not. The memory helper has the
+ * app's bundle name and is not either.
  */
 export function isMainExecutable(file: string): boolean {
+  if (isMemoryHelper(file)) return false;
   if (path.basename(file) === appBundleName) return true;
   const macOs = path.dirname(file);
   const bundle = path.dirname(path.dirname(macOs));

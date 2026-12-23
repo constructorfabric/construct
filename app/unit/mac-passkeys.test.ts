@@ -185,6 +185,8 @@ describe('which files are the main program', () => {
       false,
     ],
     [`${bundle}/Contents/Resources/${agentName}`, false],
+    // the memory helper, which has the app's bundle name
+    [`${bundle}/Contents/Resources/${appBundleName}`, false],
     [`/App/Contents/MacOS/${appExecutableName}`, false],
     [`${bundle}/Contents/Frameworks/Other.app/Contents/MacOS/${appExecutableName}`, false],
   ];
@@ -231,6 +233,7 @@ describe.skipIf(process.platform !== 'darwin')('the signing of the forge config'
     `${bundle}/Contents/Frameworks/Construct Helper.app`,
     `${bundle}/Contents/Frameworks/Construct Helper (Renderer).app/Contents/MacOS/Construct Helper (Renderer)`,
     `${bundle}/Contents/Frameworks/Electron Framework.framework`,
+    `${bundle}/Contents/Resources/${appBundleName}`,
   ];
   const agent = `${bundle}/Contents/Resources/${agentName}`;
   const identity = { MAC_SIGN_IDENTITY: 'ABCDEF', MAC_SIGN_KEYCHAIN: '/k/signing.keychain-db' };
