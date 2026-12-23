@@ -2,7 +2,7 @@
 //! targets are unique per lease, so a long-running MCP conversation cannot
 //! reuse an expired connection after a subsequent unlock.
 use super::WORKER;
-use crate::{diagnostics, ipc};
+use crate::{diagnostics, ipc, spend::Spend};
 use rustix::process::{Pid, Signal, kill_process};
 use std::fs;
 use std::io::{self, Read};
@@ -12,10 +12,20 @@ use std::os::unix::{
 };
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+static SPEND: OnceLock<Spend> = OnceLock::new();
+
+/// The current worker's rolling spend. Standalone agents start with an empty hour.
+#[must_use]
+pub fn spend() -> Spend {
+    SPEND.get().cloned().unwrap_or_default()
+}
+
 pub(super) struct Worker {
+    relay: Option<thread::JoinHandle<()>>,
     child: Child,
     target: PathBuf,
     public: PathBuf,
@@ -55,7 +65,7 @@ impl Worker {
         }
     }
 
-    pub(super) fn start(root: &Path, current: impl Fn() -> bool) -> io::Result<Self> {
+    pub(super) fn start(root: &Path, spend: Spend, current: impl Fn() -> bool) -> io::Result<Self> {
         let mount = root.join("memory");
         if !mounted(root) {
             return Err(io::Error::other("a mounted memory volume is required"));
@@ -78,10 +88,11 @@ impl Worker {
             .env("TMPDIR", temp)
             .current_dir(&mount)
             .process_group(0);
-        // The relay drains independently. Locking must never wait on a log sink.
-        let (child, _relay) = diagnostics::spawn(command, io::stderr())?;
+        // The logger drains independently. Locking must never wait on a log sink.
+        let (child, relay, _logger) = diagnostics::spawn(command, spend, io::stderr())?;
         let target = runtime.join(name);
         let mut service = Self {
+            relay: Some(relay),
             child,
             target,
             public,
@@ -122,6 +133,11 @@ impl Drop for Worker {
                 let _ = self.child.wait();
             }
         }
+        // The worker is gone. Drain its final charges before a new worker can take
+        // its snapshot, including when the child exited unexpectedly.
+        if let Some(relay) = self.relay.take() {
+            let _ = relay.join();
+        }
     }
 }
 
@@ -145,7 +161,10 @@ pub fn initialize() -> io::Result<()> {
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let mut supervisor = diagnostics::connect()?;
+    let (mut supervisor, spend) = diagnostics::connect()?;
+    SPEND
+        .set(spend)
+        .map_err(|_| io::Error::other("worker already started"))?;
     WORKER
         .set(root)
         .map_err(|_| io::Error::other("worker already started"))?;

@@ -81,6 +81,18 @@ System links received while locked wait for the unlocked workspace. Private brow
 feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
 after a new unlock.
 
+## Hourly spending cap
+
+Locking Construct or replacing a crashed worker preserves the last 60 minutes of reported
+Claude Code costs. Time spent locked counts toward that hour. Each charge expires one hour
+after the call finished. The cap still applies if the worker reopens before that time.
+
+The supervisor keeps amounts, timestamps and the last cap state in RAM. The worker sends
+these updates separately from the diagnostic lines over their private connection. The next
+worker receives the unexpired charges before it starts background work. No spending history
+is read back from the log. Restarting the entire agent resets the counter. The configured
+limit remains in the encrypted settings.
+
 ## Agent log
 
 The installed Mac agent writes diagnostics to `~/Library/Logs/construct-agent.log`. This file
@@ -93,7 +105,7 @@ a bug report.
   individual costs. An unknown model ID is omitted and its cost still counts toward the total.
 - A successful compatible API response that reports usage emits `model: tokens` with input and
   output counts. The memory check reads both formats, including cache tokens in the prompt count.
-- Other records cover prompt sizes, retry outcomes, API status, setup progress and aggregate
+- Other records cover prompt sizes, retry outcomes, API status, changes in cap state, setup progress and aggregate
   counts for labels, suggestions, recommendations and memory matching.
 
 The worker sends selected events over a private connection to the supervisor. Ordinary worker
@@ -112,7 +124,8 @@ verifies that private output and forged records stay out.
 - Build with `cargo build --locked -p construct-agent` on macOS. Run `python3 scripts/test-memory-service-mac.py`
   to exercise real encrypted storage with disposable credentials, including cancellation, automatic opening,
   queued records, worker cleanup and recovery from a supervisor crash. The test sends a request to
-  a local model fixture and checks that only usage reaches the log. Run it on an awake,
+  a local model fixture and checks that private content stays out of the log. It verifies that the
+  cap and its original release time survive both a lock and a worker crash. Run it on an awake,
   unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
 - From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,
   run `npx playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.

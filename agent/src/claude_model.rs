@@ -504,10 +504,11 @@ impl ClaudeModel {
         let result = result_of(&out);
         let spent = result.as_ref().map(Spent::of);
         if let Some(spent) = &spent {
-            Event::Usage(flow, spent, started.elapsed()).emit();
+            let elapsed = started.elapsed();
             if let Some(spend) = &self.spend {
                 spend.add(spent.total_cost_usd);
             }
+            Event::Usage(flow, spent, elapsed).emit();
         }
         let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
         (classify(result.as_ref(), &said, exited_well), spent)

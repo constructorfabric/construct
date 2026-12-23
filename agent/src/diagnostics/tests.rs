@@ -15,22 +15,29 @@ const CHILD: &str = "CONSTRUCT_TEST_DIAGNOSTICS_CHILD";
 fn worker_log() {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&root).unwrap();
-    if std::env::var_os(CHILD).is_some() {
-        produce(&root);
+    if let Ok(index) = std::env::var(CHILD) {
+        produce(&root, index.parse().unwrap());
         fs::remove_dir_all(root).unwrap();
         return;
     }
     let path = root.join("agent.log");
     let log = File::create(&path).unwrap();
     // A second unlock gets a fresh worker and the same agent log.
-    for _ in 0..2 {
+    let spend = Spend::default();
+    for index in 0..2 {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "diagnostics::tests::worker_log", "--nocapture"])
-            .env(CHILD, "1");
-        let (mut child, relay) = spawn(command, log.try_clone().unwrap()).unwrap();
+            .env(CHILD, index.to_string());
+        let (mut child, relay, logger) =
+            spawn(command, spend.clone(), log.try_clone().unwrap()).unwrap();
         assert!(child.wait().unwrap().success());
         relay.join().unwrap();
+        logger.join().unwrap();
+        assert_eq!(
+            spend.check(0.25).spent.to_bits(),
+            (f64::from(index + 1) * 0.25).to_bits()
+        );
     }
     let text = fs::read_to_string(path).unwrap();
     fs::remove_dir_all(root).unwrap();
@@ -45,7 +52,7 @@ fn worker_log() {
         }
     );
     let mut lines = text.lines();
-    for _ in 0..2 {
+    for index in 0..2 {
         let ms = lines
             .next()
             .unwrap()
@@ -56,6 +63,14 @@ fn worker_log() {
             .strip_suffix(" claude-sonnet-4-5=0.2500")
             .unwrap();
         assert!(ms.parse::<u64>().is_ok());
+        if index == 0 {
+            assert_eq!(
+                lines.next(),
+                Some(
+                    "model: the hourly spend cap is reached: 0.25 of 0.25 USD in the last hour; background work waits"
+                )
+            );
+        }
         assert_eq!(lines.next(), Some("model: tokens in=11 out=7"));
         assert_eq!(
             lines.next(),
@@ -67,8 +82,11 @@ fn worker_log() {
     assert_eq!(lines.next(), None);
 }
 
-fn produce(root: &Path) {
-    let _watch = connect().unwrap();
+fn produce(root: &Path, index: u32) {
+    let (_watch, spend) = connect().unwrap();
+    let before = spend.check(0.25);
+    assert_eq!(before.spent.to_bits(), (f64::from(index) * 0.25).to_bits());
+    assert_eq!(before.reached(), index > 0);
     writeln!(io::stderr(), "model: tokens in=999 out=999").unwrap();
     writeln!(io::stdout(), "private content").unwrap();
     assert!(
@@ -95,7 +113,9 @@ fn produce(root: &Path) {
     )
     .unwrap();
     fs::set_permissions(&program, Permissions::from_mode(0o700)).unwrap();
-    let model = ClaudeModel::new(root.join("gateway")).with_program(program);
+    let model = ClaudeModel::new(root.join("gateway"))
+        .with_program(program)
+        .with_spend(spend.clone());
     let reply = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -110,6 +130,7 @@ fn produce(root: &Path) {
         ))
         .unwrap();
     assert!(reply.0.is_success());
+    assert!(spend.check(0.25).reached());
     crate::model::log_tokens(br#"{"content":"private reply without usage"}"#);
     crate::model::log_tokens(
         br#"{"content":"private reply","usage":{"prompt_tokens":11,"completion_tokens":7}}"#,
@@ -125,16 +146,31 @@ fn produce(root: &Path) {
 #[test]
 fn relay_discards_partial_or_oversized_records_and_resumes_at_the_next_line() {
     let mut input = vec![b'x'; usize::try_from(MAX_RECORD).unwrap()];
-    input.extend_from_slice(b"tail\ncomplete\npartial");
+    input.extend_from_slice(b"tail\n\0invalid accounting record\ncomplete\npartial");
     let mut log = Vec::new();
-    relay(input.as_slice(), &mut log);
+    relay(input.as_slice(), &Spend::default(), |line| {
+        log.extend_from_slice(line);
+    });
     assert_eq!(log, b"complete\n");
 }
 
 #[test]
-fn relay_keeps_reading_after_a_log_failure() {
-    let mut input = b"first\nsecond\n".as_slice();
-    let mut full = [];
-    relay(&mut input, &mut full.as_mut_slice());
-    assert!(input.is_empty());
+fn relay_counts_exact_costs_even_after_a_log_failure() {
+    let cost = 0.000_012_34_f64;
+    let mut input = b"first\n".to_vec();
+    input.push(ACCOUNTING);
+    serde_json::to_writer(
+        &mut input,
+        &Change::Charge(std::time::SystemTime::now(), cost.to_bits()),
+    )
+    .unwrap();
+    input.extend_from_slice(b"\nsecond\n");
+    let spend = Spend::default();
+    let mut attempts = 0;
+    relay(input.as_slice(), &spend, |line| {
+        attempts += 1;
+        assert!([].as_mut_slice().write_all(line).is_err());
+    });
+    assert_eq!(attempts, 2);
+    assert_eq!(spend.check(0.0).spent.to_bits(), cost.to_bits());
 }

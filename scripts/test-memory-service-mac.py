@@ -239,6 +239,39 @@ def check_worker_log(public, agent_log, marker):
     print("Model usage reached the supervisor log without private content", flush=True)
 
 
+def install_test_claude(home):
+    """Only the explicit memory match costs anything, regardless of other background calls."""
+    folder = home / "bin"
+    folder.mkdir()
+    program = folder / "claude"
+    program.write_text("""#!/bin/sh
+case "$1" in
+    --version) echo '2.0.0 (Claude Code)' ;;
+    auth) echo '{"loggedIn":true}' ;;
+    *)
+        cost=0
+        if grep -q 'spend-check-fixture'; then cost=0.25; fi
+        printf '{"type":"result","subtype":"success","result":"{}","total_cost_usd":%s}' "$cost"
+        ;;
+esac
+""")
+    program.chmod(0o700)
+    return folder
+
+
+def reach_spend_cap(public):
+    settings = {"chat": {"harness": "claude-code", "spend_cap_usd_per_hour": 0.25}}
+    assert "error" not in request(public, "settings-set " + json.dumps(settings))
+    query = {"kinds": [{"kind": "project", "names": ["spend-check-fixture"],
+                        "candidates": [{"id": "1", "name": "Test project"}]}]}
+    assert request(public, "memory-match " + json.dumps(query))["state"] == "working"
+    wait_for(lambda: request(public, "status")["spend_cap"]["state"] == "reached",
+             "The test call did not reach the spending cap")
+    cap = request(public, "status")["spend_cap"]
+    assert cap["spent_usd"] == 0.25 and cap["frees_at"], cap
+    return cap
+
+
 def exercise(temp, agent):
     home = temp / "home"
     run = temp / "run"
@@ -247,6 +280,7 @@ def exercise(temp, agent):
         directory.mkdir(mode=0o700)
     env = dict(HOME=str(home), TMPDIR=str(run), XDG_DATA_HOME=str(data),
                PATH="/usr/bin:/bin:/usr/sbin:/sbin", LANG="en_US.UTF-8")
+    env["PATH"] = str(install_test_claude(home)) + ":" + env["PATH"]
     previous = data / "construct-vaults"
     vaults = previous / "profile"
     control = run / "construct/vault.sock"
@@ -401,6 +435,11 @@ def exercise(temp, agent):
         assert sum(path.read_bytes().count(marker)
                    for path in (profile / "records/codex").glob("*.jsonl")) == 1
         print("Locked Codex queue replayed once", flush=True)
+        check_worker_log(public, agent_log, marker)
+        cap = reach_spend_cap(public)
+        lock()
+        unlock()
+        assert request(public, "status")["spend_cap"] == cap
         # A dead worker cannot stop PostgreSQL. Verify the supervisor can still
         # eject the disk, then start a clean worker on the next unlock.
         worker_pid = request(public, "status")["pid"]
@@ -414,7 +453,9 @@ def exercise(temp, agent):
         unlock()
         assert (profile / "sample").read_bytes() == marker
         print("Worker crash stopped PostgreSQL and allowed a clean reopen", flush=True)
-        check_worker_log(public, agent_log, marker)
+        assert request(public, "status")["spend_cap"] == cap
+        assert agent_log.read_bytes().count(b"model: the hourly spend cap is reached") == 1
+        print("Spending cap and original expiry survived locking and worker death", flush=True)
         proc.kill()
         proc.wait()
         wait_for(detached, "Watcher did not eject after supervisor death")

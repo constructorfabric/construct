@@ -4,6 +4,7 @@
 use crate::{
     claude_model::Spent,
     model::{ClaudeModelName, Flow},
+    spend::{Cap, Change, Spend},
     sync::lock,
 };
 use std::{
@@ -14,7 +15,7 @@ use std::{
         unix::net::UnixStream,
     },
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, mpsc},
     thread,
     time::Duration,
 };
@@ -25,22 +26,58 @@ static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 /// There is no socket path to discover and no access to the log file from the worker.
 pub(crate) fn spawn(
     mut command: Command,
+    spend: Spend,
     mut log: impl Write + Send + 'static,
-) -> io::Result<(Child, thread::JoinHandle<()>)> {
-    let (parent, child) = UnixStream::pair()?;
+) -> io::Result<(Child, thread::JoinHandle<()>, thread::JoinHandle<()>)> {
+    let (mut parent, child) = UnixStream::pair()?;
     command
         .stdin(Stdio::from(OwnedFd::from(child)))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // A slow or broken log sink must not delay accounting or lock. Only the logging
+    // thread is allowed to block on stderr. Drop excess diagnostics under backpressure.
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let logger = thread::Builder::new()
+        .name("worker-log".into())
+        .spawn(move || {
+            for line in rx {
+                let _ = log.write_all(&line);
+            }
+        })?;
     let relay = thread::Builder::new()
-        .name("worker-diagnostics".into())
-        .spawn(move || relay(BufReader::new(parent), &mut log))?;
-    Ok((command.spawn()?, relay))
+        .name("worker-relay".into())
+        .spawn(move || {
+            // The supervisor sends a single snapshot before the worker accepts requests.
+            let Ok(mut snapshot) = serde_json::to_vec(&spend.snapshot()) else {
+                return;
+            };
+            snapshot.push(b'\n');
+            if parent.write_all(&snapshot).is_ok() {
+                relay(BufReader::new(parent), &spend, |line| {
+                    let _ = tx.try_send(line.to_vec());
+                });
+            }
+        })?;
+    Ok((command.spawn()?, relay, logger))
+}
+
+// The private stream carries both log lines and accounting changes. A tagged record
+// is never written to the log, even if malformed.
+const ACCOUNTING: u8 = 0;
+
+fn mirror(change: Change) {
+    let mut record = vec![ACCOUNTING];
+    if serde_json::to_writer(&mut record, &change).is_ok()
+        && let Some(channel) = CHANNEL.get()
+    {
+        record.push(b'\n');
+        let _ = lock(channel).write_all(&record);
+    }
 }
 
 const MAX_RECORD: u64 = 8192;
 
-fn relay(mut reader: impl BufRead, log: &mut impl Write) {
+fn relay(mut reader: impl BufRead, spend: &Spend, mut log: impl FnMut(&[u8])) {
     let mut record = Vec::new();
     // Discard incomplete records on worker shutdown. A failed log write must
     // never drop the lifetime connection or shut down the worker.
@@ -53,7 +90,13 @@ fn relay(mut reader: impl BufRead, log: &mut impl Write) {
         {
             Ok(0) | Err(_) => break,
             Ok(_) if record.ends_with(b"\n") => {
-                let _ = log.write_all(&record);
+                if let Some(data) = record.strip_prefix(&[ACCOUNTING]) {
+                    if let Ok(change) = serde_json::from_slice(data) {
+                        spend.record(change);
+                    }
+                } else {
+                    log(&record);
+                }
             }
             Ok(_) => {
                 if reader.skip_until(b'\n').is_err() {
@@ -66,20 +109,23 @@ fn relay(mut reader: impl BufRead, log: &mut impl Write) {
 
 /// Take the connection out of stdin before starting any services. The private handle is
 /// close-on-exec, so a tool run by the worker cannot write records or keep the channel open.
-pub(crate) fn connect() -> io::Result<UnixStream> {
+pub(crate) fn connect() -> io::Result<(UnixStream, Spend)> {
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     rustix::stdio::dup2_stdin(File::open("/dev/null")?)?;
-    socket.set_write_timeout(Some(Duration::from_millis(100)))?;
+    let mut snapshot = Vec::new();
+    BufReader::new(&socket).read_until(b'\n', &mut snapshot)?;
+    let spend = Spend::restore(serde_json::from_slice(&snapshot)?, mirror);
     let watch = socket.try_clone()?;
     CHANNEL
         .set(Mutex::new(socket))
         .map_err(|_| io::Error::other("worker already connected"))?;
-    Ok(watch)
+    Ok((watch, spend))
 }
 
 /// Keep dynamic text out of this interface. Reasons are static diagnostic categories.
 /// The only externally supplied names are model IDs, validated by `Spent::line`.
 pub(crate) enum Event<'a> {
+    SpendCap(Cap),
     Usage(Flow, &'a Spent, Duration),
     Tokens {
         input: u64,
@@ -145,6 +191,7 @@ impl Event<'_> {
 
     pub(crate) fn line(&self) -> String {
         match self {
+            Self::SpendCap(cap) => cap.line(),
             Self::Usage(flow, spent, elapsed) => spent.line(*flow, *elapsed),
             Self::Tokens { input, output } => format!("model: tokens in={input} out={output}"),
             Self::Limit(flow) => format!(
