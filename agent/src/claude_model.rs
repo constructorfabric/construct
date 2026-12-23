@@ -1,3 +1,5 @@
+// Worker stdout and stderr are discarded. Route model diagnostics through Event.
+#![deny(clippy::print_stderr, clippy::print_stdout)]
 //! Construct's model calls answered by Claude Code (the `claude-code` harness).
 //!
 //! The gateway hands a chat-completions request here when the harness is Claude Code. One
@@ -33,7 +35,7 @@
 //! result and logs none). The cost of every answered call also goes to the spend (see `spend`);
 //! a run without a result (timed out or killed) is not counted. The person's text and the text of
 //! `claude`'s answer are never logged; for an answer in neither form, the log names only its keys
-//! that are words of the answer's forms or names of offered functions. The sign-in is Claude
+//! that are words of the answer's forms or names of recognized offered functions. The sign-in is Claude
 //! Code's own. The person's Claude Code
 //! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
 
@@ -57,6 +59,7 @@ use tokio::time::timeout;
 use crate::claude_chat::{Group, claude_command, drain_stderr, end_process, stderr_text};
 use crate::claude_code::{SIGN_IN_HINT, Search};
 use crate::claude_stream::{signed_out, usage_limit};
+use crate::diagnostics::Event;
 use crate::model::{ClaudeModelName, Flow};
 use crate::spend::Spend;
 
@@ -159,7 +162,7 @@ impl Tokens {
 
 /// What one `claude` run spent: its tokens, its cost, and the cost of each model it used.
 #[derive(Debug, Default)]
-struct Spent {
+pub(crate) struct Spent {
     usage: Tokens,
     total_cost_usd: f64,
     model_usage: BTreeMap<String, f64>,
@@ -187,7 +190,13 @@ impl Spent {
 
     /// The log line of an attempt of `flow` that took `took`: the numbers, and the names of the
     /// models as `modelUsage` gives them.
-    fn line(&self, flow: Flow, took: Duration) -> String {
+    pub(crate) fn line(&self, flow: Flow, took: Duration) -> String {
+        // modelUsage keys come from a subprocess. Only log known Claude model ID shapes,
+        // never a custom name, a path or text that could inject another record.
+        static MODEL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"\Aclaude-(?:[0-9]{1,2}-){0,2}(?:haiku|sonnet|opus)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?(?:\[1m\])?\z")
+                .unwrap_or_else(|_| unreachable!("fixed model ID pattern"))
+        });
         let t = self.usage;
         let mut line = format!(
             "model: usage flow={} in={} cache_write={} cache_read={} out={} cost={:.4} ms={}",
@@ -199,19 +208,16 @@ impl Spent {
             self.total_cost_usd,
             took.as_millis(),
         );
-        for (model, cost) in &self.model_usage {
+        for (model, cost) in self
+            .model_usage
+            .iter()
+            .filter(|(name, _)| MODEL.is_match(name))
+            .take(16)
+        {
             let _ = write!(line, " {model}={cost:.4}");
         }
         line
     }
-}
-
-/// The log line of a call of `flow` that Claude Code's usage limit stopped.
-fn limit_line(flow: Flow) -> String {
-    format!(
-        "model: Claude Code's usage limit is reached flow={}",
-        flow.name()
-    )
 }
 
 /// Where the `<profile>` block of `text` is, its tags included; none when it has none or the block
@@ -245,11 +251,28 @@ const KNOWN_KEYS: [&str; 12] = [
     "parameters",
 ];
 
-/// The log line of an answer of `kind` taken at `attempt` of `attempts`, after the earlier ones
-/// failed; none at the first attempt.
-fn answered_line(attempt: u32, attempts: u32, kind: &str) -> Option<String> {
-    (attempt > 1)
-        .then(|| format!("model: Claude Code answered on attempt {attempt} of {attempts}: {kind}"))
+/// Only this module can construct a failure from a fixed reason and validated answer keys.
+pub(crate) struct Failure(Cow<'static, str>);
+
+impl Failure {
+    pub(crate) fn description(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Report the shape of a successful retry without the text or the names of tools.
+fn answered(attempt: u32, attempts: u32, answer: Option<&Shaped>) -> Option<Event<'static>> {
+    let (kind, calls) = match answer {
+        Some(Shaped::Text(_)) => ("a text", None),
+        Some(Shaped::Calls(calls)) => ("function calls", Some(calls.len())),
+        None => ("a refusal", None),
+    };
+    (attempt > 1).then_some(Event::Answered {
+        attempt,
+        attempts,
+        kind,
+        calls,
+    })
 }
 
 /// What one attempt came to.
@@ -315,8 +338,8 @@ impl ClaudeModel {
         let request = match Request::parse(body) {
             Ok(request) => request,
             Err(message) => {
-                // The reason names fields and kinds of messages, never their text.
-                eprintln!("model: Claude Code cannot answer this request: {message}");
+                // Unknown field names can contain arbitrary text. Only return details to the caller.
+                Event::InvalidRequest.emit();
                 return Some(error(
                     StatusCode::BAD_REQUEST,
                     "invalid_request_error",
@@ -326,8 +349,8 @@ impl ClaudeModel {
         };
         let mut prompt = request.prompt();
         let mut told_not_taken = false;
-        if let Some(line) = request.sizes_line(flow) {
-            eprintln!("{line}");
+        if let Some(event) = request.sizes(flow) {
+            event.emit();
         }
         // Waiting for a place counts against the caller's own limit for the whole call.
         let Ok(_slot) = self.slots.acquire().await else {
@@ -343,8 +366,8 @@ impl ClaudeModel {
             let failure: Cow<'static, str> = match once {
                 Once::Answer(text) => {
                     if let Some(shaped) = request.shape(&text) {
-                        if let Some(line) = answered_line(attempt, attempts, &shaped.kind()) {
-                            eprintln!("{line}");
+                        if let Some(event) = answered(attempt, attempts, Some(&shaped)) {
+                            event.emit();
                         }
                         return Some(match shaped {
                             Shaped::Text(text) => text_answer(&text, tokens),
@@ -365,14 +388,14 @@ impl ClaudeModel {
                     }
                 }
                 Once::Refused(text) => {
-                    if let Some(line) = answered_line(attempt, attempts, "a refusal") {
-                        eprintln!("{line}");
+                    if let Some(event) = answered(attempt, attempts, None) {
+                        event.emit();
                     }
                     return Some(refusal_answer(&text, tokens));
                 }
                 // Not retried: the limit stays until it resets.
                 Once::UsageLimit => {
-                    eprintln!("{}", limit_line(flow));
+                    Event::Limit(flow).emit();
                     return Some(error(
                         StatusCode::TOO_MANY_REQUESTS,
                         "rate_limit_error",
@@ -380,7 +403,7 @@ impl ClaudeModel {
                     ));
                 }
                 Once::SignedOut => {
-                    eprintln!("model: Claude Code is not signed in");
+                    Event::SignedOut.emit();
                     return Some(error(
                         StatusCode::UNAUTHORIZED,
                         "authentication_error",
@@ -392,7 +415,12 @@ impl ClaudeModel {
                 Once::Failed(kind) => kind.into(),
             };
             // The kind of failure only: the text is the person's.
-            eprintln!("model: Claude Code failed: {failure} (attempt {attempt} of {attempts})");
+            Event::Failure {
+                reason: Failure(failure),
+                attempt,
+                attempts,
+            }
+            .emit();
             if attempt < attempts {
                 tokio::time::sleep(pause * attempt).await;
             }
@@ -417,11 +445,7 @@ impl ClaudeModel {
             let (once, spent) = self.once(prompt, flow, None).await;
             if matches!(once, Once::Answer(_) | Once::Refused(_)) {
                 crate::sync::lock(&self.unavailable).insert(model);
-                eprintln!(
-                    "model: Claude Code cannot use {} on this account; its calls run on the account's default model flow={}",
-                    model.as_str(),
-                    flow.name()
-                );
+                Event::Fallback(flow, model).emit();
             }
             return (once, spent);
         }
@@ -480,10 +504,11 @@ impl ClaudeModel {
         let result = result_of(&out);
         let spent = result.as_ref().map(Spent::of);
         if let Some(spent) = &spent {
-            eprintln!("{}", spent.line(flow, started.elapsed()));
+            let elapsed = started.elapsed();
             if let Some(spend) = &self.spend {
                 spend.add(spent.total_cost_usd);
             }
+            Event::Usage(flow, spent, elapsed).emit();
         }
         let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
         (classify(result.as_ref(), &said, exited_well), spent)
@@ -659,16 +684,6 @@ enum Shaped {
     Calls(Vec<(String, Value)>),
 }
 
-impl Shaped {
-    /// What kind of answer it is, for the log: never its text.
-    fn kind(&self) -> String {
-        match self {
-            Self::Text(_) => "a text".to_owned(),
-            Self::Calls(calls) => format!("function calls: {}", calls.len()),
-        }
-    }
-}
-
 /// What a field of an answer that is neither a call nor a final text holds.
 enum Field {
     Absent,
@@ -764,7 +779,7 @@ impl Request {
     }
 
     /// The keys of the first JSON object in `text`, for the log: the keys in [`KNOWN_KEYS`] and the
-    /// names of the offered functions are named, any other key is only counted, and the line says
+    /// names of known offered functions are named, any other key is only counted, and the line says
     /// whether the object was the whole answer or was found among words.
     fn keys_line(&self, text: &str) -> String {
         let Some((object, inner)) = json_values(text)
@@ -773,7 +788,13 @@ impl Request {
             return "keys: none".to_owned();
         };
         let known = |key: &&String| {
-            KNOWN_KEYS.contains(&key.as_str()) || self.functions.iter().any(|f| &f.name == *key)
+            // Function names are supplied in the request. Only name the planner's known
+            // tools when actually offered. Count other names like any unrecognized key.
+            KNOWN_KEYS.contains(&key.as_str())
+                || (matches!(
+                    key.as_str(),
+                    "add" | "link" | "replace" | "remove" | "add_fact"
+                ) && self.functions.iter().any(|f| &f.name == *key))
         };
         let named: Vec<&str> = object.keys().filter(known).map(String::as_str).collect();
         let others = object.len() - named.len();
@@ -841,7 +862,7 @@ impl Request {
     /// the answer with the functions in them, the functions alone, the request's system texts,
     /// the first turn, the `<profile>` block in it (0 when it has none) and the later turns. Never
     /// their text. None for a request without functions.
-    fn sizes_line(&self, flow: Flow) -> Option<String> {
+    fn sizes(&self, flow: Flow) -> Option<Event<'static>> {
         if !self.calls_functions() {
             return None;
         }
@@ -853,17 +874,16 @@ impl Request {
             .first()
             .and_then(|(_, text)| profile_span(text))
             .map_or(0, |span| span.len());
-        Some(format!(
-            "model: prompt bytes flow={} rules_functions={} functions={} system={} first_turn={} profile={} later_turns={} turns={}",
-            flow.name(),
-            self.rules().len(),
-            self.described().to_string().len(),
-            self.system.iter().map(String::len).sum::<usize>(),
-            bytes(first),
+        Some(Event::Prompt {
+            flow,
+            rules: self.rules().len(),
+            functions: self.described().to_string().len(),
+            system: self.system.iter().map(String::len).sum(),
+            first: bytes(first),
             profile,
-            bytes(later),
-            self.turns.len(),
-        ))
+            later: bytes(later),
+            turns: self.turns.len(),
+        })
     }
 
     /// The functions as `claude` is told of them.
@@ -1282,7 +1302,7 @@ mod tests {
             );
         }
         assert_eq!(
-            limit_line(Flow::Suggestions),
+            Event::Limit(Flow::Suggestions).line(),
             "model: Claude Code's usage limit is reached flow=suggestions"
         );
         let calls = Shaped::Calls(vec![
@@ -1290,16 +1310,22 @@ mod tests {
             ("add_fact".to_owned(), json!({ "text": "y" })),
         ]);
         assert_eq!(
-            answered_line(2, 3, &calls.kind()).as_deref(),
+            answered(2, 3, Some(&calls))
+                .as_ref()
+                .map(Event::line)
+                .as_deref(),
             Some("model: Claude Code answered on attempt 2 of 3: function calls: 2")
         );
         let text = Shaped::Text("the person's words".to_owned());
         assert_eq!(
-            answered_line(3, 3, &text.kind()).as_deref(),
+            answered(3, 3, Some(&text))
+                .as_ref()
+                .map(Event::line)
+                .as_deref(),
             Some("model: Claude Code answered on attempt 3 of 3: a text")
         );
         // An answer at the first attempt follows no failure: there is nothing to say.
-        assert_eq!(answered_line(1, 3, &text.kind()), None);
+        assert!(answered(1, 3, Some(&text)).is_none());
     }
 
     #[test]
@@ -1393,7 +1419,7 @@ mod tests {
         // The rules hold the functions, so their size counts them.
         assert!(request.rules().contains(&functions));
         assert_eq!(
-            request.sizes_line(Flow::Planner).as_deref(),
+            request.sizes(Flow::Planner).as_ref().map(Event::line).as_deref(),
             Some(
                 format!(
                     "model: prompt bytes flow=planner rules_functions={} functions={} system=15 first_turn=46 profile=26 later_turns=4 turns=2",
@@ -1405,7 +1431,7 @@ mod tests {
         );
         let plain = json!({ "messages": [{ "role": "user", "content": "hello" }] });
         let plain = Request::parse(plain.to_string().as_bytes()).expect("a request that parses");
-        assert_eq!(plain.sizes_line(Flow::Planner), None);
+        assert!(plain.sizes(Flow::Planner).is_none());
         // A first turn with no profile, or with one that is not closed, has none to count.
         assert_eq!(profile_span("<record>r</record>"), None);
         assert_eq!(profile_span("<record>r</record>\n<profile>\nfacts"), None);
@@ -1557,6 +1583,12 @@ mod tests {
         );
         assert_eq!(auto.keys_line("{}"), "keys: none named, the whole answer");
         assert_eq!(auto.keys_line("words"), "keys: none");
+        let mut custom = auto;
+        custom.functions[0].name = "private_name".into();
+        assert_eq!(
+            custom.keys_line(r#"{"private_name":true}"#),
+            "keys: none named and 1 other, the whole answer"
+        );
     }
 
     fn call_of(shaped: Option<Shaped>) -> Vec<(String, Value)> {

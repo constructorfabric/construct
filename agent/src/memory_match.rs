@@ -355,10 +355,12 @@ impl Matcher {
                 };
                 state.failed = Some((key, Instant::now(), failures));
                 // Counts only: the names are the person's.
-                eprintln!(
-                    "memory match: {what} from the model ({failures} in a row), asked again in {}s",
-                    retry_after(failures).as_secs()
-                );
+                crate::diagnostics::Event::MemoryMatch {
+                    reason: what,
+                    failures,
+                    seconds: retry_after(failures).as_secs(),
+                }
+                .emit();
             }
         }
     }

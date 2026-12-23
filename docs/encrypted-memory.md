@@ -81,12 +81,51 @@ System links received while locked wait for the unlocked workspace. Private brow
 feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
 after a new unlock.
 
+## Hourly spending cap
+
+Locking Construct or replacing a crashed worker preserves the last 60 minutes of reported
+Claude Code costs. Time spent locked counts toward that hour. Each charge expires one hour
+after the call finished. The cap still applies if the worker reopens before that time.
+
+The supervisor keeps amounts, timestamps and the last cap state in RAM. The worker sends
+these updates separately from the diagnostic lines over their private connection. The next
+worker receives the unexpired charges before it starts background work. No spending history
+is read back from the log. Restarting the entire agent resets the counter. The configured
+limit remains in the encrypted settings.
+
+## Agent log
+
+The installed Mac agent writes diagnostics to `~/Library/Logs/construct-agent.log`. This file
+sits **outside the encrypted profile** and remains readable after locking. It can reveal which
+model ran, how much it cost and how much processing took place. Treat it as private when sharing
+a bug report.
+
+- A Claude Code attempt with a result emits `model: usage` with the flow, input, cache writes,
+  cache reads, output, cost in USD and elapsed milliseconds. Recognized Claude model IDs can have
+  individual costs. An unknown model ID is omitted and its cost still counts toward the total.
+- A successful compatible API response that reports usage emits `model: tokens` with input and
+  output counts. The memory check reads both formats, including cache tokens in the prompt count.
+- Other records cover prompt sizes, retry outcomes, API status, changes in cap state, setup progress and aggregate
+  counts for labels, suggestions, recommendations and memory matching.
+
+The worker sends selected events over a private connection to the supervisor. Ordinary worker
+output, tracing and tool output stay disconnected from the log. Diagnostics are best effort.
+A missing record cannot be recovered from this log. A log failure must never delay locking.
+
+When adding a diagnostic, use `Event` in `agent/src/diagnostics.rs`. Keep request and response
+text, custom names, paths, URLs, credentials and raw errors out of the event. Test changes to
+the worker launch or log format with `cargo test --locked -p construct-agent --lib diagnostics::tests`.
+The test launches two processes, checks the resulting log with the memory check parser and
+verifies that private output and forged records stay out.
+
 ## Verification
 
 - Run `cargo test --locked -p construct-agent --lib --test vault --test run_binary --test chat_files --test chat_logs`.
 - Build with `cargo build --locked -p construct-agent` on macOS. Run `python3 scripts/test-memory-service-mac.py`
   to exercise real encrypted storage with disposable credentials, including cancellation, automatic opening,
-  queued records, worker cleanup and recovery from a supervisor crash. Run it on an awake,
+  queued records, worker cleanup and recovery from a supervisor crash. The test sends a request to
+  a local model fixture and checks that private content stays out of the log. It verifies that the
+  cap and its original release time survive both a lock and a worker crash. Run it on an awake,
   unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
 - From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,
   run `npx playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.

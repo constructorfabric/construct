@@ -261,10 +261,11 @@ async fn word(ask: &dyn Ask, found: &[Candidate]) -> (Vec<Card>, usize) {
         })
         .collect();
     // Counts only: the answer is the person's data.
-    eprintln!(
-        "recommendations: {right} of {} cards worded by the model",
-        found.len()
-    );
+    crate::diagnostics::Event::Recommendations {
+        right,
+        total: found.len(),
+    }
+    .emit();
     (out, right)
 }
 

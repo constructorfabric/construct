@@ -49,6 +49,8 @@ pub mod dashboard_screen;
 pub mod dashboard_setup;
 #[cfg(unix)]
 pub mod database;
+#[cfg(unix)]
+mod diagnostics;
 pub mod erase;
 pub mod follow;
 #[cfg(unix)]

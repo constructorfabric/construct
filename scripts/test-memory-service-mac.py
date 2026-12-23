@@ -8,6 +8,7 @@ This never accesses a user's Keychain or registers a login agent.
 """
 
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import mmap
 import os
@@ -19,6 +20,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -198,6 +200,78 @@ def legacy_policy(temp, helper):
     print("Legacy profile keeps its choice without affecting reinstalls", flush=True)
 
 
+def check_worker_log(public, agent_log, marker):
+    """Use a local model so the real worker has a known token count and private text."""
+    secret = marker.decode()
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            matches = marker in body
+            reply = json.dumps({
+                "choices": [{"message": {"role": "assistant", "content": secret}}],
+                "usage": {"prompt_tokens": 1234 if matches else 1, "completion_tokens": 56},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+    with HTTPServer(("127.0.0.1", 0), Model) as server:
+        settings = {"model": {"base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                              "model": "local", "api_key": secret}}
+        saved = request(public, "settings-set " + json.dumps(settings))
+        assert "error" not in saved, "Could not configure disposable model"
+        query = {"kinds": [{"kind": "project", "names": [secret],
+                            "candidates": [{"id": "1", "name": "Test project"}]}]}
+        # Background calls may also arrive while the model is configured.
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            assert request(public, "memory-match " + json.dumps(query))["state"] == "working"
+            wait_for(lambda: b"model: tokens in=1234 out=56" in agent_log.read_bytes().splitlines(),
+                     "Worker usage missing from the agent log")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert marker not in agent_log.read_bytes(), "Private content reached the agent log"
+    print("Model usage reached the supervisor log without private content", flush=True)
+
+
+def install_test_claude(home):
+    """Only the explicit memory match costs anything, regardless of other background calls."""
+    folder = home / "bin"
+    folder.mkdir()
+    program = folder / "claude"
+    program.write_text("""#!/bin/sh
+case "$1" in
+    --version) echo '2.0.0 (Claude Code)' ;;
+    auth) echo '{"loggedIn":true}' ;;
+    *)
+        cost=0
+        if grep -q 'spend-check-fixture'; then cost=0.25; fi
+        printf '{"type":"result","subtype":"success","result":"{}","total_cost_usd":%s}' "$cost"
+        ;;
+esac
+""")
+    program.chmod(0o700)
+    return folder
+
+
+def reach_spend_cap(public):
+    settings = {"chat": {"harness": "claude-code", "spend_cap_usd_per_hour": 0.25}}
+    assert "error" not in request(public, "settings-set " + json.dumps(settings))
+    query = {"kinds": [{"kind": "project", "names": ["spend-check-fixture"],
+                        "candidates": [{"id": "1", "name": "Test project"}]}]}
+    assert request(public, "memory-match " + json.dumps(query))["state"] == "working"
+    wait_for(lambda: request(public, "status")["spend_cap"]["state"] == "reached",
+             "The test call did not reach the spending cap")
+    cap = request(public, "status")["spend_cap"]
+    assert cap["spent_usd"] == 0.25 and cap["frees_at"], cap
+    return cap
+
+
 def exercise(temp, agent):
     home = temp / "home"
     run = temp / "run"
@@ -206,6 +280,7 @@ def exercise(temp, agent):
         directory.mkdir(mode=0o700)
     env = dict(HOME=str(home), TMPDIR=str(run), XDG_DATA_HOME=str(data),
                PATH="/usr/bin:/bin:/usr/sbin:/sbin", LANG="en_US.UTF-8")
+    env["PATH"] = str(install_test_claude(home)) + ":" + env["PATH"]
     previous = data / "construct-vaults"
     vaults = previous / "profile"
     control = run / "construct/vault.sock"
@@ -280,7 +355,9 @@ def exercise(temp, agent):
         proc.wait(timeout=45)
         (temp / "policy-blocked").touch()
         (temp / "deny").touch()
-        proc = subprocess.Popen([agent, "run"], env=env, cwd=temp)
+        agent_log = temp / "agent.log"
+        with agent_log.open("wb") as stderr:
+            proc = subprocess.Popen([agent, "run"], env=env, cwd=temp, stderr=stderr)
         wait_for(control.exists, "No control socket after upgrade")
         existing = request(control, "memory-lock-status")
         assert existing["privacy"]["enabled"] and existing["privacy"]["asked"], existing
@@ -358,6 +435,11 @@ def exercise(temp, agent):
         assert sum(path.read_bytes().count(marker)
                    for path in (profile / "records/codex").glob("*.jsonl")) == 1
         print("Locked Codex queue replayed once", flush=True)
+        check_worker_log(public, agent_log, marker)
+        cap = reach_spend_cap(public)
+        lock()
+        unlock()
+        assert request(public, "status")["spend_cap"] == cap
         # A dead worker cannot stop PostgreSQL. Verify the supervisor can still
         # eject the disk, then start a clean worker on the next unlock.
         worker_pid = request(public, "status")["pid"]
@@ -371,9 +453,13 @@ def exercise(temp, agent):
         unlock()
         assert (profile / "sample").read_bytes() == marker
         print("Worker crash stopped PostgreSQL and allowed a clean reopen", flush=True)
+        assert request(public, "status")["spend_cap"] == cap
+        assert agent_log.read_bytes().count(b"model: the hourly spend cap is reached") == 1
+        print("Spending cap and original expiry survived locking and worker death", flush=True)
         proc.kill()
         proc.wait()
         wait_for(detached, "Watcher did not eject after supervisor death")
+        assert marker not in agent_log.read_bytes(), "Private content reached the agent log"
         check_ciphertext(data, marker)
         print("Verified memory persistence, old volume isolation and crash cleanup")
     finally:

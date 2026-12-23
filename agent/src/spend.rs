@@ -2,7 +2,8 @@
 //!
 //! Every attempt `claude_model` gets a result for adds its cost here, whatever its flow. The spend
 //! is the sum of the last [`WINDOW`], kept in memory only: an agent that starts again starts from
-//! zero. A cap of 0 is no cap. Over the cap, the background work (the suggestions, the labels, the
+//! zero. Locking replaces the Mac worker, but the supervisor retains the rolling hour.
+//! A cap of 0 is no cap. Over the cap, the background work (the suggestions, the labels, the
 //! screen text records, the chat prompts sent to Construct) skips its pass until enough of the
 //! oldest costs have left the window; the planner and the calls a person waits on are never held,
 //! and their costs count all the same.
@@ -12,8 +13,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::diagnostics::Event;
 use crate::follow::rfc3339;
 use crate::screen::{Clock, SystemClock};
 use crate::sync::lock;
@@ -28,6 +31,8 @@ pub struct Spend(Arc<Inner>);
 struct Inner {
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
+    // Only the active worker mirrors changes. Standalone agents keep their own record.
+    mirror: Option<fn(Change)>,
 }
 
 #[derive(Default)]
@@ -36,6 +41,33 @@ struct State {
     costs: VecDeque<(SystemTime, f64)>,
     /// The last check found the spend at the cap, and the log said so.
     reached: bool,
+}
+
+/// Private worker protocol. Keep the exact cost, including fractions below log precision.
+/// Never send a model, request, credential or account identifier with the amount.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum Change {
+    Charge(SystemTime, u64),
+    Reached(bool),
+}
+
+impl State {
+    fn expire(&mut self, now: SystemTime) {
+        while self
+            .costs
+            .front()
+            .is_some_and(|(at, _)| *at + WINDOW <= now)
+        {
+            self.costs.pop_front();
+        }
+    }
+
+    fn apply(&mut self, change: Change) {
+        match change {
+            Change::Charge(at, bits) => self.costs.push_back((at, f64::from_bits(bits))),
+            Change::Reached(reached) => self.reached = reached,
+        }
+    }
 }
 
 impl Default for Spend {
@@ -101,6 +133,19 @@ impl Cap {
         }
     }
 
+    pub(crate) fn line(self) -> String {
+        let Self { spent, cap, .. } = self;
+        if self.reached() {
+            format!(
+                "model: the hourly spend cap is reached: {spent:.2} of {cap:.2} USD in the last hour; background work waits"
+            )
+        } else {
+            format!(
+                "model: the spend is under the hourly cap again: {spent:.2} of {cap:.2} USD in the last hour; background work goes on"
+            )
+        }
+    }
+
     /// The `spend_cap` part of the agent's `status`: `state` is `off`, `under` or `reached`, the
     /// amounts are in dollars, and `frees_at` (RFC 3339, UTC) is there while the cap is reached.
     #[must_use]
@@ -124,14 +169,49 @@ impl Spend {
         Self(Arc::new(Inner {
             clock,
             state: Mutex::new(State::default()),
+            mirror: None,
         }))
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<Change> {
+        let mut state = lock(&self.0.state);
+        state.expire(self.0.clock.now());
+        state
+            .costs
+            .iter()
+            .map(|(at, cost)| Change::Charge(*at, cost.to_bits()))
+            .chain(std::iter::once(Change::Reached(state.reached)))
+            .collect()
+    }
+
+    pub(crate) fn restore(changes: Vec<Change>, mirror: fn(Change)) -> Self {
+        let mut state = State::default();
+        for change in changes {
+            state.apply(change);
+        }
+        Self(Arc::new(Inner {
+            clock: Arc::new(SystemClock),
+            state: Mutex::new(state),
+            mirror: Some(mirror),
+        }))
+    }
+
+    pub(crate) fn record(&self, change: Change) {
+        let mut state = lock(&self.0.state);
+        state.expire(self.0.clock.now());
+        state.apply(change);
     }
 
     /// Adds the cost of a call that ended now. A call that cost nothing is not kept.
     pub fn add(&self, cost: f64) {
         if cost.is_finite() && cost > 0.0 {
+            let mut state = lock(&self.0.state);
             let now = self.0.clock.now();
-            lock(&self.0.state).costs.push_back((now, cost));
+            state.expire(now);
+            state.costs.push_back((now, cost));
+            if let Some(mirror) = self.0.mirror {
+                mirror(Change::Charge(now, cost.to_bits()));
+            }
         }
     }
 
@@ -141,13 +221,7 @@ impl Spend {
     pub fn check(&self, cap: f64) -> Cap {
         let now = self.0.clock.now();
         let mut state = lock(&self.0.state);
-        while state
-            .costs
-            .front()
-            .is_some_and(|(at, _)| *at + WINDOW <= now)
-        {
-            state.costs.pop_front();
-        }
+        state.expire(now);
         let spent = state.costs.iter().fold(0.0, |sum, (_, cost)| sum + cost);
         let frees_at = if cap > 0.0 && spent >= cap {
             frees_at(&state.costs, cap)
@@ -161,15 +235,10 @@ impl Spend {
         };
         if checked.reached() != state.reached {
             state.reached = checked.reached();
-            if state.reached {
-                eprintln!(
-                    "model: the hourly spend cap is reached: {spent:.2} of {cap:.2} USD in the last hour; background work waits"
-                );
-            } else {
-                eprintln!(
-                    "model: the spend is under the hourly cap again: {spent:.2} of {cap:.2} USD in the last hour; background work goes on"
-                );
+            if let Some(mirror) = self.0.mirror {
+                mirror(Change::Reached(state.reached));
             }
+            Event::SpendCap(checked).emit();
         }
         checked
     }
@@ -192,6 +261,36 @@ mod tests {
 
     fn minutes(n: u64) -> SystemTime {
         START + Duration::from_mins(n)
+    }
+
+    #[test]
+    fn only_unexpired_charges_survive_a_lock_and_their_deadline_does_not_move() {
+        struct Time(Mutex<SystemTime>);
+        impl Clock for Time {
+            fn now(&self) -> SystemTime {
+                *lock(&self.0)
+            }
+        }
+        let clock = Arc::new(Time(Mutex::new(minutes(0))));
+        let supervisor = Spend::with_clock(clock.clone());
+        supervisor.add(0.5);
+        *lock(&clock.0) = minutes(12);
+        supervisor.add(0.000_012_34);
+        assert!(supervisor.check(0.4).reached());
+        // The first charge aged out while locked. Preserve the second even though
+        // it would round to zero in the diagnostic log.
+        *lock(&clock.0) = minutes(60);
+        let snapshot = supervisor.snapshot();
+        assert!(matches!(snapshot.as_slice(), [
+            Change::Charge(at, bits), Change::Reached(true)
+        ] if *at == minutes(12) && *bits == 0.000_012_34_f64.to_bits()));
+        assert_eq!(supervisor.check(0.000_01).frees_at, Some(minutes(72)));
+        *lock(&clock.0) = minutes(72);
+        assert!(!supervisor.check(0.000_01).reached());
+        assert!(matches!(
+            supervisor.snapshot().as_slice(),
+            [Change::Reached(false)]
+        ));
     }
 
     #[test]

@@ -703,7 +703,7 @@ impl Inner {
             }
         });
         // The line says how it ended and nothing else.
-        eprintln!("setup run: {}", lock(&self.run).step.as_str());
+        crate::diagnostics::Event::Setup(lock(&self.run).step).emit();
     }
 
     fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {

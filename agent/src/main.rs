@@ -175,7 +175,8 @@ fn run() -> std::io::Result<()> {
     if let Some(pm_store) = &pm_store {
         activity.set_urgent(pm_store.clone());
     }
-    let model_state = construct_agent::model::ModelState::default();
+    let model_state = construct_agent::model::ModelState::default()
+        .with_spend(construct_agent::vault::worker::spend());
     let settings = open_settings();
     let dashboard = open_dashboard(settings.clone());
     // Built before the socket server: a chat answer runs on this runtime, driven by the
