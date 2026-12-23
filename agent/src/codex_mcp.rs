@@ -73,7 +73,7 @@ impl CodexMemory {
         apps.extend(search.home.as_ref().map(|home| home.join("Applications")));
         Self {
             apps,
-            ..Self::new(search, exe, crate::ipc::absolute_env_path(RUNTIME_VAR))
+            ..Self::new(search, exe, crate::ipc::server_runtime_dir())
         }
     }
 
@@ -100,9 +100,7 @@ impl CodexMemory {
         let Ok(server) = serde_json::from_str::<Value>(answer) else {
             return false;
         };
-        let env = self
-            .runtime_dir()
-            .map_or(Value::Null, |dir| json!({ RUNTIME_VAR: dir }));
+        let env = self.env();
         let transport = &server["transport"];
         server["enabled"] == true
             && transport["type"] == "stdio"
@@ -112,6 +110,12 @@ impl CodexMemory {
             && transport["env_vars"].as_array().is_none_or(Vec::is_empty)
             && transport["cwd"].is_null()
             && UNSET_BY_ADD.iter().all(|key| server[*key].is_null())
+    }
+
+    /// The `env` of the server a connect adds, as `codex mcp get --json` shows it.
+    fn env(&self) -> Value {
+        self.runtime_dir()
+            .map_or(Value::Null, |dir| json!({ RUNTIME_VAR: dir }))
     }
 
     /// The arguments of `codex mcp add` that make this binary the `construct` server.
@@ -174,8 +178,8 @@ impl CodexMemory {
     }
 
     /// Connects again when Codex's `construct` server still starts the agent of the app under
-    /// its old name. A server the person changed is left alone: `codex mcp add` would drop what
-    /// they set.
+    /// its old name. A server that differs from what a connect writes in more than the program
+    /// and the runtime directory is left alone: `codex mcp add` would drop what the person set.
     pub fn repoint(&self) {
         if !is_agent_of_app(&self.exe) {
             return;
@@ -191,17 +195,25 @@ impl CodexMemory {
         ) else {
             return;
         };
-        let Ok(server) = serde_json::from_str::<Value>(&done.out) else {
+        let Ok(mut server) = serde_json::from_str::<Value>(&done.out) else {
             return;
         };
-        let unchanged =
-            server["enabled"] == true && UNSET_BY_ADD.iter().all(|key| server[*key].is_null());
-        if done.success
-            && unchanged
-            && server["transport"]["command"]
-                .as_str()
-                .is_some_and(|command| left_by_the_rename(command, &self.exe))
-        {
+        let transport = &server["transport"];
+        let old = transport["command"]
+            .as_str()
+            .is_some_and(|command| left_by_the_rename(command, &self.exe));
+        let only_the_runtime_dir = match &transport["env"] {
+            Value::Null => true,
+            Value::Object(env) => env.keys().all(|key| key == RUNTIME_VAR),
+            _ => false,
+        };
+        if !(done.success && old && only_the_runtime_dir) {
+            return;
+        }
+        // With the program and the runtime directory of this agent, is it what a connect writes?
+        server["transport"]["command"] = json!(self.exe);
+        server["transport"]["env"] = self.env();
+        if self.is_this(&server.to_string()) {
             let _ = self.connect();
         }
     }
@@ -292,6 +304,38 @@ mod tests {
             ),
         );
         on_path(dir)
+    }
+
+    #[test]
+    fn only_a_server_as_a_connect_wrote_it_for_the_old_app_is_repointed() {
+        let dir = scratch("codex-renamed");
+        let search = fake_codex(&dir);
+        let old = "/nonexistent/Construct Browser.app/Contents/Resources/construct-agent";
+        let new = "/Apps/Construct.app/Contents/Resources/construct-agent";
+        let after = CodexMemory::new(search, new.into(), Some(RUNTIME.into()));
+        let written = |change: fn(&mut Value)| {
+            let mut server: Value = serde_json::from_str(GET_ANSWER).unwrap();
+            server["transport"]["command"] = json!(old);
+            server["transport"]["env"] = json!({ RUNTIME_VAR: "/gone/memory/tmp" });
+            change(&mut server);
+            fs::write(dir.join("server"), server.to_string()).unwrap();
+            after.repoint();
+            fs::read_to_string(dir.join("server")).unwrap()
+        };
+        let changes: [fn(&mut Value); 6] = [
+            |server| server["enabled"] = json!(false),
+            |server| server["transport"]["args"] = json!(["mcp", "--verbose"]),
+            |server| server["transport"]["env"]["A"] = json!("b"),
+            |server| server["transport"]["env_vars"] = json!(["HOME"]),
+            |server| server["transport"]["cwd"] = json!("/nonexistent"),
+            |server| server["tool_timeout_sec"] = json!(30),
+        ];
+        for change in changes {
+            assert!(written(change).contains(old));
+        }
+        assert!(written(|_| {}).contains(new));
+        assert_eq!(state(&after.get()), "connected");
+        let _ = fs::remove_dir_all(dir);
     }
 
     fn codex_in(dir: &Path) -> CodexMemory {

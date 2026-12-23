@@ -52,7 +52,7 @@ impl ClaudeAppMemory {
         Self::new(
             connectors::claude_app_dir(home),
             exe,
-            crate::ipc::absolute_env_path(crate::ipc::RUNTIME_VAR),
+            crate::ipc::server_runtime_dir(),
         )
     }
 
@@ -149,26 +149,33 @@ impl ClaudeAppMemory {
     }
 
     /// Points the `construct` server at this agent when it still starts the one of the app under
-    /// its old name. Only the command changes.
+    /// its old name. The command changes, and the runtime directory when the entry names one,
+    /// as an old entry may name a directory that is gone; the rest is kept.
     pub fn repoint(&self) {
         let Ok(mut config) = self.read() else {
             return;
         };
-        let Some(command) = config
+        let Some(server) = config
             .get_mut(SERVERS)
             .and_then(|servers| servers.get_mut(SERVER_NAME))
-            .and_then(|server| server.get_mut("command"))
         else {
             return;
         };
-        if command
+        if !server["command"]
             .as_str()
             .is_some_and(|old| left_by_the_rename(old, &self.exe))
         {
-            *command = Value::String(self.exe.clone());
-            let written = self.write(&config).map(|()| State::Connected);
-            eprintln!("claude app memory: repoint: {}", outcome_name(written));
+            return;
         }
+        server["command"] = Value::String(self.exe.clone());
+        let named = server
+            .get_mut("env")
+            .and_then(|env| env.get_mut(crate::ipc::RUNTIME_VAR));
+        if let (Some(dir), Some(value)) = (&self.runtime_dir, named) {
+            *value = json!(dir.to_string_lossy());
+        }
+        let written = self.write(&config).map(|()| State::Connected);
+        eprintln!("claude app memory: repoint: {}", outcome_name(written));
     }
 
     /// The answer to `claude-app-memory-disconnect`.
@@ -220,11 +227,12 @@ mod tests {
         config[SERVERS][SERVER_NAME] = json!({
             "command": "/nonexistent/Construct Browser.app/Contents/Resources/construct-agent",
             "args": ["mcp"],
-            "env": { "A": "b" }
+            "env": { "A": "b", crate::ipc::RUNTIME_VAR: "/gone/memory/tmp" }
         });
         let (dir, _) = app_with(Some(&config));
-        ClaudeAppMemory::new(dir.clone(), new.into(), None).repoint();
+        ClaudeAppMemory::new(dir.clone(), new.into(), Some(RUNTIME.into())).repoint();
         config[SERVERS][SERVER_NAME]["command"] = json!(new);
+        config[SERVERS][SERVER_NAME]["env"][crate::ipc::RUNTIME_VAR] = json!(RUNTIME);
         assert_eq!(on_disk(&dir), config);
         let _ = fs::remove_dir_all(dir);
     }

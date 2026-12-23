@@ -170,7 +170,8 @@ impl ClaudeMemory {
     }
 
     /// Connects again when the `construct` server of every folder still starts the agent of the
-    /// app under its old name.
+    /// app under its old name. One with arguments, variables or a timeout of the person's own is
+    /// left alone: the connect would drop them.
     pub fn repoint(&self) {
         if !is_agent_of_app(&self.exe) {
             return;
@@ -186,13 +187,24 @@ impl ClaudeMemory {
         ) else {
             return;
         };
-        let mut lines = done.out.lines().map(str::trim);
+        let lines: Vec<&str> = done.out.lines().map(str::trim).collect();
         let of_every_folder = lines
-            .clone()
+            .iter()
             .any(|line| line.starts_with("Scope: User config"));
-        let command = lines.find_map(|line| line.strip_prefix("Command:"));
+        let command = lines.iter().find_map(|line| line.strip_prefix("Command:"));
+        let own_arguments = !lines.contains(&"Args: mcp");
+        // `get` lists the variables under `Environment:`, up to an empty line.
+        let own_variables = lines
+            .iter()
+            .position(|line| *line == "Environment:")
+            .and_then(|at| lines.get(at + 1))
+            .is_some_and(|line| !line.is_empty());
+        let own_timeout = lines.iter().any(|line| line.starts_with("Timeout:"));
         if done.success
             && of_every_folder
+            && !own_arguments
+            && !own_variables
+            && !own_timeout
             && command.is_some_and(|c| left_by_the_rename(c.trim(), &self.exe))
         {
             let _ = self.connect();
@@ -298,6 +310,36 @@ To remove this server, run: claude mcp remove construct -s user\n";
         let other = ClaudeMemory::new(search, AGENT.into());
         other.repoint();
         assert_eq!(state(&before.get()), "connected");
+        // Arguments, variables or a timeout of the person's own would be lost, so the server stays.
+        let server = dir.join("server");
+        let as_connected = fs::read_to_string(&server).unwrap();
+        fs::write(&server, format!("{}\nmcp --verbose\n", old.display())).unwrap();
+        after.repoint();
+        assert_eq!(state(&before.get()), "connected");
+        let script = fs::read_to_string(&claude).unwrap();
+        fs::write(
+            &claude,
+            script.replace(
+                "echo \"  Args: $args\"",
+                "echo \"  Args: $args\"; echo '  Environment:'; echo '    A=b'",
+            ),
+        )
+        .unwrap();
+        fs::write(&server, &as_connected).unwrap();
+        after.repoint();
+        assert_eq!(state(&before.get()), "connected");
+        // As `get` prints an entry with a `timeout`.
+        fs::write(
+            &claude,
+            script.replace(
+                "echo \"  Args: $args\"",
+                "echo \"  Args: $args\"; echo '  Timeout: 60000ms'",
+            ),
+        )
+        .unwrap();
+        after.repoint();
+        assert_eq!(state(&before.get()), "connected");
+        fs::write(&claude, script).unwrap();
         after.repoint();
         assert_eq!(state(&after.get()), "connected");
         let _ = fs::remove_dir_all(dir);
