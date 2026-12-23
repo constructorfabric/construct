@@ -24,6 +24,11 @@ pub fn spend() -> Spend {
     SPEND.get().cloned().unwrap_or_default()
 }
 
+/// Snapshot the pending work while this worker still owns its mounted profile.
+pub fn checkpoint() {
+    super::checkpoint::flush();
+}
+
 pub(super) struct Worker {
     relay: Option<thread::JoinHandle<()>>,
     child: Child,
@@ -162,6 +167,7 @@ pub fn initialize() -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let (mut supervisor, spend) = diagnostics::connect()?;
+    super::checkpoint::initialize(&mount)?;
     SPEND
         .set(spend)
         .map_err(|_| io::Error::other("worker already started"))?;

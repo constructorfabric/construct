@@ -200,9 +200,8 @@ fn run() -> std::io::Result<()> {
     if let Some(pm_store) = &pm_store {
         activity.set_urgent(pm_store.clone());
     }
-    let model_state = construct_agent::model::ModelState::default()
-        .with_spend(construct_agent::vault::worker::spend());
     let settings = open_settings();
+    let model_state = construct_agent::model::ModelState::for_agent(settings.as_ref());
     let dashboard = open_dashboard(settings.clone());
     // Built before the socket server: a chat answer runs on this runtime, driven by the
     // thread of its connection.
@@ -598,15 +597,14 @@ fn run() -> std::io::Result<()> {
     });
 
     // The log readers need no database: they scan on a thread of their own, so neither the
-    // first scan nor a slow disk holds up `status`. The thread stops when `follow_alive` is
-    // dropped, so it is kept until the agent stops (see the end of this function).
-    let follow_alive = spawn_follower(
+    // first scan nor a slow disk holds up `status`. Dropping the sender asks it to stop.
+    let mut follow_alive = Some(spawn_follower(
         &connectors,
         settings.as_ref(),
         observer,
         &activity,
         follow_erase,
-    );
+    ));
 
     let (mut term, mut int) = rt.block_on(async {
         Ok::<_, std::io::Error>((
@@ -617,10 +615,17 @@ fn run() -> std::io::Result<()> {
 
     let result = rt.block_on(async {
         let stop_signal = async {
-            tokio::select! {
+            let signal = tokio::select! {
                 _ = term.recv() => "SIGTERM",
                 _ = int.recv() => "SIGINT",
+            };
+            if construct_agent::vault::worker_root().is_some() {
+                // Stop producing new inputs before handing the queues to the next worker.
+                drop(follow_alive.take());
+                drop(screen_reads_alive.take());
+                construct_agent::vault::worker::checkpoint();
             }
+            signal
         };
         tokio::pin!(stop_signal);
         // The start future lives only inside this block, so a signal drops it before
@@ -725,7 +730,6 @@ fn run() -> std::io::Result<()> {
         stop_all(host, Some(&database)).await;
         result
     });
-    // Only now may the follower stop: it is the last thing running besides the exit.
     drop(follow_alive);
     drop(screen_alive);
     drop(looks_alive);

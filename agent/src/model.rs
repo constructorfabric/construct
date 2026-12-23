@@ -18,6 +18,8 @@
 //! agent's `status`.
 
 use crate::diagnostics::Event;
+use crate::vault::checkpoint::Slot;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -101,6 +103,7 @@ impl ModelHealth {
 #[derive(Clone, Debug, Default)]
 pub struct ModelState {
     inner: Arc<Mutex<StateInner>>,
+    fallback: Arc<Mutex<Fallback>>,
     /// What the calls on Claude Code cost in the last hour, for the cap on the background work.
     spend: Spend,
     /// The last check of Claude Code, for `status` (see `claude_code`).
@@ -115,7 +118,66 @@ struct StateInner {
     rejected: Option<(String, HeaderName, HeaderValue)>,
 }
 
+/// Each flow learns independently whether its selected model needs a fallback.
+#[derive(Debug, Default)]
+pub(crate) struct Fallback {
+    pub generation: u64,
+    pub unavailable: BTreeSet<(Flow, ClaudeModelName)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ModelStatus {
+    // File identity ties the refusal to the exact saved settings without copying
+    // the address, API key, authorization header or a hash of the key.
+    rejected: Option<(u64, std::time::SystemTime)>,
+    unavailable: BTreeSet<(Flow, ClaudeModelName)>,
+}
+
 impl ModelState {
+    /// Restore model status only in a mounted memory worker. A later successful
+    /// response still clears a refusal, even if the API key did not change.
+    #[must_use]
+    pub fn for_agent(settings: Option<&Settings>) -> Self {
+        let state = Self::default().with_spend(crate::vault::worker::spend());
+        if let Some(settings) = settings {
+            state.checkpoint(settings, Slot::for_model("model-status"));
+        }
+        state
+    }
+
+    fn checkpoint(&self, settings: &Settings, slot: Slot) {
+        if let Some(saved) = slot.take::<ModelStatus>() {
+            crate::sync::lock(&self.fallback).unavailable = saved.unavailable;
+            if saved.rejected.is_some()
+                && saved.rejected == settings.file_identity()
+                && let Some(target) = Target::from_settings(&settings.model())
+            {
+                self.reject(&target);
+            }
+        }
+        let state = self.clone();
+        slot.on_erase(move || {
+            state.accept();
+            let mut fallback = crate::sync::lock(&state.fallback);
+            fallback.unavailable.clear();
+            fallback.generation += 1;
+        });
+        let state = self.clone();
+        let settings = settings.clone();
+        slot.on_lock(move || {
+            let rejected = if state.health(&settings.model()) == ModelHealth::KeyRejected {
+                settings.file_identity()
+            } else {
+                None
+            };
+            let unavailable = crate::sync::lock(&state.fallback).unavailable.clone();
+            (rejected.is_some() || !unavailable.is_empty()).then_some(ModelStatus {
+                rejected,
+                unavailable,
+            })
+        });
+    }
+
     /// The state with Claude Code looked for in `search` instead of the agent's own `PATH` and
     /// home; for the tests.
     #[cfg(unix)]
@@ -123,6 +185,7 @@ impl ModelState {
     pub fn with_claude_search(search: crate::claude_code::Search) -> Self {
         Self {
             inner: Arc::default(),
+            fallback: Arc::default(),
             spend: Spend::default(),
             claude: crate::claude_code::Cache::new(search),
         }
@@ -327,9 +390,11 @@ impl ModelGateway {
     #[must_use]
     pub fn with_data_claude(self) -> Self {
         if let Ok(data) = crate::records::data_dir() {
-            self.with_claude(crate::claude_model::ClaudeModel::new(
+            let mut claude = crate::claude_model::ClaudeModel::new(
                 data.join(crate::workspace::GATEWAY_DIR_NAME),
-            ))
+            );
+            claude.fallback = self.state.fallback.clone();
+            self.with_claude(claude)
         } else {
             Event::NoFolder.emit();
             self
@@ -615,6 +680,52 @@ mod tests {
         let short = body(r#"{"max_tokens":500}"#);
         assert_eq!(short["max_tokens"], 500);
         assert!(body("{}").get("max_tokens").is_none());
+    }
+
+    #[test]
+    fn lock_preserves_refusals_without_copying_credentials_or_poisoning_a_new_key() {
+        use crate::settings::Update;
+        use crate::vault::checkpoint::flush_for_test;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let settings = Settings::open(&root).unwrap();
+        settings.apply(Update::parse(r#"{"model":{"api_key":"private-key","model":"m","base_url":"https://private.example/v1"}}"#).unwrap()).unwrap();
+        let open = || {
+            let state = ModelState::default();
+            state.checkpoint(&settings, Slot::test(&root, "model-status"));
+            state
+        };
+        let state = open();
+        state.reject(&Target::from_settings(&settings.model()).unwrap());
+        let selected = (Flow::Labeller, ClaudeModelName::Haiku);
+        crate::sync::lock(&state.fallback)
+            .unavailable
+            .insert(selected);
+        flush_for_test(&root);
+        let saved = Slot::test(&root, "model-status")
+            .take::<serde_json::Value>()
+            .unwrap();
+        assert!(!saved.to_string().contains("private"));
+        Slot::test(&root, "model-status").on_lock(move || Some(saved));
+        flush_for_test(&root);
+        let restored = open();
+        assert_eq!(restored.health(&settings.model()), ModelHealth::KeyRejected);
+        assert!(
+            crate::sync::lock(&restored.fallback)
+                .unavailable
+                .contains(&selected)
+        );
+        flush_for_test(&root);
+        settings
+            .apply(Update::parse(r#"{"model":{"api_key":"replacement"}}"#).unwrap())
+            .unwrap();
+        let changed = open();
+        assert_eq!(changed.health(&settings.model()), ModelHealth::Configured);
+        changed.reject(&Target::from_settings(&settings.model()).unwrap());
+        changed.accept();
+        flush_for_test(&root);
+        assert_eq!(open().health(&settings.model()), ModelHealth::Configured);
+        flush_for_test(&root);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

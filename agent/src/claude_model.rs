@@ -40,7 +40,7 @@
 //! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::ops::Range;
@@ -114,10 +114,9 @@ pub struct ClaudeModel {
     program: Option<PathBuf>,
     search: Option<Search>,
     slots: Arc<Semaphore>,
-    /// The models Claude Code said this account cannot use, while the account's default model
-    /// answered: the calls made through this `ClaudeModel` (one flow's gateway) run on the default
-    /// until the agent starts again.
-    unavailable: Arc<Mutex<BTreeSet<ClaudeModelName>>>,
+    /// A refusal is scoped to the flow and selected model. Gateways of the running
+    /// agent share this history so a lock need not probe an unavailable model again.
+    pub(crate) fallback: Arc<Mutex<crate::model::Fallback>>,
     /// Where the cost of each attempt that gets a result is added, for the cap on the background
     /// work; none for the tests that do not look at it.
     spend: Option<Spend>,
@@ -296,7 +295,7 @@ impl ClaudeModel {
             program: None,
             search: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_CALLS)),
-            unavailable: Arc::default(),
+            fallback: Arc::default(),
             spend: None,
         }
     }
@@ -437,15 +436,23 @@ impl ClaudeModel {
         flow: Flow,
         model: ClaudeModelName,
     ) -> (Once, Option<Spent>) {
-        if !crate::sync::lock(&self.unavailable).contains(&model) {
+        let probe = {
+            let state = crate::sync::lock(&self.fallback);
+            (!state.unavailable.contains(&(flow, model))).then_some(state.generation)
+        };
+        if let Some(generation) = probe {
             let (once, spent) = self.once(prompt, flow, Some(model)).await;
             if !matches!(once, Once::ModelUnavailable) {
                 return (once, spent);
             }
             let (once, spent) = self.once(prompt, flow, None).await;
             if matches!(once, Once::Answer(_) | Once::Refused(_)) {
-                crate::sync::lock(&self.unavailable).insert(model);
-                Event::Fallback(flow, model).emit();
+                let mut state = crate::sync::lock(&self.fallback);
+                if state.generation == generation {
+                    state.unavailable.insert((flow, model));
+                    drop(state);
+                    Event::Fallback(flow, model).emit();
+                }
             }
             return (once, spent);
         }

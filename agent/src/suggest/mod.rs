@@ -51,6 +51,7 @@
 //! not found in the record is replaced by its start, a task or a fact is kept only in the shape
 //! it must have, and "a later session did it" must name a later turn. No record text goes to a log, an error or the status.
 
+mod pending;
 pub mod person;
 pub mod profile;
 pub mod progress;
@@ -219,7 +220,7 @@ struct Inner {
     settings: Settings,
     ask: Arc<dyn Ask>,
     config: Config,
-    queue: std::sync::Mutex<VecDeque<Record>>,
+    queue: std::sync::Mutex<pending::Queue>,
     own: std::sync::Mutex<HashSet<(String, String)>>,
     /// What stops the run going on a suggestion, by the suggestion's id.
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
@@ -271,7 +272,7 @@ const MAX_PRESENCE: usize = 20;
 pub type Clock = Arc<dyn Fn() -> chrono::DateTime<chrono::FixedOffset> + Send + Sync>;
 
 /// One record waiting for a pass: a turn, or one part of a text that is longer than a call.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, Deserialize)]
 struct Record {
     turn: Turn,
     /// `(number, of)` of a part, from 1; none for a text that went whole.
@@ -442,7 +443,7 @@ impl Suggester {
                 settings,
                 ask,
                 config,
-                queue: std::sync::Mutex::new(VecDeque::new()),
+                queue: std::sync::Mutex::default(),
                 own: std::sync::Mutex::new(HashSet::new()),
                 runs: std::sync::Mutex::new(HashMap::new()),
                 progress: std::sync::Mutex::new(HashMap::new()),
@@ -464,6 +465,7 @@ impl Suggester {
                 spend: std::sync::OnceLock::new(),
             }),
         };
+        suggester.resume_pending(crate::vault::checkpoint::Slot::new("suggestions"));
         suggester.time_log_offer_open();
         suggester
     }
@@ -543,7 +545,9 @@ impl Suggester {
     /// Marks a session as the agent's own work (a run): none of its turns is ever offered.
     pub fn ignore(&self, tool: &str, session: &str) {
         lock(&self.inner.own).insert((tool.to_owned(), session.to_owned()));
-        lock(&self.inner.queue).retain(|r| !(r.turn.tool == tool && r.turn.session == session));
+        lock(&self.inner.queue)
+            .waiting
+            .retain(|r| !(r.turn.tool == tool && r.turn.session == session));
     }
 
     /// What a record store calls with every new user turn. It never blocks.
@@ -570,7 +574,7 @@ impl Suggester {
         let read = inner
             .next_read
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut queue = lock(&inner.queue);
+        let queue = &mut lock(&inner.queue).waiting;
         // A window is read again whenever its text changes, and only the newest read is worth
         // asking about: the older one, whole or in parts, goes. Other tools' turns are prompts of
         // their own and stay.
@@ -692,7 +696,7 @@ impl Suggester {
 
     /// Whether a record later than `held`, from a place it was seen in, waits in the queue.
     fn waiting_in(&self, held: &Suggestion) -> bool {
-        lock(&self.inner.queue).iter().any(|r| {
+        lock(&self.inner.queue).waiting.iter().any(|r| {
             compare_times(&r.turn.time, &held.time).is_gt()
                 && seen_in(held, &r.turn.tool, &r.turn.session)
         })
@@ -704,7 +708,9 @@ impl Suggester {
     pub fn forget_unallowed_places(&self) {
         let inner = &self.inner;
         let permits = |place: &str| inner.settings.permits_place(place);
-        lock(&inner.queue).retain(|r| r.turn.tool != SCREEN_TEXT || permits(&r.turn.session));
+        lock(&inner.queue)
+            .waiting
+            .retain(|r| r.turn.tool != SCREEN_TEXT || permits(&r.turn.session));
         lock(&inner.presence).retain(|(place, _)| permits(place));
         let epoch = inner.store.epoch();
         for open in inner.store.open_ones() {
@@ -848,7 +854,7 @@ impl Suggester {
             .load(std::sync::atomic::Ordering::SeqCst);
         // A request the person waits on (Add as my item) has the model first: the records wait in
         // the queue for the next pass, and nothing is lost.
-        while !lock(&self.inner.queue).is_empty() && !self.person_waits() {
+        while !lock(&self.inner.queue).waiting.is_empty() && !self.person_waits() {
             let one = self.call().await;
             total.add(one);
             // Records put back are at the front again: asking now would ask about them a third time.
@@ -860,7 +866,7 @@ impl Suggester {
             self.inner
                 .recovering
                 .store(true, std::sync::atomic::Ordering::SeqCst);
-        } else if lock(&self.inner.queue).is_empty() {
+        } else if lock(&self.inner.queue).waiting.is_empty() {
             self.inner
                 .recovering
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -878,8 +884,9 @@ impl Suggester {
 
     /// The next records that fit a call, in the order they came: at most [`PER_PASS`] and
     /// [`CALL_BYTES`], and always one.
-    fn next_batch(&self) -> Vec<Record> {
-        let mut queue = lock(&self.inner.queue);
+    fn next_batch(&self, now: &chrono::DateTime<chrono::FixedOffset>) -> Arc<Vec<Record>> {
+        let mut pending = lock(&self.inner.queue);
+        let queue = &mut pending.waiting;
         let mut bytes = 0;
         let mut batch = Vec::new();
         while let Some(next) = queue.front() {
@@ -890,7 +897,9 @@ impl Suggester {
             let Some(next) = queue.pop_front() else { break };
             batch.push(next);
         }
-        batch
+        // Collection may have gone off, or midnight passed, since the offer.
+        batch.retain(|r| self.inner.settings.collects(&r.turn.tool) && is_today(&r.turn.time, now));
+        pending.track(batch)
     }
 
     /// One call, with the next records that fit it.
@@ -898,14 +907,8 @@ impl Suggester {
         let inner = &self.inner;
         let mut outcome = Outcome::default();
         let epoch = inner.store.epoch();
-        let batch = self.next_batch();
-        // Collection may have gone off since a turn was queued.
-        // A turn queued before midnight is yesterday's by now.
         let now = self.now();
-        let batch: Vec<Record> = batch
-            .into_iter()
-            .filter(|r| inner.settings.collects(&r.turn.tool) && is_today(&r.turn.time, &now))
-            .collect();
+        let batch = self.next_batch(&now);
         if batch.is_empty() {
             return outcome;
         }
@@ -956,6 +959,9 @@ impl Suggester {
         found
             .suggestions
             .retain(|item| is_the_persons(item, &names));
+        let Some(batch) = lock(&inner.queue).finish(batch) else {
+            return outcome;
+        };
         self.keep(epoch, &batch, &known, &things, found, &mut outcome);
         outcome
     }
@@ -964,23 +970,20 @@ impl Suggester {
     /// After an erasure the batch is gone with the rest; a session marked meanwhile or a source
     /// switched off is not asked about either. When the answers about it could not be read
     /// (`unread`), a record that could not be read in an earlier pass as well is left out.
-    fn put_back(&self, epoch: u64, batch: Vec<Record>, unread: bool, outcome: &mut Outcome) {
+    fn put_back(&self, epoch: u64, batch: Arc<Vec<Record>>, unread: bool, outcome: &mut Outcome) {
         let inner = &self.inner;
         if inner.store.epoch() != epoch {
             return;
         }
-        let mut queue = lock(&inner.queue);
+        let mut pending = lock(&inner.queue);
+        let Some(batch) = pending.finish(batch) else {
+            return;
+        };
+        let queue = &mut pending.waiting;
         // A read of the same window that came while the call was out is newer: it has a higher
         // number than the batch's record. The unsent parts of the batch's own read share its
         // number and stay.
-        let newest: HashMap<String, u64> = queue
-            .iter()
-            .filter(|r| r.turn.tool == SCREEN_TEXT)
-            .fold(HashMap::new(), |mut m, r| {
-                let at = m.entry(r.turn.session.clone()).or_insert(0);
-                *at = (*at).max(r.read);
-                m
-            });
+        let newest = pending::newest_reads(queue);
         for mut record in batch.into_iter().rev() {
             if record.turn.tool == SCREEN_TEXT
                 && newest
@@ -1319,7 +1322,7 @@ impl Suggester {
             }
             // Only a pass with records waiting, or a release to count, is one: a quiet minute is
             // no pass, so the short pause costs nothing and fills no history.
-            if lock(&self.inner.queue).is_empty()
+            if lock(&self.inner.queue).waiting.is_empty()
                 && self
                     .inner
                     .released_by_presence
@@ -2396,7 +2399,7 @@ impl OwnStore for Suggester {
     }
 
     fn erase(&self) -> Result<(), String> {
-        lock(&self.inner.queue).clear();
+        *lock(&self.inner.queue) = pending::Queue::default();
         lock(&self.inner.presence).clear();
         self.inner
             .released_by_presence
