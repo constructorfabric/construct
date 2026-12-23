@@ -4,6 +4,7 @@ import {
   AccordionItem,
   AccordionTrigger,
   Field,
+  FieldGroup,
   FieldLabel,
   NativeSelect,
   NativeSelectOption,
@@ -118,36 +119,38 @@ export function FlowModelsSection({
         <AccordionItem value="advanced" id="flow-models-advanced">
           <AccordionTrigger>{t('FlowModelsSection.Advanced')}</AccordionTrigger>
           <AccordionContent>
-            {flowModels.map(({ flow, model, defaultModel }) => (
-              <Field key={flow}>
-                <FieldLabel htmlFor={`flow-model-${flow}`}>{flowNames[flow] ?? flow}</FieldLabel>
-                <NativeSelect
-                  id={`flow-model-${flow}`}
-                  value={model}
-                  disabled={saving}
-                  onChange={(event) => void choose(flow, event.target.value)}
-                >
-                  {claudeModels.map((name) => (
-                    <NativeSelectOption key={name} value={name}>
-                      {name === defaultModel
-                        ? t('FlowModelsSection.Default', { model: modelNames[name] })
-                        : modelNames[name]}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </Field>
-            ))}
-            <TextFieldRow
-              id="flow-spend-cap"
-              label={t('FlowModelsSection.SpendCap')}
-              value={typedCap}
-              placeholder="0"
-              hint={t('FlowModelsSection.SpendCap.Hint')}
-              error={capError ?? undefined}
-              disabled={saving}
-              onChange={setTypedCap}
-              onBlur={() => void saveCap()}
-            />
+            <FieldGroup>
+              {flowModels.map(({ flow, model, defaultModel }) => (
+                <Field key={flow}>
+                  <FieldLabel htmlFor={`flow-model-${flow}`}>{flowNames[flow] ?? flow}</FieldLabel>
+                  <NativeSelect
+                    id={`flow-model-${flow}`}
+                    value={model}
+                    disabled={saving}
+                    onChange={(event) => void choose(flow, event.target.value)}
+                  >
+                    {claudeModels.map((name) => (
+                      <NativeSelectOption key={name} value={name}>
+                        {name === defaultModel
+                          ? t('FlowModelsSection.Default', { model: modelNames[name] })
+                          : modelNames[name]}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ))}
+              <TextFieldRow
+                id="flow-spend-cap"
+                label={t('FlowModelsSection.SpendCap')}
+                value={typedCap}
+                placeholder="0"
+                hint={t('FlowModelsSection.SpendCap.Hint')}
+                error={capError ?? undefined}
+                disabled={saving}
+                onChange={setTypedCap}
+                onBlur={() => void saveCap()}
+              />
+            </FieldGroup>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
