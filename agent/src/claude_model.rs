@@ -26,14 +26,18 @@
 //! applied, since they tune the answer and do not change its shape. A JSON answer
 //! (`response_format`) is asked for in the instruction and checked: `json_object` must give a JSON
 //! object, `json_schema` a JSON value that the schema accepts. An answer that does not fit is
-//! tried again. The answer's `usage` is the tokens of the attempt that gave it, every token of the
-//! prompt counted, read from the cache or not; each attempt with a result logs its tokens, its cost
-//! and the names of the models it used under the call's [`Flow`] (an attempt that times out has no
+//! tried again; where a final text is accepted, the next attempts are told to reply in the JSON
+//! form. The answer's `usage` is the tokens of the attempt that gave it, every token of the prompt
+//! counted, read from the cache or not; each attempt with a result logs its tokens, its cost and
+//! the names of the models it used under the call's [`Flow`] (an attempt that times out has no
 //! result and logs none). The cost of every answered call also goes to the spend (see `spend`);
 //! a run without a result (timed out or killed) is not counted. The person's text and the text of
-//! `claude`'s answer are never logged; the sign-in is Claude Code's own. The person's Claude Code
+//! `claude`'s answer are never logged; for an answer in neither form, the log names only its keys
+//! that are words of the answer's forms or names of offered functions. The sign-in is Claude
+//! Code's own. The person's Claude Code
 //! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -220,6 +224,27 @@ fn profile_span(text: &str) -> Option<Range<usize>> {
     Some(start..end)
 }
 
+/// Why an answer is a JSON object that holds neither form.
+const NEITHER: &str = "the answer was a JSON object with neither tool_calls nor final";
+/// What the attempts after an answer that was not taken are told, below the turns.
+const NOT_TAKEN: &str = "Your last answer was not accepted. Reply with one JSON object only, with no words around it: call functions, or give {\"final\": \"<one line>\"} when you are done or nothing changes.";
+/// The keys of an answer the log may name: the words of the two forms and of the shapes a call is
+/// often written in. Any other key may be the person's words, and is only counted.
+const KNOWN_KEYS: [&str; 12] = [
+    "tool_calls",
+    "final",
+    "name",
+    "arguments",
+    "function",
+    "tool",
+    "call",
+    "calls",
+    "type",
+    "id",
+    "input",
+    "parameters",
+];
+
 /// The log line of an answer of `kind` taken at `attempt` of `attempts`, after the earlier ones
 /// failed; none at the first attempt.
 fn answered_line(attempt: u32, attempts: u32, kind: &str) -> Option<String> {
@@ -299,7 +324,8 @@ impl ClaudeModel {
                 ));
             }
         };
-        let prompt = request.prompt();
+        let mut prompt = request.prompt();
+        let mut told_not_taken = false;
         if let Some(line) = request.sizes_line(flow) {
             eprintln!("{line}");
         }
@@ -314,9 +340,9 @@ impl ClaudeModel {
                     Err(_) => (Once::Failed("timeout"), None),
                 };
             let tokens = spent.map(|s| s.usage).unwrap_or_default();
-            let failure = match once {
-                Once::Answer(text) => match request.shape(&text) {
-                    Some(shaped) => {
+            let failure: Cow<'static, str> = match once {
+                Once::Answer(text) => {
+                    if let Some(shaped) = request.shape(&text) {
                         if let Some(line) = answered_line(attempt, attempts, &shaped.kind()) {
                             eprintln!("{line}");
                         }
@@ -325,8 +351,19 @@ impl ClaudeModel {
                             Shaped::Calls(calls) => calls_answer(&calls, tokens),
                         });
                     }
-                    None => request.why_not_shaped(&text),
-                },
+                    // The same prompt gets the same answer again: the next attempts are told the
+                    // form.
+                    if request.takes_final() && !told_not_taken {
+                        let _ = write!(prompt.stdin, "\n\n{NOT_TAKEN}");
+                        told_not_taken = true;
+                    }
+                    let why = request.why_not_shaped(&text);
+                    if why == NEITHER {
+                        format!("{why}, {}", request.keys_line(&text)).into()
+                    } else {
+                        why.into()
+                    }
+                }
                 Once::Refused(text) => {
                     if let Some(line) = answered_line(attempt, attempts, "a refusal") {
                         eprintln!("{line}");
@@ -351,8 +388,8 @@ impl ClaudeModel {
                     ));
                 }
                 // With no model asked for, or after the default did not answer either.
-                Once::ModelUnavailable => "the model is not available",
-                Once::Failed(kind) => kind,
+                Once::ModelUnavailable => "the model is not available".into(),
+                Once::Failed(kind) => kind.into(),
             };
             // The kind of failure only: the text is the person's.
             eprintln!("model: Claude Code failed: {failure} (attempt {attempt} of {attempts})");
@@ -720,6 +757,43 @@ impl Request {
         !self.functions.is_empty()
     }
 
+    /// Whether the answer may be the final text in the JSON form: functions are offered and none
+    /// must be called.
+    fn takes_final(&self) -> bool {
+        self.calls_functions() && !self.must_call
+    }
+
+    /// The keys of the first JSON object in `text`, for the log: the keys in [`KNOWN_KEYS`] and the
+    /// names of the offered functions are named, any other key is only counted, and the line says
+    /// whether the object was the whole answer or was found among words.
+    fn keys_line(&self, text: &str) -> String {
+        let Some((object, inner)) = json_values(text)
+            .find_map(|(value, inner)| value.as_object().cloned().map(|object| (object, inner)))
+        else {
+            return "keys: none".to_owned();
+        };
+        let known = |key: &&String| {
+            KNOWN_KEYS.contains(&key.as_str()) || self.functions.iter().any(|f| &f.name == *key)
+        };
+        let named: Vec<&str> = object.keys().filter(known).map(String::as_str).collect();
+        let others = object.len() - named.len();
+        let mut line = String::from("keys: ");
+        line.push_str(&if named.is_empty() {
+            "none named".to_owned()
+        } else {
+            named.join(", ")
+        });
+        if others > 0 {
+            let _ = write!(line, " and {others} other");
+        }
+        line.push_str(if inner == unfenced(text) {
+            ", the whole answer"
+        } else {
+            ", among words"
+        });
+        line
+    }
+
     /// What `claude` is given. With functions, the instructions, the functions and the `<profile>`
     /// block of the first turn are the system prompt, and the turns, with the profile cut out of
     /// the first, go on stdin. The system prompt is then the same in every round and in every
@@ -929,9 +1003,7 @@ impl Request {
             Some(_) => Field::Other,
         };
         match (calls, last) {
-            (Field::Absent, Field::Absent) => {
-                "the answer was a JSON object with neither tool_calls nor final"
-            }
+            (Field::Absent, Field::Absent) => NEITHER,
             (Field::Empty, Field::Absent) => "the answer was an empty list of calls",
             (Field::Absent, Field::Empty) => "the answer was an empty final text",
             (Field::Empty, Field::Empty) => {
@@ -1469,6 +1541,22 @@ mod tests {
         // An answer that is taken has nothing to explain.
         let taken = r#"{"tool_calls":[{"name":"add_fact","arguments":{"text":"x"}}]}"#;
         assert!(matches!(auto.shape(taken), Some(Shaped::Calls(_))));
+    }
+
+    #[test]
+    fn the_log_names_only_the_keys_of_the_forms_and_the_functions_and_none_of_the_text() {
+        let auto = offering("auto");
+        // Any other key may be the person's words, a name among them: it is counted only.
+        assert_eq!(
+            auto.keys_line(r#"{"name":"add_fact","Priya":1,"divorce_lawyer":true}"#),
+            "keys: name and 2 other, the whole answer"
+        );
+        assert_eq!(
+            auto.keys_line(r#"I add it: {"add_fact":{"text":"x"}}"#),
+            "keys: add_fact, among words"
+        );
+        assert_eq!(auto.keys_line("{}"), "keys: none named, the whole answer");
+        assert_eq!(auto.keys_line("words"), "keys: none");
     }
 
     fn call_of(shaped: Option<Shaped>) -> Vec<(String, Value)> {

@@ -673,6 +673,44 @@ async fn a_claude_that_is_signed_out_is_a_401() {
     assert_eq!(rig.runs(), 1);
 }
 
+/// A `claude` that keeps each run's prompt as `prompt-<run>.txt` and answers in words until its
+/// third run, which gives a final text.
+fn words_twice() -> String {
+    format!(
+        "n=$(wc -l < \"$d/runs.txt\" | tr -d ' ')\ncp \"$d/prompt.txt\" \"$d/prompt-$n.txt\"\nif [ \"$n\" -lt 3 ]; then {}; else {}; fi",
+        result("I will add the fact"),
+        result("{\"final\":\"No change\"}"),
+    )
+}
+
+#[tokio::test]
+async fn after_an_answer_that_is_not_taken_the_next_attempts_are_told_the_form_once() {
+    let told = "Your last answer was not accepted";
+    let rig = Rig::new(&words_twice(), SECOND);
+    let response = rig.call(planned()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["choices"][0]["message"]["content"],
+        "No change"
+    );
+    assert_eq!(rig.runs(), 3);
+    assert!(!rig.read("prompt-1.txt").contains(told));
+    assert_eq!(rig.read("prompt-2.txt").matches(told).count(), 1);
+    assert_eq!(rig.read("prompt-3.txt").matches(told).count(), 1);
+
+    // Where a call is required, a final text is not accepted, so nothing tells the model to give one.
+    let mut required = planned();
+    required["tool_choice"] = json!("required");
+    let rig = Rig::new(&words_twice(), SECOND);
+    let unanswered = rig
+        .gateway
+        .proxy_request(SecurityContext::anonymous(), request(&required))
+        .await;
+    assert!(unanswered.is_err());
+    assert_eq!(rig.runs(), 3);
+    assert!(!rig.read("prompt-2.txt").contains(told));
+}
+
 #[tokio::test]
 async fn a_failure_that_may_pass_is_tried_again() {
     let rig = Rig::new(
