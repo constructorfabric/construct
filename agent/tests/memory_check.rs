@@ -59,6 +59,7 @@ impl Sessions for Memories {
                 kind: kind.into(),
                 value: value.into(),
                 text: json!({ "name": value }).to_string(),
+                owner: String::new(),
             })
             .collect();
         Ok(Box::new(Fixed {
