@@ -1,4 +1,5 @@
 import type { VaultApi } from './vault-protocol';
+import type { FirstReadCostApi } from './first-read-cost-protocol';
 import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
 import type { AppUpdateApi } from './app-update-protocol';
@@ -158,6 +159,7 @@ export type ConstructAgentApi = VaultApi &
   MemoryClientApi &
   DashboardApi &
   DashboardSetupApi &
+  FirstReadCostApi &
   ExternalApi &
   FeedbackApi &
   GlasshouseApi &

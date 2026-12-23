@@ -2,6 +2,8 @@ import { TEST_RUN_VARIABLE } from './agent-service';
 import type { CollectionInput, LoadedSettings, SettingsResult } from './agent-settings';
 import type { AgentStatus } from './agent-status';
 import { isRunning, setupPercent } from './dashboard-setup-protocol';
+import { firstReadCostText } from './first-read-cost-text';
+import type { FirstReadCost, FirstReadCostResult } from './first-read-cost-protocol';
 import type { SetupResult, SetupState, SetupStatus } from './dashboard-setup-protocol';
 import { nextMidnight, pausedUntil, resumeReason } from './resume-label';
 import { t } from './translation';
@@ -207,6 +209,8 @@ export interface TrayInput {
   readonly problems: readonly TrayProblem[];
   /** The dashboard setup's status, for the progress of the first read. */
   readonly firstRead: SetupStatus | null;
+  /** What the first read costs, in tokens and API prices; `null` when not known. */
+  readonly firstReadCost: FirstReadCost | null;
   /** The minutes My tracker shows for today; `null` when not known. */
   readonly todayMinutes: number | null;
   /** Why collection that is on collects nothing; `null` when it collects or it is not known. */
@@ -230,7 +234,8 @@ const problemLines = 3;
  * state's own item is that action.
  */
 export function trayView(input: TrayInput): TrayView {
-  const { state, settings, problems, firstRead, todayMinutes, busy, error, now } = input;
+  const { state, settings, problems, firstRead, firstReadCost, todayMinutes, busy, error, now } =
+    input;
   // Collection on with nothing to collect says so, and shows the icon paused: nothing comes in.
   const idle = state === 'on' ? input.idle : null;
   const collection = settings?.ok ? settings.collection : null;
@@ -295,6 +300,7 @@ export function trayView(input: TrayInput): TrayView {
         ? [action('open-status', t('Tray.More', { count: own.length - problemLines }))]
         : []),
       ...(reading ? [text(t('Tray.FirstRead', { percent: setupPercent(firstRead.state, firstRead.progress) }))] : []),
+      ...(reading && firstReadCost !== null ? [text(firstReadCostText(firstReadCost))] : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]
         : []),
@@ -355,6 +361,8 @@ export interface TrayModelDeps {
   readonly readStatus: () => Promise<AgentStatus>;
   /** Reads the dashboard setup's status, for the progress of the first read. */
   readonly readSetup: () => Promise<SetupResult>;
+  /** Reads what the first read has used. */
+  readonly readFirstReadCost: () => Promise<FirstReadCostResult>;
   /** Reads the minutes My tracker shows for today; `null` when not known. */
   readonly readToday: () => Promise<number | null>;
   /** Changes collection, as the switch in Settings does. */
@@ -385,6 +393,7 @@ export class TrayModel {
   /** How many status reads in a row found no running agent. */
   private statusFailures = 0;
   private setup: SetupStatus | null = null;
+  private firstReadCost: FirstReadCost | null = null;
   private todayMinutes: number | null = null;
   private busy = false;
   private error: string | null = null;
@@ -408,10 +417,11 @@ export class TrayModel {
       return;
     }
     const started = this.changes;
-    const [settings, status, setup] = await Promise.all([
+    const [settings, status, setup, cost] = await Promise.all([
       this.deps.read(),
       this.deps.readStatus().catch(() => notAnswering),
       this.deps.readSetup().catch((): SetupResult => ({ ok: false, error: '' })),
+      this.deps.readFirstReadCost().catch((): FirstReadCostResult => ({ ok: false, error: '' })),
     ]);
     if (started !== this.changes) {
       return;
@@ -428,6 +438,7 @@ export class TrayModel {
       this.status = status;
     }
     this.setup = setup.ok ? setup.status : null;
+    this.firstReadCost = cost.ok ? cost.cost : null;
     this.render();
     // The agent resumed by itself, or a change came from elsewhere: an open Settings page is stale.
     if (before !== null && settings.ok && collectionMoved(before, settings)) {
@@ -515,6 +526,7 @@ export class TrayModel {
       settings: this.settings,
       problems: trayProblems(state, this.status),
       firstRead: this.setup,
+      firstReadCost: this.firstReadCost,
       todayMinutes: this.todayMinutes,
       idle: nothingCollected(this.settings, this.status),
       busy: this.busy,

@@ -133,6 +133,8 @@ import {
   MEMORY_CLIENT_GET_CHANNEL,
 } from './memory-client-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
+import { createFirstReadCostHandler } from './first-read-cost-calls';
+import { FIRST_READ_COST_CHANNEL } from './first-read-cost-protocol';
 import {
   SETUP_CANCEL_CHANNEL,
   SETUP_START_CHANNEL,
@@ -712,6 +714,11 @@ function startApp(): void {
     handleWorkspace(MEMORY_ERASING_CHANNEL, () => memory.erasing());
     handleWorkspace(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
+    const firstReadCost = createFirstReadCostHandler({
+      env: process.env,
+      platform: process.platform,
+    });
+    handleWorkspace(FIRST_READ_COST_CHANNEL, () => firstReadCost());
     const memoryClients = createMemoryClientHandlers({
       env: process.env,
       platform: process.platform,
@@ -926,6 +933,10 @@ function startApp(): void {
         save: (input) => traySettings.saveCollection(input),
         readStatus: () => readAgentStatus(process.env, process.platform),
         readSetup: () => traySetup.status(),
+        readFirstReadCost: createFirstReadCostHandler({
+          env: process.env,
+          platform: process.platform,
+        }),
         readToday: () => todayTracked(trayDashboard, new Date()),
         openPane: (grant) => {
           const address = systemPaneAddress(grant);
