@@ -1,3 +1,5 @@
+// Worker stdout and stderr are discarded. Route model diagnostics through Event.
+#![deny(clippy::print_stderr, clippy::print_stdout)]
 //! The model route of the host: a small gateway of our own that stands in for OAGW.
 //!
 //! Construct looks up `dyn ServiceGatewayClientV1` in its client hub for every model call and
@@ -15,6 +17,7 @@
 //! in the header of a call in progress. It is in no `Debug` output, error, log line or the
 //! agent's `status`.
 
+use crate::diagnostics::Event;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -323,14 +326,13 @@ impl ModelGateway {
     #[cfg(unix)]
     #[must_use]
     pub fn with_data_claude(self) -> Self {
-        match crate::records::data_dir() {
-            Ok(data) => self.with_claude(crate::claude_model::ClaudeModel::new(
+        if let Ok(data) = crate::records::data_dir() {
+            self.with_claude(crate::claude_model::ClaudeModel::new(
                 data.join(crate::workspace::GATEWAY_DIR_NAME),
-            )),
-            Err(e) => {
-                eprintln!("model: Claude Code cannot answer model calls: {e}");
-                self
-            }
+            ))
+        } else {
+            Event::NoFolder.emit();
+            self
         }
     }
 
@@ -487,7 +489,7 @@ impl ServiceGatewayClientV1 for ModelGateway {
         #[cfg(unix)]
         if self.settings.harness() == Harness::ClaudeCode {
             let Some(claude) = &self.claude else {
-                eprintln!("model: Claude Code is the harness but the host has no folder for it");
+                Event::NoFolder.emit();
                 return Err(CanonicalError::service_unavailable().create());
             };
             return match claude
@@ -506,7 +508,7 @@ impl ServiceGatewayClientV1 for ModelGateway {
             };
         }
         let Some(target) = Target::from_settings(&self.settings.model()) else {
-            eprintln!("model: not configured, set the address, the model and the key in Settings");
+            Event::NotConfigured.emit();
             return Err(CanonicalError::service_unavailable().create());
         };
         let mut body = with_model(body, &target.model);
@@ -534,29 +536,22 @@ impl ServiceGatewayClientV1 for ModelGateway {
                         // Not retried: the key stays as wrong as it was. The user is told in
                         // `status` and in the log, and saves another key in Settings.
                         self.state.reject(&target);
-                        eprintln!(
-                            "model: the API rejected the key ({status}); save a working key in Settings"
-                        );
+                        Event::RejectedKey(status).emit();
                     } else if status.is_success() {
                         self.state.accept();
-                        if let Some(line) = tokens_line(&answer) {
-                            eprintln!("{line}");
-                        }
+                        log_tokens(&answer);
                     } else {
-                        eprintln!("model: the API answered {status}");
+                        Event::ApiStatus(status, None).emit();
                     }
                     return Ok(answer_response(status, answer));
                 }
                 Ok((status, _)) => {
-                    eprintln!("model: the API answered {status} (attempt {attempt} of {ATTEMPTS})");
+                    Event::ApiStatus(status, Some((attempt, ATTEMPTS))).emit();
                     last = Some(Some(status));
                 }
                 Err(e) => {
                     // A transport error can quote the URL; the key is never in the URL.
-                    eprintln!(
-                        "model: the call failed: {} (attempt {attempt} of {ATTEMPTS})",
-                        failure_kind(&e)
-                    );
+                    Event::ApiFailure(failure_kind(&e), attempt, ATTEMPTS).emit();
                     last = Some(None);
                 }
             }
@@ -572,15 +567,17 @@ impl ServiceGatewayClientV1 for ModelGateway {
     }
 }
 
-/// The log line of the tokens an answer reports: numbers only, none of the text.
-fn tokens_line(answer: &[u8]) -> Option<String> {
-    let reply: serde_json::Value = serde_json::from_slice(answer).ok()?;
-    let usage = reply.get("usage")?;
-    Some(format!(
-        "model: tokens in={} out={}",
-        usage["prompt_tokens"].as_u64().unwrap_or(0),
-        usage["completion_tokens"].as_u64().unwrap_or(0),
-    ))
+/// Record only the token counts from a successful API response.
+pub(crate) fn log_tokens(answer: &[u8]) {
+    if let Ok(reply) = serde_json::from_slice::<serde_json::Value>(answer)
+        && let Some(usage) = reply.get("usage")
+    {
+        Event::Tokens {
+            input: usage["prompt_tokens"].as_u64().unwrap_or(0),
+            output: usage["completion_tokens"].as_u64().unwrap_or(0),
+        }
+        .emit();
+    }
 }
 
 fn failure_kind(e: &reqwest::Error) -> &'static str {

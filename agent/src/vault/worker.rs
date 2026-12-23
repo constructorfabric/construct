@@ -2,7 +2,7 @@
 //! targets are unique per lease, so a long-running MCP conversation cannot
 //! reuse an expired connection after a subsequent unlock.
 use super::WORKER;
-use crate::ipc;
+use crate::{diagnostics, ipc};
 use rustix::process::{Pid, Signal, kill_process};
 use std::fs;
 use std::io::{self, Read};
@@ -11,7 +11,7 @@ use std::os::unix::{
     process::CommandExt,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -66,7 +66,8 @@ impl Worker {
         ipc::create_private_dir(&temp)?;
         ipc::create_private_dir(&mount.join("data/construct"))?;
         let name = format!("w{:.16}", uuid::Uuid::new_v4().simple().to_string());
-        let child = Command::new(std::env::current_exe()?)
+        let mut command = Command::new(std::env::current_exe()?);
+        command
             .arg("memory-worker")
             .arg(root)
             .env("CONSTRUCT_WORKER_SOCKET", &name)
@@ -76,11 +77,9 @@ impl Worker {
             .env("CONSTRUCT_RUNTIME", &runtime)
             .env("TMPDIR", temp)
             .current_dir(&mount)
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .process_group(0);
+        // The relay drains independently. Locking must never wait on a log sink.
+        let (child, _relay) = diagnostics::spawn(command, io::stderr())?;
         let target = runtime.join(name);
         let mut service = Self {
             child,
@@ -146,12 +145,13 @@ pub fn initialize() -> io::Result<()> {
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
+    let mut supervisor = diagnostics::connect()?;
     WORKER
         .set(root)
         .map_err(|_| io::Error::other("worker already started"))?;
-    // The supervisor holds the only writer. An abrupt exit closes it too.
+    // Only the supervisor holds the peer socket. An abrupt exit closes it too.
     thread::spawn(move || {
-        let _ = io::stdin().read_exact(&mut [0]);
+        let _ = supervisor.read_exact(&mut [0]);
         let _ = kill_process(rustix::process::getpid(), Signal::TERM);
         thread::sleep(Duration::from_secs(6));
         std::process::exit(1);

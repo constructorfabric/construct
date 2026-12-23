@@ -1470,15 +1470,7 @@ impl Labeller {
         loop {
             let outcome = self.pass(OffsetDateTime::now_utc()).await;
             if outcome != Outcome::default() {
-                eprintln!(
-                    "labels: {} labelled, {} without a task, {} unattended, {} unreadable, {} refused, {} unanswered",
-                    outcome.labelled,
-                    outcome.empty,
-                    outcome.skipped,
-                    outcome.unreadable,
-                    outcome.refused,
-                    outcome.unanswered
-                );
+                crate::diagnostics::Event::Labels(outcome).emit();
             }
             tokio::time::sleep(EVERY).await;
         }

@@ -1333,27 +1333,7 @@ impl Suggester {
                 || o.unreadable > 0
                 || o.unavailable
             {
-                eprintln!(
-                    "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), \
-                     {} released, {} not kept{}{}",
-                    o.asked,
-                    o.added,
-                    o.held,
-                    o.known,
-                    o.closed,
-                    o.closed_held,
-                    o.released,
-                    o.dropped,
-                    if o.unreadable > 0 {
-                        format!(
-                            ", {} answers unreadable, {} put back, {} given up",
-                            o.unreadable, o.put_back, o.given_up
-                        )
-                    } else {
-                        String::new()
-                    },
-                    if o.unavailable { ", no answer" } else { "" },
-                );
+                crate::diagnostics::Event::Suggestions(o).emit();
             }
         }
     }

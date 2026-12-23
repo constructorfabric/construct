@@ -8,6 +8,7 @@ This never accesses a user's Keychain or registers a login agent.
 """
 
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import mmap
 import os
@@ -19,6 +20,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -198,6 +200,45 @@ def legacy_policy(temp, helper):
     print("Legacy profile keeps its choice without affecting reinstalls", flush=True)
 
 
+def check_worker_log(public, agent_log, marker):
+    """Use a local model so the real worker has a known token count and private text."""
+    secret = marker.decode()
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            matches = marker in body
+            reply = json.dumps({
+                "choices": [{"message": {"role": "assistant", "content": secret}}],
+                "usage": {"prompt_tokens": 1234 if matches else 1, "completion_tokens": 56},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+    with HTTPServer(("127.0.0.1", 0), Model) as server:
+        settings = {"model": {"base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                              "model": "local", "api_key": secret}}
+        saved = request(public, "settings-set " + json.dumps(settings))
+        assert "error" not in saved, "Could not configure disposable model"
+        query = {"kinds": [{"kind": "project", "names": [secret],
+                            "candidates": [{"id": "1", "name": "Test project"}]}]}
+        # Background calls may also arrive while the model is configured.
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            assert request(public, "memory-match " + json.dumps(query))["state"] == "working"
+            wait_for(lambda: b"model: tokens in=1234 out=56" in agent_log.read_bytes().splitlines(),
+                     "Worker usage missing from the agent log")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert marker not in agent_log.read_bytes(), "Private content reached the agent log"
+    print("Model usage reached the supervisor log without private content", flush=True)
+
+
 def exercise(temp, agent):
     home = temp / "home"
     run = temp / "run"
@@ -280,7 +321,9 @@ def exercise(temp, agent):
         proc.wait(timeout=45)
         (temp / "policy-blocked").touch()
         (temp / "deny").touch()
-        proc = subprocess.Popen([agent, "run"], env=env, cwd=temp)
+        agent_log = temp / "agent.log"
+        with agent_log.open("wb") as stderr:
+            proc = subprocess.Popen([agent, "run"], env=env, cwd=temp, stderr=stderr)
         wait_for(control.exists, "No control socket after upgrade")
         existing = request(control, "memory-lock-status")
         assert existing["privacy"]["enabled"] and existing["privacy"]["asked"], existing
@@ -371,9 +414,11 @@ def exercise(temp, agent):
         unlock()
         assert (profile / "sample").read_bytes() == marker
         print("Worker crash stopped PostgreSQL and allowed a clean reopen", flush=True)
+        check_worker_log(public, agent_log, marker)
         proc.kill()
         proc.wait()
         wait_for(detached, "Watcher did not eject after supervisor death")
+        assert marker not in agent_log.read_bytes(), "Private content reached the agent log"
         check_ciphertext(data, marker)
         print("Verified memory persistence, old volume isolation and crash cleanup")
     finally:
