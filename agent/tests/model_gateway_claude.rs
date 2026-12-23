@@ -28,6 +28,7 @@ mod common;
 use common::step_clock::StepClock;
 
 const SECRET: &str = "the-persons-own-words-4711";
+const PROFILE: &str = "the-persons-profile-2093";
 
 struct Rig {
     base: PathBuf,
@@ -195,9 +196,19 @@ fn with_tools(mut body: Value) -> Value {
     body
 }
 
+/// A call with tools as Construct's planner makes it: the person's words in the record, then the
+/// profile, in the first turn.
+fn planned() -> Value {
+    let mut body = with_tools(plain());
+    body["messages"][1]["content"] = json!(format!(
+        "<record>\n{SECRET}\n</record>\n\n<profile>\n{PROFILE}\n</profile>"
+    ));
+    body
+}
+
 /// The second round of a call with tools: the first round's call of `add_fact` and its result.
 fn after_a_call() -> Value {
-    let mut body = with_tools(plain());
+    let mut body = planned();
     let messages = body["messages"].as_array_mut().unwrap();
     messages.push(json!({
         "role": "assistant",
@@ -217,7 +228,7 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
     let calls =
         json!({ "tool_calls": [{ "name": "add_fact", "arguments": { "text": "drinks tea" } }] });
     let rig = Rig::new(&result(&calls.to_string()), SECOND);
-    let response = rig.call(with_tools(plain())).await;
+    let response = rig.call(planned()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_json(response).await;
     let choice = &body["choices"][0];
@@ -233,8 +244,8 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
     assert_eq!(arguments, json!({ "text": "drinks tea" }));
     // Construct's planner counts the tokens of every round.
     assert!(body["usage"]["prompt_tokens"].is_u64());
-    // Claude Code is told the function, the two forms of the answer and the first turn in the
-    // system prompt, which only this user can read.
+    // Claude Code is told the function, the two forms of the answer and the profile in the system
+    // prompt, which only this user can read, and the record on stdin.
     let first_system = rig.read("system.txt");
     for part in [
         "<functions>",
@@ -242,13 +253,16 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
         "Add a fact about the person.",
         "\"final\"",
         "Learn the facts.",
-        SECRET,
+        PROFILE,
     ] {
         assert!(first_system.contains(part), "{part}");
     }
+    assert!(!first_system.contains(SECRET));
     assert!(rig.read("system-mode.txt").starts_with("-rw-------"));
-    assert!(!rig.read("prompt.txt").contains(SECRET));
-    assert!(!rig.read("args.txt").contains(SECRET));
+    let prompt = rig.read("prompt.txt");
+    assert!(prompt.contains(SECRET) && !prompt.contains(PROFILE));
+    let args = rig.read("args.txt");
+    assert!(!args.contains(SECRET) && !args.contains(PROFILE));
 
     let rig = Rig::new(&result("{\"final\":\"done\"}"), SECOND);
     let response = rig.call(after_a_call()).await;
@@ -257,14 +271,14 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
     assert_eq!(choice["finish_reason"], "stop");
     assert_eq!(choice["message"]["content"], "done");
     assert!(choice["message"].get("tool_calls").is_none());
-    // The next round has the same system prompt, so Claude Code reads it from the cache; only the
-    // earlier call and its result go on stdin.
+    // The next round has the same system prompt, so Claude Code reads it from the cache; the
+    // record, the earlier call and its result go on stdin.
     assert_eq!(rig.read("system.txt"), first_system);
     let prompt = rig.read("prompt.txt");
-    for part in ["call_first", "drinks tea", "Tool result", "stored"] {
+    for part in [SECRET, "call_first", "drinks tea", "Tool result", "stored"] {
         assert!(prompt.contains(part), "{part}");
     }
-    assert!(!prompt.contains(SECRET) && !prompt.contains("<functions>"));
+    assert!(!prompt.contains(PROFILE) && !prompt.contains("<functions>"));
     // The system prompt file is removed after the run.
     let left: Vec<_> = fs::read_dir(rig.base.join("data/model-gateway"))
         .unwrap()
