@@ -35,8 +35,48 @@ struct Inner {
     mirror: Option<fn(Change)>,
 }
 
+/// What the planner's calls used, counted the way the memory check counts: the calls, the tokens
+/// in (cache reads and writes included), the tokens out, and the price at API rates. Numbers only.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Used {
+    pub calls: u64,
+    pub prompt: u64,
+    pub answer: u64,
+    /// Dollars at API rates, as Claude Code reports them.
+    pub usd: f64,
+    /// Calls that report tokens and no price (an API model), so `usd` is short by their cost.
+    pub unpriced: u64,
+}
+
+impl Used {
+    /// What came after `earlier`, a snapshot of the same counter.
+    #[must_use]
+    pub fn since(self, earlier: Self) -> Self {
+        Self {
+            calls: self.calls.saturating_sub(earlier.calls),
+            prompt: self.prompt.saturating_sub(earlier.prompt),
+            answer: self.answer.saturating_sub(earlier.answer),
+            usd: (self.usd - earlier.usd).max(0.0),
+            unpriced: self.unpriced.saturating_sub(earlier.unpriced),
+        }
+    }
+
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            calls: self.calls + other.calls,
+            prompt: self.prompt + other.prompt,
+            answer: self.answer + other.answer,
+            usd: self.usd + other.usd,
+            unpriced: self.unpriced + other.unpriced,
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
+    /// Everything the planner's calls used since the agent started.
+    planner: Used,
     /// The cost of each call with the time it ended, oldest first.
     costs: VecDeque<(SystemTime, f64)>,
     /// The last check found the spend at the cap, and the log said so.
@@ -213,6 +253,19 @@ impl Spend {
                 mirror(Change::Charge(now, cost.to_bits()));
             }
         }
+    }
+
+    /// Adds the usage of a call of the planner. It is kept for as long as the agent runs, apart
+    /// from the hour's spend, which `add` keeps.
+    pub fn add_planner(&self, used: Used) {
+        let mut state = lock(&self.0.state);
+        state.planner = state.planner.plus(used);
+    }
+
+    /// What the planner's calls used since the agent started.
+    #[must_use]
+    pub fn planner(&self) -> Used {
+        lock(&self.0.state).planner
     }
 
     /// The spend of the last [`WINDOW`] against `cap`. The first check that finds the cap reached,

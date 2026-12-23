@@ -40,6 +40,7 @@
 //! marks every live prompt stored so far as refused, so none of them goes out later.
 
 mod call;
+mod cost;
 mod gate;
 mod input;
 mod journal;
@@ -63,9 +64,10 @@ use crate::ipc::{create_private_dir, error_response};
 use crate::model::Target;
 use crate::records::{FileSink, Sink, fnv};
 use crate::settings::{Harness, Settings, Update};
-use crate::spend::Spend;
+use crate::spend::{Spend, Used};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
+use cost::{Average, used_json};
 use gate::Gate;
 use input::{MESSAGE_LIMIT, input};
 use journal::{Journal, days_ago, first_start};
@@ -249,6 +251,8 @@ struct BackfillCounts {
     sent: u64,
     stored: u64,
     failed: u64,
+    /// What the planner's calls for this run used, failed prompts included.
+    used: Used,
     error: Option<String>,
 }
 
@@ -285,6 +289,8 @@ struct Inner {
     /// Whose turn it is at the route: the queue's, or a request of the person's.
     gate: Gate,
     counts: Mutex<Counts>,
+    /// What the backfills that ran here used for each prompt, for the estimate of the next.
+    average: Mutex<Average>,
     /// Held while the agent reads or changes the person's settings in the host, so an erasure
     /// and a switch-on never overlap.
     person: Mutex<()>,
@@ -498,6 +504,7 @@ impl Manager {
                 link,
                 timing,
                 journal: Arc::new(Mutex::new(Journal::open(data_dir)?)),
+                average: Mutex::new(Average::load(data_dir)),
                 queue: Mutex::new(Queue::default()),
                 wake: Condvar::new(),
                 gate: Gate::default(),
@@ -1385,6 +1392,7 @@ impl Inner {
                 "prompts": per_tool,
                 "total": total,
                 "would_send": chosen,
+                "estimate": lock(&self.average).estimate(chosen as u64),
             }));
         }
         if self.link.get().is_none() {
@@ -1441,7 +1449,11 @@ impl Inner {
             "stored": b.stored,
             "failed": b.failed,
             "left": backfill_left,
+            "used": used_json(b.used),
         });
+        if backfill_left > 0 {
+            backfill["estimate"] = lock(&self.average).estimate(backfill_left as u64);
+        }
         if let Some(error) = &b.error {
             backfill["error"] = error.clone().into();
         }
@@ -1604,7 +1616,15 @@ impl Inner {
                 self.wait_for_work();
                 continue;
             }
-            match self.send(&connection, &group) {
+            let before = self.planner_used();
+            let result = self.send(&connection, &group);
+            if source == Source::Backfill {
+                // Before the run is settled, so a `done` in `status` has the last call in it.
+                let used = self.planner_used().since(before);
+                let mut counts = lock(&self.counts);
+                counts.backfill.used = counts.backfill.used.plus(used);
+            }
+            match result {
                 Ok((done, sent)) => {
                     strikes.remove(&key);
                     failed_in_a_row = 0;
@@ -1672,9 +1692,22 @@ impl Inner {
         }
     }
 
+    /// What the planner's calls used so far; nothing without a record of the spend.
+    fn planner_used(&self) -> Used {
+        self.spend.get().map(Spend::planner).unwrap_or_default()
+    }
+
+    /// Keeps what a finished or stopped run used per prompt, for the estimate of the next one.
+    fn learn_from(&self, backfill: &BackfillCounts) {
+        lock(&self.average).record(&self.data_dir, backfill.sent, backfill.used);
+    }
+
     fn stop_backfill(&self, reason: &str) {
         lock(&self.queue).backfill = None;
         let mut counts = lock(&self.counts);
+        if counts.backfill.state == "running" {
+            self.learn_from(&counts.backfill);
+        }
         counts.backfill.state = "stopped";
         counts.backfill.error = Some(reason.to_owned());
     }
@@ -1720,6 +1753,7 @@ impl Inner {
             .as_ref()
             .is_none_or(VecDeque::is_empty);
         if finished && counts.backfill.state == "running" {
+            self.learn_from(&counts.backfill);
             counts.backfill.state = "done";
         }
     }

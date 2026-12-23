@@ -61,7 +61,7 @@ use crate::claude_code::{SIGN_IN_HINT, Search};
 use crate::claude_stream::{signed_out, usage_limit};
 use crate::diagnostics::Event;
 use crate::model::{ClaudeModelName, Flow};
-use crate::spend::Spend;
+use crate::spend::{Spend, Used};
 
 /// Most bytes of `claude`'s output read for one attempt.
 const OUTPUT_LIMIT: u64 = chat_core::model::ANSWER_LIMIT as u64;
@@ -507,6 +507,15 @@ impl ClaudeModel {
             let elapsed = started.elapsed();
             if let Some(spend) = &self.spend {
                 spend.add(spent.total_cost_usd);
+                if flow == Flow::Planner {
+                    spend.add_planner(Used {
+                        calls: 1,
+                        prompt: spent.usage.prompt(),
+                        answer: spent.usage.output,
+                        usd: spent.total_cost_usd,
+                        unpriced: 0,
+                    });
+                }
             }
             Event::Usage(flow, spent, elapsed).emit();
         }
