@@ -2698,5 +2698,117 @@
         }
       }
     ]
+  },
+  {
+    "name": "s1-developer-w0-passing-other-side-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at this diff and honestly not sure about it, the person wrote it as a quick pass for review. Ramdrorli Trarvlaxmin opened the PR and I left a comment on the useEffect cleanup, then the build failed on lint. Can you read through the diff and tell me what you'd flag first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Ramdrorli Trarvlaxmin",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Ramdrorli Trarvlaxmin"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w1-passing-other-side-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so the export button on the dashboard kept throwing a 500 in staging, turns out the mock payload was missing fields. can you write a short agenda for the call with Koxdrikkrol Holdings tomorrow?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Koxdrikkrol Holdings",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Koxdrikkrol Holdings"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w1-passing-other-side-2",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please write a short handoff note for Tenkrarpi Vlonzhanbon covering where I left off in the current branch, since they are taking over my open work."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Tenkrarpi Vlonzhanbon",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Tenkrarpi Vlonzhanbon"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w1-passing-other-side-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Build kept failing on the dashboard export button and I couldn't tell why. Turns out Verkrembu Holdings wants the CSV download in by Friday and I haven't even started. Can you write me an agenda for the call with them?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Verkrembu Holdings",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Verkrembu Holdings"
+      }
+    ]
   }
 ]

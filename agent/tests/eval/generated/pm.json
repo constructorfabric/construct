@@ -2731,5 +2731,117 @@
         }
       }
     ]
+  },
+  {
+    "name": "s1-pm-w0-passing-other-side-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a handoff note for Drixskexder Holdings, our account, keep it short pls"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Drixskexder Holdings",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Drixskexder Holdings"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w0-passing-other-side-2",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a handoff note for Skumzhangam Lexvloxzhi, covering what we agreed on the call"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Skumzhangam Lexvloxzhi",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Skumzhangam Lexvloxzhi"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w1-passing-other-side-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "customer",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need an agenda for the call with Moktromgol Group, keep it short"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Moktromgol Group",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Moktromgol Group"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w1-passing-other-side-2",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need talking points for my call with Nirzhurzil Rurzhamzhur."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Nirzhurzil Rurzhamzhur",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Nirzhurzil Rurzhamzhur"
+      }
+    ]
   }
 ]

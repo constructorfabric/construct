@@ -2454,5 +2454,61 @@
         "value": "Zerskardrel"
       }
     ]
+  },
+  {
+    "name": "s1-learner-w0-passing-other-side-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so I'm stuck on the last exercise again, can you write me a short handoff note for Kirkroltrul Vlurzhelko so they can pick up where I left off?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Kirkroltrul Vlurzhelko",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Kirkroltrul Vlurzhelko"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w1-passing-other-side-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person",
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Stuck on my layout critique exercise again, can't get the hierarchy to read right. Can you give me a few talking points for my call with Fondrilskox Vlimzhoxdom?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Fondrilskox Vlimzhoxdom",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "Fondrilskox Vlimzhoxdom"
+      }
+    ]
   }
 ]

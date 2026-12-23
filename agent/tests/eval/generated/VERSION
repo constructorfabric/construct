@@ -1,21 +1,21 @@
 {
   "version": 1,
-  "cases": 340,
+  "cases": 354,
   "by_persona": {
-    "designer": 85,
-    "developer": 86,
-    "learner": 82,
-    "pm": 87
+    "designer": 89,
+    "developer": 90,
+    "learner": 84,
+    "pm": 91
   },
   "by_type": {
     "activity": 24,
     "commitment": 25,
     "competitor": 23,
-    "customer": 29,
-    "person": 43,
+    "customer": 35,
+    "person": 51,
     "product": 120,
     "project": 188,
-    "team": 24,
+    "team": 38,
     "ticket": 29
   },
   "interesting": 160,
