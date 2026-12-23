@@ -12,12 +12,18 @@ interface Read {
   readonly wouldSend: number;
 }
 
-/** An idle manager: the estimate for the prompts a backfill would send. */
+/** An idle manager: the estimate for the prompts that wait, none when none waits. */
 function idle(prompts: number): Record<string, unknown> {
-  return {
+  const base = {
     state: 'idle',
     left: 0,
     used: { calls: 0, in: 0, out: 0, usd: 0, unpriced_calls: 0 },
+  };
+  if (prompts === 0) {
+    return base;
+  }
+  return {
+    ...base,
     estimate: {
       estimate: true,
       basis: 'default',

@@ -37,7 +37,7 @@ export const FIRST_READ_COST_CHANNEL = 'first-read-cost:get';
 /** The agent's `status`: it holds the used totals of a run, and the estimate while none goes. */
 export const statusLine = 'status';
 
-/** The `backfill` of the status; `null` when the agent has none, or has no estimate yet. */
+/** The `backfill` of the status; `null` when the agent has no backfill manager. */
 export function parseCost(line: string): FirstReadCost | null {
   const reply = parseLine(line);
   const backfill = isRecord(reply.facts) ? reply.facts.backfill : undefined;
@@ -65,7 +65,8 @@ export function parseCost(line: string): FirstReadCost | null {
     };
   }
   if (!isRecord(estimate)) {
-    return null;
+    // An idle manager gives an estimate only while history prompts wait.
+    return { kind: 'nothing' };
   }
   if (
     estimate.estimate !== true ||

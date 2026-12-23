@@ -60,8 +60,11 @@ describe('the cost of the first read', () => {
     );
   });
 
-  it('has no cost without a manager, or an idle one with no estimate', () => {
-    expect(parseCost(status({ state: 'idle', used }))).toBeNull();
+  it('says there is nothing to read when an idle manager has no estimate', () => {
+    expect(textOf(status({ state: 'idle', used }))).toMatch(/^Nothing to read/);
+  });
+
+  it('has no cost without a manager', () => {
     expect(parseCost(JSON.stringify({ status: 'running' }))).toBeNull();
   });
 });
