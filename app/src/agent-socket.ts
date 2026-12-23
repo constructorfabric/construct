@@ -28,6 +28,12 @@ export interface CallLimits {
 export const statusLimits: CallLimits = { deadlineMs: 2000, maxReplyChars: 4096 };
 export const settingsLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 4096 };
 /**
+ * `settings-get` and `settings-set`: the reply lists every application and website the screen has
+ * shown lately (the agent keeps each list to 1000 entries), so it grows with use and is far longer
+ * than a short answer. The agent's reply stays under 1 MiB.
+ */
+export const settingsReadLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 1024 * 1024 };
+/**
  * `dashboard-numbers`: the agent reads the activity store, and the answer lists every group of a
  * table and every day of a period, so it is far longer than a status.
  */
