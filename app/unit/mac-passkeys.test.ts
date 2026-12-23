@@ -175,10 +175,7 @@ describe('which files are the main program', () => {
     [bundle, true],
     [`${bundle}/Contents/MacOS/${appExecutableName}`, true],
     [`${bundle}/Contents/Frameworks/Construct Helper.app`, false],
-    [
-      `${bundle}/Contents/Frameworks/Construct Helper.app/Contents/MacOS/Construct Helper`,
-      false,
-    ],
+    [`${bundle}/Contents/Frameworks/Construct Helper.app/Contents/MacOS/Construct Helper`, false],
     [`${bundle}/Contents/Frameworks/Electron Framework.framework`, false],
     [
       `${bundle}/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework`,
