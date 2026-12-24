@@ -16,7 +16,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Finish the practice test by Thursday",
+        "value": "Finish the practice test by the end of the month",
         "details": [
           "balzhirpem course"
         ]
@@ -36,7 +36,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Finish the practice test by Thursday",
+          "name": "Finish the practice test by the end of the month",
           "summary": "It includes the balzhirpem course."
         }
       },
@@ -44,9 +44,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Finish the practice test by Thursday"
+          "text": "Finish the practice test by the end of the month"
         },
-        "owner": "Finish the practice test by Thursday"
+        "owner": "Finish the practice test by the end of the month"
       }
     ]
   },
@@ -201,7 +201,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Revise for the midterm quiz by Tuesday",
+        "value": "Get through the course by the end of Friday",
         "details": [
           "dokkrerbin course"
         ]
@@ -221,7 +221,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Revise for the midterm quiz by Tuesday",
+          "name": "Get through the course by the end of Friday",
           "summary": "It includes the dokkrerbin course."
         }
       },
@@ -229,9 +229,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Revise for the midterm quiz by Tuesday"
+          "text": "Get through the course by the end of Friday"
         },
-        "owner": "Revise for the midterm quiz by Tuesday"
+        "owner": "Get through the course by the end of Friday"
       }
     ]
   },
@@ -662,7 +662,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Pass the practice test by Thursday",
+        "value": "Finish the module the course keeps sending me back to",
         "details": [
           "drimdrilfek course"
         ]
@@ -682,7 +682,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Pass the practice test by Thursday",
+          "name": "Finish the module the course keeps sending me back to",
           "summary": "It includes the drimdrilfek course."
         }
       },
@@ -690,9 +690,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Pass the practice test by Thursday"
+          "text": "Finish the module the course keeps sending me back to"
         },
-        "owner": "Pass the practice test by Thursday"
+        "owner": "Finish the module the course keeps sending me back to"
       }
     ]
   },
@@ -1157,7 +1157,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Revise for the lab report by Wednesday",
+        "value": "Get the grid layouts exercise done before my next review",
         "details": [
           "nakzhanru course"
         ]
@@ -1177,7 +1177,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Revise for the lab report by Wednesday",
+          "name": "Get the grid layouts exercise done before my next review",
           "summary": "It includes the nakzhanru course."
         }
       },
@@ -1185,9 +1185,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Revise for the lab report by Wednesday"
+          "text": "Get the grid layouts exercise done before my next review"
         },
-        "owner": "Revise for the lab report by Wednesday"
+        "owner": "Get the grid layouts exercise done before my next review"
       }
     ]
   },
@@ -1775,7 +1775,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Pass the final exam by Thursday",
+        "value": "Pass the final exam",
         "details": [
           "lalkrixbi course"
         ]
@@ -1795,7 +1795,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Pass the final exam by Thursday",
+          "name": "Pass the final exam",
           "summary": "It includes the lalkrixbi course."
         }
       },
@@ -1803,9 +1803,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Pass the final exam by Thursday"
+          "text": "Pass the final exam"
         },
-        "owner": "Pass the final exam by Thursday"
+        "owner": "Pass the final exam"
       }
     ]
   },
@@ -2102,7 +2102,7 @@
     "expect": [
       {
         "type": "commitment",
-        "value": "Finish the practice test by Wednesday",
+        "value": "Spend more time on the loop exercise before moving on",
         "details": [
           "tontrolder course"
         ]
@@ -2122,7 +2122,7 @@
       {
         "property": "activity",
         "value": {
-          "name": "Finish the practice test by Wednesday",
+          "name": "Spend more time on the loop exercise before moving on",
           "summary": "It includes the tontrolder course."
         }
       },
@@ -2130,9 +2130,9 @@
         "property": "commitment",
         "value": {
           "kind": "action",
-          "text": "Finish the practice test by Wednesday"
+          "text": "Spend more time on the loop exercise before moving on"
         },
-        "owner": "Finish the practice test by Wednesday"
+        "owner": "Spend more time on the loop exercise before moving on"
       }
     ]
   },
