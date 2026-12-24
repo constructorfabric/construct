@@ -480,7 +480,12 @@ describe('which projects are active', () => {
   });
 
   it('is a project with a planned next action, however long ago it was worked on', () => {
-    const next = fact('c', 'commitment', { text: 'Ship it', kind: 'action', due: '2026-11-28' }, 'p');
+    const next = fact(
+      'c',
+      'commitment',
+      { text: 'Ship it', kind: 'action', due: '2026-11-28' },
+      'p',
+    );
     expect(activeAt('2026-10-01T08:00:00', '', next)).toBe(true);
   });
 
@@ -492,5 +497,21 @@ describe('which projects are active', () => {
   it('is only ever a project', () => {
     const book = buildBook(categories(priya));
     expect(cardOf(book.things[0] as Thing, book, now).active).toBe(false);
+  });
+});
+
+describe('a personal fact under its key', () => {
+  it('lists in Personal under its key with the fact as its line, though the person owns it', () => {
+    const book = buildBook(
+      categories(
+        fact('m', 'me', { name: 'Dana' }),
+        fact('f', 'fact', { label: 'Home City', value: 'Berlin' }, 'm'),
+      ),
+    );
+    expect(tabsOf(book, 'personal')).toEqual([{ kind: 'fact', count: 1 }]);
+    expect(tabsOf(book, 'work')).toEqual([]);
+    expect(
+      thingsOf(book, 'personal', 'fact', '').map((thing) => [thing.name, thing.summary]),
+    ).toEqual([['Home City', 'Berlin']]);
   });
 });
