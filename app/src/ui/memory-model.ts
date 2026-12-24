@@ -41,7 +41,13 @@ export function isThingKind(kind: string): boolean {
   return kind !== 'me' && !entryKinds.has(kind);
 }
 
-const knownKinds: ReadonlySet<string> = new Set([...tabKinds.work, ...tabKinds.personal]);
+/**
+ * A fact is a plain personal fact under a key of its own ("Home City": "Berlin"): it lists in
+ * Personal under its key, though the person's own node owns it.
+ */
+const factKind = 'fact';
+
+const knownKinds: ReadonlySet<string> = new Set([...tabKinds.work, ...tabKinds.personal, factKind]);
 
 /** The fields a node of a kind the page does not know may name itself by, in order. */
 const nameFields = ['name', 'title', 'label', 'text'] as const;
@@ -79,7 +85,7 @@ export function fieldName(key: string): string {
 
 /** A thing with no `space` counts as work. */
 export function spaceOf(node: ProfileNodeFact): Space {
-  return node.value.space === 'personal' ? 'personal' : 'work';
+  return node.entity_kind === factKind || node.value.space === 'personal' ? 'personal' : 'work';
 }
 
 /** What the page shows of one thing: its name and what the profile read gives with it. */
@@ -114,7 +120,10 @@ export function thingOf(node: ProfileNodeFact): Thing {
     space: spaceOf(node),
     // A person has no status: what they do is the line under their name.
     status: textOf(value, 'status') || textOf(value, 'profession'),
-    summary: textOf(value, 'summary') || textOf(value, 'description'),
+    summary:
+      textOf(value, 'summary') ||
+      textOf(value, 'description') ||
+      (node.entity_kind === factKind ? textOf(value, 'value') : ''),
     storedAt: new Date(node.stored_at),
   };
 }
