@@ -1,21 +1,14 @@
+import { useCommands } from './queries/commands';
 import { Button, Spinner } from '@gears-frontx/ui-kit';
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ConstructPage } from '../construct-pages';
-import type { Bounds } from '../glasshouse';
+
 import { t } from '../translation';
 import { BrowserBox } from './BrowserBox';
 import styles from './link-panel.module.css';
 import { PasskeyNotice } from './PasskeyNotice';
 import type { LinkPanelView } from './useLinkPanel';
-
-const showPanel = (bounds: Bounds): void => {
-  void window.constructAgent.showLinkPanel(bounds);
-};
-
-const hidePanel = (): void => {
-  void window.constructAgent.hideLinkPanel();
-};
 
 /**
  * The page a link of a chat answer opened, beside the chat: back, forward, reload, the address,
@@ -31,6 +24,9 @@ export function LinkPanel({
   readonly panel: LinkPanelView;
   readonly page: ReactNode;
 }): ReactNode {
+  const commands = useCommands();
+  const showPanel = commands.showLinkPanel;
+  const hidePanel = commands.hideLinkPanel;
   const own = state.page !== null;
   // The page of the app that the panel shows, or holds under a web page.
   const held = state.page ?? state.parked;
@@ -85,7 +81,7 @@ export function LinkPanel({
             aria-label={t('LinkPanel.OpenOutside')}
             title={t('LinkPanel.OpenOutside')}
             // The address goes through the same gate as any other link to the system browser.
-            onClick={() => void window.constructAgent.openLink(state.outsideAddress)}
+            onClick={() => void commands.openLink(state.outsideAddress)}
             icon={<ExternalLink />}
           />
         )}
@@ -109,7 +105,7 @@ export function LinkPanel({
           id="link-panel-passkey"
           openLabel={t('LinkPanel.OpenOutside')}
           // The same gate as the button of the bar: only a web address leaves for the system browser.
-          onOpenOutside={() => void window.constructAgent.openLink(state.outsideAddress)}
+          onOpenOutside={() => void commands.openLink(state.outsideAddress)}
         />
       ) : null}
       {held === null ? null : (

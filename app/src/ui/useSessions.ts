@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { reads } from './queries/bridge';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useId, useMemo } from 'react';
 import type { Rows, SessionsInput } from '../dashboard-protocol';
 import { lostAgent } from './lost-agent';
 
@@ -26,82 +28,42 @@ export interface SessionsList {
 
 /** The sessions of one group, a page at a time, as the agent counted them. */
 export function useSessions(source: SessionsSource): SessionsList {
-  const [list, setList] = useState<Rows | null>(null);
-  const [total, setTotal] = useState<number | null>(null);
-  const [next, setNext] = useState<number | null>(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The page being asked for: a second click on More while it loads asks for nothing.
-  const asking = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  const load = useCallback(
-    (offset: number) => {
-      if (asking.current) {
-        return;
-      }
-      asking.current = true;
-      setLoading(true);
-      setError(null);
-      window.constructAgent
-        .getDashboardSessions({ ...source, offset, limit: pageSize })
-        .then(
-          (result) => {
-            if (!alive.current) {
-              return;
-            }
-            if (result.ok) {
-              if (result.kind === 'blocks') {
-                setList((current) => ({
-                  kind: 'blocks',
-                  rows: [...(current?.kind === 'blocks' ? current.rows : []), ...result.rows],
-                }));
-              } else {
-                setList((current) => ({
-                  kind: 'sessions',
-                  rows: [...(current?.kind === 'sessions' ? current.rows : []), ...result.rows],
-                }));
-              }
-              setTotal(result.total);
-              setNext(result.nextOffset);
-            } else {
-              setError(result.error);
-            }
-          },
-          (failure: unknown) => {
-            if (alive.current) {
-              setError(lostAgent(failure));
-            }
-          },
-        )
-        .finally(() => {
-          asking.current = false;
-          if (alive.current) {
-            setLoading(false);
-          }
-        });
+  // Each dialog owns one immutable source, which can contain private project names.
+  const owner = useId();
+  const { data, isFetching, error, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
+    queryKey: ['dashboard', 'sessions', owner],
+    gcTime: 0,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const result = await reads().getDashboardSessions({
+        ...source,
+        offset: pageParam,
+        limit: pageSize,
+      });
+      if (!result.ok) throw new Error(result.error);
+      return result;
     },
-    // The source of one drill-down never changes: the dialog is drawn anew for another group.
-    [],
-  );
-  useEffect(() => {
-    load(0);
-  }, [load]);
+    getNextPageParam: (page) => page.nextOffset,
+  });
+  const list = useMemo<Rows | null>(() => {
+    if (!data) return null;
+    const { pages } = data;
+    return pages[0]?.kind === 'blocks'
+      ? { kind: 'blocks', rows: pages.flatMap((page) => (page.kind === 'blocks' ? page.rows : [])) }
+      : {
+          kind: 'sessions',
+          rows: pages.flatMap((page) => (page.kind === 'sessions' ? page.rows : [])),
+        };
+  }, [data]);
   return {
     list,
-    total,
-    loading,
-    error,
-    hasMore: next !== null && total !== null,
+    total: data?.pages.at(-1)?.total ?? null,
+    loading: isFetching,
+    error: error ? lostAgent(error) : null,
+    hasMore: hasNextPage,
     more: () => {
-      if (next !== null) {
-        load(next);
-      }
+      if (!data) void refetch({ cancelRefetch: false });
+      else if (hasNextPage) void fetchNextPage({ cancelRefetch: false });
     },
   };
 }

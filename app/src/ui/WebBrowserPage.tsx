@@ -1,8 +1,11 @@
+import { events, reads } from './queries/bridge';
+import { useNativeView } from './queries/snapshot';
+import { useCommands } from './queries/commands';
 import { Button, Input, Spinner } from '@gears-frontx/ui-kit';
 import { ArrowLeft, ArrowRight, ExternalLink, Plus, RotateCw, Star, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { Bounds } from '../glasshouse';
+
 import { t } from '../translation';
 import type { WebBrowserState } from '../web-browser';
 import { BrowserBox, boxMessage } from './BrowserBox';
@@ -10,12 +13,9 @@ import tabStyles from './glasshouse.module.css';
 import { PasskeyNotice } from './PasskeyNotice';
 import styles from './web-browser.module.css';
 
-const hideBrowser = (): void => {
-  void window.constructAgent.hideBrowser();
-};
-
 /** The tabs of the browser, each one's title, which shows it, and a button that closes it. */
 function Tabs({ state }: { readonly state: WebBrowserState | null }): ReactNode {
+  const commands = useCommands();
   return (
     <ul id="browser-tabs" className={tabStyles.tabs} aria-label={t('WebBrowser.Tabs')}>
       {(state?.tabs ?? []).map((tab) => {
@@ -32,7 +32,7 @@ function Tabs({ state }: { readonly state: WebBrowserState | null }): ReactNode 
               aria-current={active ? 'true' : undefined}
               title={title}
               onClick={() => {
-                void window.constructAgent.selectBrowserTab(tab.id);
+                void commands.selectBrowserTab(tab.id);
               }}
             >
               {title}
@@ -45,7 +45,7 @@ function Tabs({ state }: { readonly state: WebBrowserState | null }): ReactNode 
               aria-label={t('WebBrowser.CloseTab', { title })}
               icon={<X />}
               onClick={() => {
-                void window.constructAgent.closeBrowserTab(tab.id);
+                void commands.closeBrowserTab(tab.id);
               }}
             />
           </li>
@@ -61,7 +61,7 @@ function Tabs({ state }: { readonly state: WebBrowserState | null }): ReactNode 
           title={t('WebBrowser.AddTab')}
           icon={<Plus />}
           onClick={() => {
-            void window.constructAgent.newBrowserTab();
+            void commands.newBrowserTab();
           }}
         />
       </li>
@@ -76,7 +76,13 @@ function Tabs({ state }: { readonly state: WebBrowserState | null }): ReactNode 
  * running while another tab or another page of the app is open.
  */
 export function WebBrowserPage(): ReactNode {
-  const [state, setState] = useState<WebBrowserState | null>(null);
+  const commands = useCommands();
+  const { state, show } = useNativeView(
+    'browser',
+    events().onBrowserState,
+    commands.showBrowser,
+    reads().getBrowser,
+  );
   const [draft, setDraft] = useState('');
   const [refused, setRefused] = useState(false);
   const address = state?.address ?? '';
@@ -95,35 +101,24 @@ export function WebBrowserPage(): ReactNode {
     }
   }, [address, activeTab]);
 
-  useEffect(() => {
-    const api = window.constructAgent;
-    const stop = api.onBrowserState(setState);
-    // A window that was reloaded finds the browser as the main process kept it.
-    void api.getBrowser().then(setState);
-    return stop;
-  }, []);
-  const show = useCallback((bounds: Bounds) => {
-    void window.constructAgent.showBrowser(bounds).then(setState);
-  }, []);
-
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     editing.current = false;
-    void window.constructAgent.goBrowser(draft).then((result) => {
+    void commands.goBrowser(draft).then((result) => {
       setRefused(result === 'refused');
     });
   };
   const step = (which: 'back' | 'forward' | 'reload') => () => {
-    void window.constructAgent.stepBrowser(which);
+    void commands.stepBrowser(which);
   };
   // The address goes through the same gate as any other link to the system browser.
   const openOutside = (): void => {
-    void window.constructAgent.openLink(state?.outsideAddress ?? '');
+    void commands.openLink(state?.outsideAddress ?? '');
   };
 
   const bookmarked = state?.bookmarks.some((each) => each.url === address) ?? false;
   const toggleBookmark = (): void => {
-    void window.constructAgent.toggleBookmark(address);
+    void commands.toggleBookmark(address);
   };
 
   const problem = state?.problem ?? null;
@@ -221,7 +216,7 @@ export function WebBrowserPage(): ReactNode {
         id="browser"
         problem={problem}
         show={show}
-        hide={hideBrowser}
+        hide={commands.hideBrowser}
         reload={step('reload')}
       >
         {empty ? (
@@ -240,7 +235,7 @@ export function WebBrowserPage(): ReactNode {
                       className={styles.bookmark}
                       title={bookmark.url}
                       onClick={() => {
-                        void window.constructAgent.goBrowser(bookmark.url);
+                        void commands.goBrowser(bookmark.url);
                       }}
                     >
                       {bookmark.title}

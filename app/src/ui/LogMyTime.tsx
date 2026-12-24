@@ -1,14 +1,12 @@
 import { Badge, Button, Spinner } from '@gears-frontx/ui-kit';
 import { Clock } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext } from 'react';
 import type { ReactNode } from 'react';
-import { LOG_CHECKED_OPTION, LOG_TIME_OPTION, timeCardOf } from '../suggestions-protocol';
+import { SuggestionAgent, useTimeCard } from './queries/suggestions';
+import { LOG_CHECKED_OPTION } from '../suggestions-protocol';
 import type { LogOutcome, Suggestion, SuggestionGroup } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './log-my-time.module.css';
-
-/** How often the button asks where the suggestion stands: as often as the Suggestions page does. */
-const pollMs = 5000;
 
 /** The first line of a report, without its mark-up: what the row says of what was done. */
 function firstLine(report: string): string {
@@ -63,60 +61,14 @@ function unsureLine(card: Card): string {
  * suggestion's own words, in the zone the agent made them in.
  */
 export function LogMyTime(): ReactNode {
-  const [card, setCard] = useState<Card | null>(null);
-  const [pressing, setPressing] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const alive = useRef(true);
-  const read = useCallback(async (): Promise<void> => {
-    try {
-      const result = await window.constructAgent.getSuggestions();
-      if (alive.current && result.ok) {
-        setCard(timeCardOf(result.suggestions));
-      }
-    } catch {
-      // The next read tries again; the button keeps what it shows.
-    }
-  }, []);
-  useEffect(() => {
-    alive.current = true;
-    void read();
-    const timer = setInterval(() => void read(), pollMs);
-    const again = (): void => void read();
-    window.addEventListener('focus', again);
-    return () => {
-      alive.current = false;
-      clearInterval(timer);
-      window.removeEventListener('focus', again);
-    };
-  }, [read]);
-  const press = async (): Promise<void> => {
-    setPressing(true);
-    setNote(null);
-    try {
-      const made = await window.constructAgent.makeTimeCard();
-      if (!made.ok) {
-        setNote(made.error);
-        return;
-      }
-      await read();
-      if (!made.running) {
-        // The answer comes when the run has ended, which takes as long as the work does.
-        const run = await window.constructAgent.chooseSuggestion(made.id, LOG_TIME_OPTION);
-        if (!run.ok && alive.current) {
-          setNote(run.error);
-        }
-      }
-    } catch {
-      setNote(t('TimeTracker.LogMyTime.Unreachable'));
-    } finally {
-      if (alive.current) {
-        setPressing(false);
-        await read();
-      }
-    }
-  };
+  const { card, press } = useTimeCard(useContext(SuggestionAgent));
+  const note = press.isError
+    ? t('TimeTracker.LogMyTime.Unreachable')
+    : press.data && !press.data.ok
+      ? press.data.error
+      : null;
   const group = card?.group ?? null;
-  const running = pressing || group === 'running';
+  const running = press.isPending || group === 'running';
   const run = card?.suggestion.run ?? null;
   const failed = group === 'new' && run?.status === 'failed' ? run.message : null;
   const state = running ? 'running' : failed !== null ? 'failed' : (group ?? 'idle');
@@ -198,7 +150,7 @@ export function LogMyTime(): ReactNode {
         title={t('TimeTracker.LogMyTime.Hint')}
         icon={running ? <Spinner aria-hidden="true" role="presentation" /> : <Clock />}
         disabled={running}
-        onClick={() => void press()}
+        onClick={() => press.mutate()}
       >
         {running ? t('TimeTracker.LogMyTime.Running') : t('TimeTracker.LogMyTime')}
       </Button>

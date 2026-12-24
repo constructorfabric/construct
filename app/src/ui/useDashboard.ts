@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { reads } from './queries/bridge';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useContext, useMemo, useState } from 'react';
+import { dashboardDocument, numbersOptions, revision, editProjects } from './queries/dashboard';
+import { DashboardVisible } from './useRecommendations';
+import { readSettings } from './queries/settings';
+import { useShownError } from './queries/failure';
 import type { SettingsResult } from '../agent-settings';
 import type {
   DashboardDocument,
@@ -69,21 +75,22 @@ export type DashboardState =
       readonly screen: ScreenState;
     };
 
-type File = {
-  readonly document: DashboardDocument | null;
-  readonly problem: DocumentProblem | null;
-};
+/** The agent reads the history first: the count is asked again, and is no failure. */
+class ReadingHistory extends Error {}
 
 async function widgetNumbers(
+  client: QueryClient,
   document: DashboardDocument,
   widget: Widget,
   anchor: Date,
   view: TrackerView,
 ): Promise<WidgetNumbers> {
   if (widget.kind === 'day_summary') {
-    const summary = await window.constructAgent.getDashboardSummary({
-      day: dayBounds(anchor),
-      widget: widget.id,
+    const input = { day: dayBounds(anchor), widget: widget.id };
+    const summary = await client.fetchQuery({
+      queryKey: ['dashboard', 'summary', revision(document), input],
+      queryFn: () => reads().getDashboardSummary(input),
+      gcTime: 0,
     });
     return summary.ok ? { ok: true, summary } : summary;
   }
@@ -94,7 +101,7 @@ async function widgetNumbers(
   const days = periodDays(period, anchor);
   // The agent leaves out the sessions nobody typed in, so the time of `all` is the user's own and
   // there is no unattended time to tell apart.
-  const numbers = await window.constructAgent.getDashboardNumbers({ days, widget: widget.id });
+  const numbers = await client.fetchQuery(numbersOptions({ days, widget: widget.id }, document));
   return numbers.ok ? { ok: true, numbers } : numbers;
 }
 
@@ -122,184 +129,88 @@ export interface DashboardControls {
  * changes, and every `refreshMs` besides.
  */
 export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardControls {
-  const [file, setFile] = useState<File | { readonly error: string } | null>(null);
+  const client = useQueryClient();
+  const enabled = useContext(DashboardVisible);
   const [failure, setFailure] = useState<string | null>(null);
-  // What the page last took from the agent.
-  const last = useRef('');
-  // Goes up when a change starts and again when it ends: a look that began before either would
-  // bring back the document as it was, so its answer is dropped.
-  const generation = useRef(0);
-  // Changes are written one at a time: two at once could have their answers cross.
-  const queue = useRef<Promise<boolean>>(Promise.resolve(true));
-  const write = useCallback(async (list: readonly ProjectChange[]): Promise<boolean> => {
-    generation.current += 1;
-    setFailure(null);
-    try {
-      for (const one of list) {
-        const result = await window.constructAgent.changeDashboardProject(one);
-        if (!result.ok) {
-          setFailure(result.error);
-          return false;
-        }
-        last.current = JSON.stringify({ document: result.document, problem: result.problem });
-        setFile({ document: result.document, problem: result.problem });
-      }
-      return true;
-    } catch (error) {
-      setFailure(lostAgent(error));
-      return false;
-    } finally {
-      generation.current += 1;
-    }
-  }, []);
   const change = useCallback(
-    (list: readonly ProjectChange[]): Promise<boolean> => {
-      queue.current = queue.current.then(() => write(list));
-      return queue.current;
+    async (list: readonly ProjectChange[]) => {
+      setFailure(null);
+      const error = await editProjects(client, list);
+      setFailure(error);
+      return error === null;
     },
-    [write],
+    [client],
   );
-  const dismissFailure = useCallback(() => {
-    setFailure(null);
-  }, []);
-  useEffect(() => {
-    let cancelled = false;
-    let hasDocument = false;
-    const accept = (next: File | { readonly error: string }): void => {
-      const text = JSON.stringify(next);
-      if (!cancelled && text !== last.current) {
-        last.current = text;
-        hasDocument = 'document' in next && next.document !== null;
-        setFile(next);
-      }
-    };
-    const look = (): void => {
-      const began = generation.current;
-      window.constructAgent.getDashboardDocument().then(
-        (result) => {
-          if (began !== generation.current) {
-            return;
-          }
-          // A failed look keeps the last good document, which the next look may confirm.
-          if (result.ok) {
-            accept({ document: result.document, problem: result.problem });
-          } else if (!hasDocument) {
-            accept({ error: result.error });
-          }
-        },
-        (error: unknown) => {
-          if (began === generation.current && !hasDocument) {
-            accept({ error: lostAgent(error) });
-          }
-        },
-      );
-    };
-    look();
-    const timer = setInterval(look, documentPollMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
-
-  const document = file !== null && 'document' in file ? file.document : null;
+  const dismissFailure = useCallback(() => setFailure(null), []);
+  const look = useQuery({
+    ...dashboardDocument,
+    enabled,
+    refetchInterval: documentPollMs,
+    refetchOnWindowFocus: true,
+  });
+  const { data: file } = look;
+  const fileError = useShownError(look);
+  const document = file?.document ?? null;
   const anchor = periodAnchor(document, day, view);
-  // The problem of the file is not a reason to count again: the document is the same.
-  const key = `${view}|${dayLabel(anchor)}|${JSON.stringify(document)}`;
-  // The same document and day but for the hidden projects and the names: only the numbers change.
-  const shape = `${view}|${dayLabel(anchor)}|${JSON.stringify(
-    document === null ? null : { ...document, hiddenProjects: [], projectNames: {} },
-  )}`;
-  const [loaded, setLoaded] = useState<{
+  const date = dayLabel(anchor);
+  const shape = useMemo(
+    () =>
+      JSON.stringify([
+        date,
+        view,
+        document && { ...document, hiddenProjects: [], projectNames: {} },
+      ]),
+    [date, view, document],
+  );
+  // Commit one coherent frame. A project edit may reuse the previous layout while counting.
+  const count = useQuery<{
     shape: string;
-    numbers: ReadonlyMap<string, WidgetNumbers>;
+    entries: readonly (readonly [string, WidgetNumbers])[];
+    whole: boolean;
     collecting: boolean;
     screen: ScreenState;
     failure: string | null;
-  } | null>(null);
-  useEffect(() => {
-    if (document === null) {
-      return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // What the page shows now, so that a count that came out the same changes nothing.
-    let shown = '';
-    // Whether the page shows numbers that were all counted: a recount that fails keeps them.
-    let good = false;
-    const read = (): void => {
-      Promise.all([
+  }>({
+    queryKey: ['dashboard', 'frame', revision(document), date, view],
+    enabled: enabled && !!document,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: refreshMs,
+    // A retry leaves the previous frame of the same layout on show, where an error would drop it.
+    retry: (_, error) => error instanceof ReadingHistory,
+    retryDelay: retryMs,
+    placeholderData: (old) => (old?.shape === shape ? old : undefined),
+    queryFn: async ({ client, queryKey }) => {
+      if (!document) throw new Error('Missing dashboard');
+      const [entries, settings] = await Promise.all([
         Promise.all(
           document.widgets.map(
             async (widget) =>
-              [widget.id, await widgetNumbers(document, widget, anchor, view)] as const,
+              [widget.id, await widgetNumbers(client, document, widget, anchor, view)] as const,
           ),
         ),
-        window.constructAgent.getSettings(),
-      ]).then(
-        ([entries, settings]) => {
-          if (cancelled) {
-            return;
-          }
-          // The agent reads the history first: the page says so, and asks again.
-          if (entries.some(([, counted]) => !counted.ok && counted.reading === true)) {
-            timer = setTimeout(read, retryMs);
-            return;
-          }
-          timer = setTimeout(read, refreshMs);
-          const whole = settings.ok && entries.every(([, counted]) => counted.ok);
-          // A failed recount keeps the numbers on show, as a failed look at the file does; the
-          // next one may count again.
-          if (!whole && good) {
-            return;
-          }
-          good = whole;
-          const text = JSON.stringify([entries, settings]);
-          if (text === shown) {
-            return;
-          }
-          shown = text;
-          // Without the settings the page cannot say whether collection is on.
-          setLoaded({
-            shape,
-            numbers: new Map(entries),
-            collecting: settings.ok && settings.collection.enabled,
-            screen: screenStateOf(settings),
-            failure: settings.ok ? null : settings.error,
-          });
-        },
-        (error: unknown) => {
-          if (!cancelled) {
-            timer = setTimeout(read, refreshMs);
-            if (good) {
-              return;
-            }
-            setLoaded({
-              shape,
-              numbers: new Map(),
-              collecting: true,
-              screen: 'on',
-              failure: lostAgent(error),
-            });
-          }
-        },
-      );
-    };
-    read();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // `key` stands for the document and the day; the same ones are counted again on a timer.
-  }, [key]);
-
+        readSettings(client),
+      ]);
+      if (entries.some(([, item]) => !item.ok && item.reading)) throw new ReadingHistory();
+      const whole = settings.ok && entries.every(([, item]) => item.ok);
+      if (!whole && client.getQueryData<{ whole: boolean }>(queryKey)?.whole)
+        throw new Error('Incomplete dashboard');
+      return {
+        shape,
+        entries,
+        whole,
+        collecting: settings.ok && settings.collection.enabled,
+        screen: screenStateOf(settings),
+        failure: settings.ok ? null : settings.error,
+      };
+    },
+  });
+  const { data: loaded } = count;
+  const countError = useShownError(count);
+  const numbers = useMemo(() => new Map(loaded?.entries), [loaded?.entries]);
   const state = ((): DashboardState => {
-    if (file === null) {
-      return { kind: 'reading' };
-    }
-    if ('error' in file) {
-      return { kind: 'failed', reason: file.error };
-    }
+    if (!file)
+      return fileError ? { kind: 'failed', reason: lostAgent(fileError) } : { kind: 'reading' };
     if (document === null) {
       return {
         kind: 'ready',
@@ -312,6 +223,7 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
     }
     // Numbers of the same page, counted before a project was hidden or renamed, stay on show
     // until the new ones come: the rows do not vanish under the user's hands.
+    if (!loaded && countError) return { kind: 'failed', reason: lostAgent(countError) };
     if (loaded?.shape !== shape) {
       return { kind: 'reading' };
     }
@@ -322,7 +234,7 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
       kind: 'ready',
       document,
       problem: file.problem,
-      numbers: loaded.numbers,
+      numbers,
       collecting: loaded.collecting,
       screen: loaded.screen,
     };

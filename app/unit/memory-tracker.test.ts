@@ -1,3 +1,4 @@
+import { createRendererClient } from '../src/ui/queries/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskRow } from '../src/dashboard-protocol';
 import type { ProfileCategory } from '../src/memory-protocol';
@@ -382,7 +383,7 @@ describe('reading what the Time tracker counted', () => {
       .mockResolvedValueOnce(counted(30, task('Billing', 'Planning'), task('Mobile', 'Testing')))
       .mockResolvedValueOnce(counted(20, task('Billing', 'Planning')));
     // Thursday 26 Nov 2026: last week is Monday 16 to Sunday 22, this week Monday 23 to Sunday 29.
-    const read = await readTracked(new Date(2026, 10, 26, 12));
+    const read = await readTracked(new Date(2026, 10, 26, 12), createRendererClient());
     const row = (project: string, activity: string, minutes: number, thisWeek: number) => ({
       name: `${project} ${activity}`,
       project,
@@ -417,9 +418,9 @@ describe('reading what the Time tracker counted', () => {
 
   it('says there is nothing to count when the page has no block of tasks', async () => {
     agent({ document: { ok: true, document: { widgets: [{ id: 'x', kind: 'total' }] } } });
-    expect(await readTracked(new Date())).toEqual({ kind: 'none' });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({ kind: 'none' });
     agent({ document: { ok: true, document: null } });
-    expect(await readTracked(new Date())).toEqual({ kind: 'none' });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({ kind: 'none' });
   });
 
   it.each([
@@ -432,7 +433,10 @@ describe('reading what the Time tracker counted', () => {
     ['the agent fails', { throws: true }, 'socket closed'],
   ])('says it failed, not that nothing was counted, when %s', async (_name, reply, reason) => {
     agent(reply);
-    expect(await readTracked(new Date())).toEqual({ kind: 'failed', reason });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({
+      kind: 'failed',
+      reason,
+    });
   });
 });
 

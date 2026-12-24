@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import { Alert, Button, Card, CardContent, Heading, Spinner } from '@gears-frontx/ui-kit';
 import { ChartColumn, Circle, CircleCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -120,6 +121,7 @@ function Report({
   readonly status: SetupStatus;
   readonly onOpenDashboard: () => void;
 }): ReactNode {
+  const commands = useCommands();
   const report = status.report?.trim() ?? '';
   return (
     <>
@@ -137,7 +139,7 @@ function Report({
             ) : (
               <Markdown
                 text={report}
-                onOpenLink={(address) => void window.constructAgent.openLink(address)}
+                onOpenLink={(address) => void commands.openLink(address)}
                 imageLabel={t('Markdown.Image')}
               />
             )}

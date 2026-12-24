@@ -108,14 +108,17 @@ test('an address typed with or without a scheme opens, and the bar follows redir
   launch,
   site,
 }) => {
-  const { page } = await launch();
+  const { app, page } = await launch();
   await openGlasshouse(page);
   await go(page, `${site.url}/`);
   await expect.poll(() => paths(site)).toContain('/');
+  // A request can reach the server before Chromium commits the navigation to history.
+  await inPage(app, `${site.url}/`, 'document.readyState');
   // No scheme: `127.0.0.1:<port>/third` becomes https.
   await go(page, `${site.url.replace('https://', '')}/third`);
   await expect.poll(() => paths(site)).toContain('/third');
   await expect(addressBar(page)).toHaveValue(`${site.url}/third`);
+  await inPage(app, `${site.url}/third`, 'document.readyState');
 
   await go(page, `${site.url}/redirect`);
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
@@ -362,7 +365,8 @@ test('an address that cannot be reached says why, and Reload tries it again', as
   expect(paths(site).filter((p) => p === '/flaky')).toHaveLength(1);
   await problem.getByRole('button', { name: 'Reload' }).click();
   await expect(problem).toBeHidden();
-  expect(paths(site).filter((p) => p === '/flaky')).toHaveLength(2);
+  // The error goes when the load starts, which can be before the request reaches the server.
+  await expect.poll(() => paths(site).filter((p) => p === '/flaky')).toHaveLength(2);
   await expect(addressBar(page)).toHaveValue(`${site.url}/flaky`);
 });
 
@@ -370,12 +374,14 @@ test('Back and Forward after a failed load clear the error and show the page', a
   launch,
   site,
 }) => {
-  const { page } = await launch();
+  const { app, page } = await launch();
   const problem = page.locator('#glasshouse-problem');
   await openGlasshouse(page);
   await go(page, `${site.url}/second`);
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
   await expect.poll(() => paths(site)).toContain('/second');
+  // A request can reach the server before Chromium commits the navigation to history.
+  await inPage(app, `${site.url}/second`, 'document.readyState');
 
   await go(page, `https://127.0.0.1:${await closedPort()}/`);
   await expect(problem).toBeVisible();

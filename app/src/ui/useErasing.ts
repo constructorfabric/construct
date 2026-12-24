@@ -1,8 +1,21 @@
+import { reads, unavailable } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentClient } from './queries/client';
+import { refreshSettings } from './queries/settings';
+import { useCommands } from './queries/commands';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../translation';
 
 /** How long the page waits between two looks at the gear while it erases. */
 const erasureCheckMs = 1000;
+
+const erasureStatus = {
+  queryFn: () =>
+    reads()
+      .getErasing()
+      .catch(() => unavailable),
+  gcTime: 0,
+};
 /** The longest wait for the end of an erasure, counted from the agent's answer. */
 const erasureWaitMs = 180_000;
 
@@ -18,8 +31,6 @@ export type Erasure =
 
 export interface Erasing {
   readonly state: Erasure;
-  /** Counts the answers of the agent to `memory-erase`, so the page can read its settings again. */
-  readonly answers: number;
   readonly start: () => Promise<void>;
   /** Looks at the gear: an erasure that runs, or that ran on after a failure, is waited for again. */
   readonly look: () => void;
@@ -30,9 +41,55 @@ export interface Erasing {
  * neither loses the wait nor its end. It asks the agent, then looks at the gear once a second
  * while it says `erasure_in_progress`. Only an erasure the agent started cleanly ends in `done`.
  */
-export function useErasing(reload: () => void): Erasing {
+export function useErasing(reload: () => void, clearErased: () => void): Erasing {
+  const commands = useCommands();
   const [state, setState] = useState<Erasure>({ kind: 'idle' });
-  const [answers, setAnswers] = useState(0);
+  const client = useQueryClient();
+  const [attempt, setAttempt] = useState(0);
+  const wait = (refused: string | null) => {
+    setAttempt((value) => value + 1);
+    setState({ kind: 'waiting', refused });
+  };
+  const waiting = state.kind === 'waiting';
+  const { data } = useQuery({
+    queryKey: ['erasure', 'wait', attempt],
+    ...erasureStatus,
+    enabled: waiting,
+    refetchInterval: erasureCheckMs,
+    refetchIntervalInBackground: true,
+  });
+  useEffect(() => {
+    if (state.kind !== 'waiting') return;
+    const { refused } = state;
+    const timer = setTimeout(
+      () => setState({ kind: 'failed', reason: t('YourData.TooLong'), refused }),
+      erasureWaitMs,
+    );
+    return () => clearTimeout(timer);
+  }, [state]);
+  useEffect(() => {
+    if (state.kind !== 'waiting' || !data) return;
+    const { refused } = state;
+    if (!data.ok) setState({ kind: 'failed', reason: data.error, refused });
+    else if (!data.erasing) {
+      if (refused !== null) {
+        setState({ kind: 'failed', reason: refused, refused });
+        return;
+      }
+      // A failed follow-up read must never leave erased content on screen. Reset also
+      // cancels pre-erasure reads and refetches only resources still being observed.
+      clearErased();
+      void client.resetQueries({
+        predicate: ({ queryKey: [domain] }) =>
+          domain === 'memory' ||
+          domain === 'dashboard' ||
+          domain === 'phones' ||
+          domain === 'chat' ||
+          domain === 'suggestions',
+      });
+      setState({ kind: 'done' });
+    }
+  }, [data, state, clearErased, client]);
   // What `start` reads when it runs, so that a press that gets past a closed button is refused.
   const latest = useRef(state);
   latest.current = state;
@@ -40,53 +97,16 @@ export function useErasing(reload: () => void): Erasing {
   // An erasure that runs is waited for, whenever the app looks: at launch, and at each visit to
   // Settings, since the host may not have been announced before.
   const look = useCallback(() => {
-    void window.constructAgent.getErasing().then((result) => {
-      if (!result.ok || !result.erasing) {
-        return;
-      }
-      setState((current) => {
-        if (current.kind === 'idle') {
-          return { kind: 'waiting', refused: null };
-        }
-        return current.kind === 'failed' ? { kind: 'waiting', refused: current.refused } : current;
-      });
-    });
-  }, []);
+    void client
+      .fetchQuery({ queryKey: ['erasure', 'look'], ...erasureStatus })
+      .then((result) => {
+        const now = latest.current;
+        if (result.ok && result.erasing && (now.kind === 'idle' || now.kind === 'failed'))
+          wait(now.kind === 'failed' ? now.refused : null);
+      })
+      .catch(() => undefined);
+  }, [client]);
   useEffect(look, [look]);
-
-  // While the gear says it erases, the page looks again, one look after the other.
-  useEffect(() => {
-    if (state.kind !== 'waiting') {
-      return undefined;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const giveUp = Date.now() + erasureWaitMs;
-    const { refused } = state;
-    const poll = (): void => {
-      void window.constructAgent.getErasing().then((result) => {
-        if (cancelled) {
-          return;
-        }
-        if (!result.ok) {
-          setState({ kind: 'failed', reason: result.error, refused });
-        } else if (result.erasing && Date.now() >= giveUp) {
-          setState({ kind: 'failed', reason: t('YourData.TooLong'), refused });
-        } else if (result.erasing) {
-          timer = setTimeout(poll, erasureCheckMs);
-        } else {
-          setState(
-            refused === null ? { kind: 'done' } : { kind: 'failed', reason: refused, refused },
-          );
-        }
-      });
-    };
-    poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [state]);
 
   const start = useCallback(async () => {
     if (latest.current.kind === 'asking' || latest.current.kind === 'waiting') {
@@ -95,25 +115,26 @@ export function useErasing(reload: () => void): Erasing {
     // A press after a failure that left the gear erasing: the agent then says `running`, and
     // that is the same erasure, so its own reason is still the end of it.
     const carried = latest.current.kind === 'failed' ? latest.current.refused : null;
-    setState({ kind: 'asking' });
-    const result = await window.constructAgent.eraseEverything();
+    latest.current = { kind: 'asking' };
+    setState(latest.current);
+    const result = await commands.eraseEverything();
     // The agent may have wiped the chats and switched collection off before it answered, an error
     // included, so the list and the switches are read again whatever the answer is.
+    if (!currentClient(client)) return;
     reload();
-    setAnswers((count) => count + 1);
+    refreshSettings(client);
+    void client.invalidateQueries({ queryKey: ['phones'] });
     if (result.ok) {
-      setState({ kind: 'waiting', refused: result.running ? carried : null });
+      wait(result.running ? carried : null);
       return;
     }
     setState({ kind: 'failed', reason: result.error, refused: result.error });
     // An answer that came late or failed may leave the gear erasing: the wait goes on, and the agent's reason stays the end.
-    const erasing = await window.constructAgent.getErasing();
-    if (erasing.ok && erasing.erasing) {
-      setState((current) =>
-        current.kind === 'failed' ? { kind: 'waiting', refused: result.error } : current,
-      );
-    }
-  }, [reload]);
+    const erasing = await client
+      .fetchQuery({ queryKey: ['erasure', 'after'], ...erasureStatus })
+      .catch(() => null);
+    if (erasing?.ok && erasing.erasing) wait(result.error);
+  }, [client, commands, reload]);
 
-  return { state, answers, start, look };
+  return { state, start, look };
 }

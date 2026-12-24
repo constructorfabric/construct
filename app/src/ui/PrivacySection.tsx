@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import { t } from '../translation';
 import { autoLockMinutes } from '../vault-protocol';
 import styles from './app.module.css';
+import { VaultCommand } from './queries/vault';
 import { ActiveVault } from './VaultSettings';
 
 function intervalName(minutes: number): string {
@@ -56,6 +57,7 @@ function Row({
 
 export function PrivacySection(): ReactNode {
   const vault = useContext(ActiveVault);
+  const vaultCommand = useContext(VaultCommand);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!vault) return null;
@@ -66,9 +68,7 @@ export function PrivacySection(): ReactNode {
   const save = async (next: boolean, after: number): Promise<void> => {
     setSaving(true);
     setFailed(false);
-    const result = await window.constructAgent
-      .memoryVault({ action: 'privacy', enabled: next, minutes: after })
-      .catch(() => null);
+    const result = await vaultCommand({ action: 'privacy', enabled: next, minutes: after });
     setSaving(false);
     setFailed(
       Boolean(result?.error) ||
@@ -122,7 +122,7 @@ export function PrivacySection(): ReactNode {
               icon={<Lock />}
               aria-describedby="privacy-now-hint"
               disabled={!enabled}
-              onClick={() => void window.constructAgent.memoryVault({ action: 'lock' })}
+              onClick={() => void vaultCommand({ action: 'lock' })}
             >
               {t('Privacy.Lock')}
             </Button>

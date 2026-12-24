@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMemoryNodes } from './queries/memory';
+import { reads } from './queries/bridge';
+import { currentClient } from './queries/client';
+import { readSettings } from './queries/settings';
+import { useShownError } from './queries/failure';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCommands } from './queries/commands';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import type { MatchState, NameMatch, NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
 import { buildBook, matchRequestOf, withOwned } from './memory-model';
@@ -95,14 +102,24 @@ export interface Memory {
    */
   readonly remove: (factId: string, name: string, activity?: boolean) => Promise<boolean>;
   /**
-   * Reads one node. A read is kept until the profile changes, for the cards that show the same
+   * Reads one node. A recent read is reused within the same profile for cards that show the same
    * node again; `fresh` asks the gear again, as a page that opens does.
    */
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
 }
 
-/** How many node reads the cards have under way at once. */
-const maxCardReads = 4;
+interface Matched {
+  readonly matches: readonly NameMatch[];
+  readonly matching: MatchState;
+}
+
+interface ProfileSnapshot {
+  version: number | null | undefined;
+  categories: readonly ProfileCategory[];
+  collecting: boolean | null;
+  tracked: Tracked | null;
+  trackerReadAt: number;
+}
 
 /**
  * The person's profile. While the page is open it asks for the profile's version now and then and
@@ -114,55 +131,115 @@ const maxCardReads = 4;
  * dropped, so it cannot bring the node back.
  */
 export function useMemory(starting = false): Memory {
-  const [state, setState] = useState<MemoryState>({ kind: 'reading' });
+  const commands = useCommands();
+  const client = useQueryClient();
+  const owner = useId();
+  const profileKey = useMemo(() => ['memory', owner, 'profile'], [owner]);
+  const forgotten = useRef(new Set<string>());
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
   const [deleting, setDeleting] = useState(false);
-  /** Counts the nodes forgotten; a read that began before one must not bring it back. */
-  const deleted = useRef(0);
   const busy = useRef(false);
-  /** The node reads of this profile; a new profile makes them old. */
-  const nodes = useRef(new Map<string, Promise<NodeResult>>());
-  /** The card reads that wait for a place, and how many are under way. */
-  const waiting = useRef<(() => void)[]>([]);
-  const reading = useRef(0);
-  const readNode = useCallback((factId: string, fresh = false): Promise<NodeResult> => {
-    const known = fresh ? undefined : nodes.current.get(factId);
-    if (known !== undefined) {
-      return known;
-    }
-    const call = (): Promise<NodeResult> =>
-      window.constructAgent
-        .getMemoryNode(factId)
-        .catch((error: unknown): NodeResult => ({ ok: false, error: message(error) }));
-    // A page that opens reads at once; the cards queue, so a burst of them is not a burst of reads.
-    const read = fresh
-      ? call()
-      : new Promise<NodeResult>((resolve) => {
-          const start = (): void => {
-            reading.current += 1;
-            void call().then((result) => {
-              reading.current -= 1;
-              waiting.current.shift()?.();
-              resolve(result);
-            });
-          };
-          if (reading.current < maxCardReads) {
-            start();
-          } else {
-            waiting.current.push(start);
-          }
-        });
-    nodes.current.set(factId, read);
-    // A failed read is not kept: asking again may work.
-    void read.then((result) => {
-      if (!result.ok && nodes.current.get(factId) === read) {
-        nodes.current.delete(factId);
-      }
-    });
-    return read;
-  }, []);
-  /** The activities forgotten, until a read of the Time tracker no longer counts them. */
-  const forgotten = useRef(new Set<string>());
+  const look = useQuery<ProfileSnapshot>({
+    queryKey: profileKey,
+    enabled: !starting,
+    gcTime: 0,
+    refetchInterval: versionPollMs,
+    refetchOnWindowFocus: true,
+    queryFn: async ({ signal }) => {
+      const old = client.getQueryData<ProfileSnapshot>(profileKey);
+      const versionReply = await reads()
+        .getMemoryVersion()
+        .catch(() => null);
+      signal.throwIfAborted();
+      const version = versionReply?.ok ? versionReply.version : undefined;
+      const reload = !old || version === undefined || old.version !== version;
+      if (!reload && Date.now() - old.trackerReadAt < trackerPollMs) return old;
+      const [next, settings, read] = await Promise.all([
+        reload
+          ? client.fetchQuery({
+              queryKey: ['memory', owner, 'categories'],
+              queryFn: () => reads().getMemoryProfile(),
+              gcTime: 0,
+            })
+          : null,
+        reload ? readSettings(client) : null,
+        readTracked(new Date(), client),
+      ]);
+      signal.throwIfAborted();
+      if (next && !next.ok) throw new Error(next.error);
+      const tracked =
+        read.kind === 'failed'
+          ? (old?.tracked ?? null)
+          : read.kind === 'tracked'
+            ? withoutForgotten(read.tracked, forgotten.current, true)
+            : null;
+      return {
+        categories: next?.categories ?? old?.categories ?? [],
+        version,
+        collecting: settings
+          ? settings.ok
+            ? settings.collection.enabled
+            : null
+          : (old?.collecting ?? null),
+        trackerReadAt: read.kind === 'failed' ? 0 : Date.now(),
+        tracked,
+      };
+    },
+  });
+  const { data: profile } = look;
+  const error = useShownError(look);
+  const { readNode, invalidateNodes } = useMemoryNodes(owner, profile?.version, starting);
+  const request = useMemo(
+    () =>
+      profile?.tracked ? matchRequestOf(buildBook(profile.categories, profile.tracked)) : null,
+    [profile?.categories, profile?.tracked],
+  );
+  const matchInput = useMemo(() => JSON.stringify(request), [request]);
+  const [input, setInput] = useState({ text: matchInput, id: 0 });
+  if (input.text !== matchInput) setInput({ text: matchInput, id: input.id + 1 });
+  const matchingEnabled = !starting && !!request?.kinds.length;
+  // A changed request keeps the matches known until it is answered. They count only where they
+  // still fit, and the names they join would otherwise come apart while the agent's model works.
+  const known = useRef<Matched | undefined>(undefined);
+  const { data: matched } = useQuery<Matched>({
+    queryKey: ['memory', owner, 'match', input.id],
+    enabled: matchingEnabled,
+    gcTime: 0,
+    placeholderData: () => known.current,
+    queryFn: async ({ queryKey }) => {
+      const old = client.getQueryData<Matched>(queryKey) ?? known.current;
+      const reply =
+        request &&
+        (await reads()
+          .matchMemoryNames(request)
+          .catch(() => null));
+      if (!reply?.ok || reply.state === 'unavailable')
+        return { matches: old?.matches ?? [], matching: 'unavailable' };
+      if (reply.state === 'working')
+        return {
+          matches: old?.matches ?? [],
+          matching: old?.matching === 'unavailable' ? 'unavailable' : 'working',
+        };
+      return { matches: reply.state === 'done' ? reply.matches : [], matching: reply.state };
+    },
+    refetchInterval: (query) =>
+      ['working', 'unavailable'].includes(query.state.data?.matching ?? '') ? versionPollMs : false,
+  });
+  const result = matchingEnabled ? matched : undefined;
+  known.current = result;
+  const state = useMemo<MemoryState>(() => {
+    // A version that cannot be read reads the profile again, so an error is the profile's own.
+    if (error) return { kind: 'failed', reason: message(error) };
+    if (!profile) return { kind: 'reading' };
+    return {
+      kind: 'ready',
+      categories: profile.categories,
+      collecting: profile.collecting,
+      tracked: profile.tracked,
+      matches: result?.matches ?? [],
+      matching: result?.matching ?? 'done',
+    };
+  }, [profile, error, result]);
   const remove = useCallback(
     async (factId: string, name: string, activity = false): Promise<boolean> => {
       // The state of `deleting` shows after a render; this holds at once, for a second click.
@@ -175,7 +252,7 @@ export function useMemory(starting = false): Memory {
         if (activity) {
           let forget;
           try {
-            forget = await window.constructAgent.forgetDashboardActivity(name);
+            forget = await commands.forgetDashboardActivity(name);
           } catch (error) {
             forget = { ok: false as const, error: message(error) };
           }
@@ -187,7 +264,7 @@ export function useMemory(starting = false): Memory {
         }
         let reply;
         try {
-          reply = await window.constructAgent.deleteMemoryFact(factId);
+          reply = await commands.deleteMemoryFact(factId);
         } catch (error) {
           reply = { ok: false as const, error: message(error) };
         }
@@ -195,15 +272,13 @@ export function useMemory(starting = false): Memory {
           setNotice({ kind: 'failed', id: factId, name, reason: reply.error });
           return false;
         }
-        deleted.current += 1;
-        nodes.current.clear();
-        // The reads still waiting were asked for the old profile: the cards ask again.
-        waiting.current = [];
+        if (!currentClient(client)) return false;
+        void client.cancelQueries({ queryKey: profileKey });
+        client.removeQueries({ queryKey: ['memory', owner, 'categories'] });
+        invalidateNodes();
         setNotice({ kind: 'deleted', name });
-        setState((current) => {
-          if (current.kind !== 'ready') {
-            return current;
-          }
+        client.setQueryData<ProfileSnapshot>(profileKey, (current) => {
+          if (!current) return current;
           const gone = withOwned(current.categories, factId);
           return {
             ...current,
@@ -220,197 +295,7 @@ export function useMemory(starting = false): Memory {
         setDeleting(false);
       }
     },
-    [],
+    [invalidateNodes, client, profileKey, commands, owner],
   );
-  useEffect(() => {
-    if (starting) return;
-    let cancelled = false;
-    let version: number | null = null;
-    /** What the Time tracker last counted; a read that fails leaves it as it was. */
-    let tracked: Tracked | null = null;
-    let trackerFailure = '';
-    /** When the Time tracker was last read well; 0 until then, so a failed read is asked again. */
-    let trackerReadAt = 0;
-    /** The profile last read, for the requests of the matches. */
-    let categories: readonly ProfileCategory[] = [];
-    /** The agent's matches, the request they answer, and whether to ask again for it. */
-    let matches: readonly NameMatch[] = [];
-    let matching: MatchState = 'done';
-    let matchKey = '';
-    let matchAgain = false;
-    /**
-     * Asks the agent to match the names left, when they or the entries changed, or when it did not
-     * answer them yet; answers whether the matches or how matching stands changed. A failure keeps
-     * the matches known, which count only where they still fit, and the next look asks again.
-     */
-    const askMatches = async (): Promise<boolean> => {
-      const before = JSON.stringify([matches, matching]);
-      const settle = (next: readonly NameMatch[], state: MatchState): boolean => {
-        matches = next;
-        matching = state;
-        return JSON.stringify([matches, matching]) !== before;
-      };
-      const request = tracked === null ? null : matchRequestOf(buildBook(categories, tracked));
-      const key = request === null ? '' : JSON.stringify(request);
-      if (request === null || request.kinds.length === 0) {
-        matchKey = key;
-        matchAgain = false;
-        return settle([], 'done');
-      }
-      if (key === matchKey && !matchAgain) {
-        return false;
-      }
-      let reply;
-      try {
-        reply = await window.constructAgent.matchMemoryNames(request);
-      } catch {
-        reply = null;
-      }
-      if (reply === null || !reply.ok) {
-        matchAgain = true;
-        return settle(matches, 'unavailable');
-      }
-      matchKey = key;
-      // While the agent asks the model, or after the model failed, the next look asks again.
-      matchAgain = reply.state === 'working' || reply.state === 'unavailable';
-      switch (reply.state) {
-        case 'working':
-          return settle(matches, matching === 'unavailable' ? 'unavailable' : 'working');
-        case 'unavailable':
-          return settle(matches, 'unavailable');
-        case 'done':
-          return settle(reply.matches, 'done');
-        default:
-          return settle([], reply.state);
-      }
-    };
-    /** Asks the Time tracker again; answers whether what it counted is not what was known. */
-    const readTracker = async (): Promise<boolean> => {
-      const read = await readTracked(new Date());
-      if (read.kind === 'failed') {
-        // The next look asks again; the reason is told once, not at every look.
-        if (read.reason !== trackerFailure) {
-          trackerFailure = read.reason;
-          console.warn(`Memory could not read what the Time tracker counted: ${read.reason}`);
-        }
-        return false;
-      }
-      trackerFailure = '';
-      trackerReadAt = Date.now();
-      const next =
-        read.kind === 'tracked' ? withoutForgotten(read.tracked, forgotten.current, true) : null;
-      const changed = JSON.stringify(next) !== JSON.stringify(tracked);
-      tracked = next;
-      return changed;
-    };
-    /** Shows what the Time tracker counted and the matches as they now are, when they changed. */
-    const publish = (changed: boolean): void => {
-      if (!changed || cancelled) {
-        return;
-      }
-      const [now, found, standing] = [tracked, matches, matching];
-      setState((current) =>
-        current.kind === 'ready'
-          ? { ...current, tracked: now, matches: found, matching: standing }
-          : current,
-      );
-    };
-    let loaded = false;
-    let looking = false;
-    const fail = (reason: string): void => {
-      loaded = false;
-      if (!cancelled) {
-        setState({ kind: 'failed', reason });
-      }
-    };
-    const load = async (): Promise<void> => {
-      const startedAt = deleted.current;
-      // The version is read before the profile: a change in between shows at the next look.
-      const versionReply = await window.constructAgent.getMemoryVersion();
-      const [profile, settings] = await Promise.all([
-        window.constructAgent.getMemoryProfile(),
-        window.constructAgent.getSettings(),
-        readTracker(),
-      ]);
-      // A read before a forget may still hold the node: the next look reads it again.
-      if (cancelled || startedAt !== deleted.current) {
-        return;
-      }
-      if (!profile.ok) {
-        fail(profile.error);
-        return;
-      }
-      categories = profile.categories;
-      loaded = true;
-      // A version that cannot be read is a version no look will match, so the next look reads again.
-      version = versionReply.ok ? versionReply.version : -1;
-      nodes.current.clear();
-      // The reads still waiting were asked for the old profile: the cards ask again.
-      waiting.current = [];
-      setState({
-        kind: 'ready',
-        categories: profile.categories,
-        collecting: settings.ok ? settings.collection.enabled : null,
-        tracked,
-        matches,
-        matching,
-      });
-      // The page shows with the matches known so far; the agent's answer follows when it comes.
-      const matched = await askMatches();
-      if (startedAt === deleted.current) {
-        publish(matched);
-      }
-    };
-    const look = async (): Promise<void> => {
-      // A slow call is waited for, not stacked on.
-      if (looking) {
-        return;
-      }
-      looking = true;
-      try {
-        if (!loaded) {
-          await load();
-          return;
-        }
-        let reply;
-        try {
-          reply = await window.constructAgent.getMemoryVersion();
-        } catch {
-          reply = null;
-        }
-        if (cancelled) {
-          return;
-        }
-        if (reply === null || !reply.ok) {
-          // A version that cannot be read is not a profile that cannot: the page stays as it is and
-          // the next look reads the profile again, which says so if it cannot be read either.
-          loaded = false;
-        } else if (reply.version !== version) {
-          await load();
-        } else if (Date.now() - trackerReadAt >= trackerPollMs) {
-          // The days moved on, or a project got its first minutes: the profile is as it was.
-          const counted = await readTracker();
-          const matched = await askMatches();
-          publish(counted || matched);
-        } else if (matchAgain) {
-          // The agent is asking its model, or waits to try it again: its answer shows at the next
-          // look, not at the next read of the Time tracker. The agent keeps its own wait.
-          publish(await askMatches());
-        }
-      } catch (error) {
-        fail(message(error));
-      } finally {
-        looking = false;
-      }
-    };
-    void look();
-    const timer = setInterval(() => {
-      void look();
-    }, versionPollMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [starting]);
   return { state, notice, deleting, remove, readNode };
 }

@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { reads } from './queries/bridge';
+import { createContext, useContext } from 'react';
+import { useQuery } from '@tanstack/react-query';
+export const DashboardVisible = createContext(true);
 import { recommendationDays } from '../recommendations-protocol';
 import type { Recommendation, RecommendationsResult } from '../recommendations-protocol';
 import { lastDays } from './dashboard-period';
@@ -59,34 +62,20 @@ export function afterLook(reply: RecommendationsResult | null): {
  * the page already shows stay on show while it asks again or the agent does not answer.
  */
 export function useRecommendations(): RecommendationsState {
-  const [state, setState] = useState<RecommendationsState>({ kind: 'working' });
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = async (): Promise<void> => {
-      let reply: RecommendationsResult | null = null;
-      try {
-        reply = await window.constructAgent.getRecommendations({
-          days: lastDays(recommendationDays, new Date()),
-        });
-      } catch {
-        reply = null;
-      }
-      if (cancelled) {
-        return;
-      }
-      const { next: shown, wait } = afterLook(reply);
-      // Cards that are on show give way to cards, not to a wait or a failure.
-      setState((current) => (current.kind === 'ready' && shown.kind !== 'ready' ? current : shown));
-      timer = setTimeout(() => {
-        void look();
-      }, wait);
-    };
-    void look();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, []);
-  return state;
+  const enabled = useContext(DashboardVisible);
+  const { data } = useQuery({
+    queryKey: ['dashboard', 'recommendations'],
+    gcTime: 0,
+    enabled,
+    queryFn: async ({ client, queryKey }) => {
+      const reply = await reads()
+        .getRecommendations({ days: lastDays(recommendationDays, new Date()) })
+        .catch(() => null);
+      const { next, wait } = afterLook(reply);
+      const previous = client.getQueryData<ReturnType<typeof afterLook>>(queryKey)?.next;
+      return { next: previous?.kind === 'ready' && next.kind !== 'ready' ? previous : next, wait };
+    },
+    refetchInterval: (query) => query.state.data?.wait ?? false,
+  });
+  return data?.next ?? { kind: 'working' };
 }

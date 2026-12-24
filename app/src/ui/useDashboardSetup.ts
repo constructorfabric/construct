@@ -1,11 +1,17 @@
+import { reads } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { numbersOptions } from './queries/dashboard';
+import { currentClient } from './queries/client';
+import { useCommands } from './queries/commands';
 import { addDays, startOfDay } from 'date-fns';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { isRunning, setupDays } from '../dashboard-setup-protocol';
 import type { SetupStatus } from '../dashboard-setup-protocol';
 import { dayBounds } from './dashboard-period';
 
 /** How often the page asks how far a run is. */
 const pollMs = 1000;
+const setupKey = ['dashboard', 'setup'];
 
 /** What the Settings page knows of the dashboard setup. */
 export type SetupView =
@@ -43,121 +49,68 @@ function periodDays(today: Date): ReturnType<typeof dayBounds>[] {
  * also counts the sessions of the period.
  */
 export function useDashboardSetup(): DashboardSetup {
-  const [view, setView] = useState<SetupView>({ kind: 'loading' });
-  const running = view.kind === 'ready' && isRunning(view.status.state);
+  const commands = useCommands();
+  const client = useQueryClient();
+  const [pending, setPending] = useState<'start' | 'cancel' | null>(null);
+  const busy = useRef(false);
+  const [refused, setRefused] = useState<string | null>(null);
 
-  const apply = useCallback((status: SetupStatus): void => {
-    setView((current) =>
-      current.kind === 'ready'
-        ? { ...current, status, pending: null }
-        : {
-            kind: 'ready',
-            status,
-            sessionsInPeriod: null,
-            refused: null,
-            unreachable: null,
-            pending: null,
-          },
-    );
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.getDashboardSetup().then((result) => {
-      if (cancelled) {
-        return;
-      }
-      if (!result.ok) {
-        setView({ kind: 'unavailable', reason: result.error });
-        return;
-      }
-      apply(result.status);
-      void window.constructAgent
-        .getDashboardNumbers({ days: periodDays(new Date()), sessions: 'all' })
-        .then((numbers) => {
-          if (!cancelled && numbers.ok) {
-            setView((current) =>
-              current.kind === 'ready'
-                ? { ...current, sessionsInPeriod: numbers.sessionCount }
-                : current,
-            );
-          }
-        });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [apply]);
-
-  useEffect(() => {
-    if (!running) {
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setInterval(() => {
-      void window.constructAgent.getDashboardSetup().then((result) => {
-        if (cancelled) {
-          return;
-        }
-        setView((current) => {
-          if (current.kind !== 'ready') {
-            return current;
-          }
-          // The run goes on in the agent: the page keeps showing it and says it cannot be asked.
-          if (!result.ok) {
-            return { ...current, unreachable: result.error };
-          }
-          return {
-            ...current,
-            status: result.status,
-            unreachable: null,
-            // A cancel is over once the run is.
-            pending: isRunning(result.status.state) ? current.pending : null,
-          };
-        });
-      });
-    }, pollMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [running]);
-
-  const start = useCallback((): void => {
-    setView((current) =>
-      current.kind === 'ready' ? { ...current, pending: 'start', refused: null } : current,
-    );
-    void window.constructAgent.startDashboardSetup().then((result) => {
+  type SetupSnapshot = { status: SetupStatus; unreachable: string | null };
+  const { data, error } = useQuery<SetupSnapshot>({
+    queryKey: setupKey,
+    gcTime: 0,
+    queryFn: async () => {
+      const result = await reads().getDashboardSetup();
+      if (!result.ok) throw new Error(result.error);
+      return { status: result.status, unreachable: null };
+    },
+    refetchInterval: (q) => (q.state.data && isRunning(q.state.data.status.state) ? pollMs : false),
+    refetchIntervalInBackground: true,
+  });
+  const status = data?.status;
+  const [days] = useState(() => periodDays(new Date()));
+  const { data: numbers } = useQuery({
+    ...numbersOptions({ days, sessions: 'all' }, null),
+    enabled: !!status,
+  });
+  if (pending === 'cancel' && !busy.current && status && !isRunning(status.state)) setPending(null);
+  const act = useCallback(
+    async (kind: 'start' | 'cancel') => {
+      if (busy.current) return;
+      busy.current = true;
+      setPending(kind);
+      setRefused(null);
+      const result = await (kind === 'start'
+        ? commands.startDashboardSetup()
+        : commands.cancelDashboardSetup());
+      busy.current = false;
+      if (!currentClient(client)) return;
       if (result.ok) {
-        apply(result.status);
-      } else {
-        setView((current) =>
-          current.kind === 'ready' ? { ...current, pending: null, refused: result.error } : current,
+        void client.cancelQueries({ queryKey: setupKey });
+        client.setQueryData<SetupSnapshot>(setupKey, { status: result.status, unreachable: null });
+        if (kind === 'cancel' && isRunning(result.status.state)) return;
+      } else if (kind === 'start') setRefused(result.error);
+      else
+        client.setQueryData<SetupSnapshot>(setupKey, (current) =>
+          current ? { ...current, unreachable: result.error } : current,
         );
+      setPending(null);
+    },
+    [client, commands],
+  );
+  const start = useCallback(() => void act('start'), [act]);
+  const cancel = useCallback(() => void act('cancel'), [act]);
+  const view: SetupView = status
+    ? {
+        kind: 'ready',
+        status,
+        sessionsInPeriod: numbers?.ok ? numbers.sessionCount : null,
+        refused,
+        unreachable: error?.message ?? data?.unreachable ?? null,
+        pending,
       }
-    });
-  }, [apply]);
-
-  const cancel = useCallback((): void => {
-    setView((current) => (current.kind === 'ready' ? { ...current, pending: 'cancel' } : current));
-    void window.constructAgent.cancelDashboardSetup().then((result) => {
-      setView((current) => {
-        if (current.kind !== 'ready') {
-          return current;
-        }
-        // The run ends a moment after the press: the Cancel button waits until the agent says so. A
-        // run that ended before the press has nothing to cancel, and the next answer says how it ended.
-        return result.ok
-          ? {
-              ...current,
-              status: result.status,
-              unreachable: null,
-              pending: isRunning(result.status.state) ? 'cancel' : null,
-            }
-          : { ...current, pending: null, unreachable: result.error };
-      });
-    });
-  }, []);
-
+    : error
+      ? { kind: 'unavailable', reason: error.message }
+      : { kind: 'loading' };
   return { view, start, cancel };
 }

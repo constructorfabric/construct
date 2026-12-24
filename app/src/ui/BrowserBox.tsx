@@ -48,15 +48,21 @@ export function BrowserBox({
     if (element === null) {
       return undefined;
     }
+    let frame: number | undefined;
     const place = (): void => {
-      const rect = element.getBoundingClientRect();
-      show({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const rect = element.getBoundingClientRect();
+        show({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      });
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(element);
     window.addEventListener('resize', place);
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', place);
       hide();
