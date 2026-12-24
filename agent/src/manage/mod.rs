@@ -10,7 +10,7 @@
 //! `backfill`, because every prompt costs a model call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
 //! after a failed or refused prompt for the pause that follows (`Timing`).
 //!
-//! A group of prompts that are all short (see [`Timing::short`]), such as "yes" or "do it", is not
+//! A group of prompts that are all short (see [`is_short`]), such as "yes" or "do it", is not
 //! sent: it holds nothing for the profile. The journal marks its prompts, and `status` counts them
 //! as `short`. Like any turn, they go in the context of the next prompt of their session while
 //! they are among its last turns.
@@ -127,8 +127,19 @@ pub struct Timing {
     /// [`SETTLE_ROUNDS`] times this.
     pub settle: Duration,
     /// The longest text, in characters without the spaces around it, of a prompt that is not
-    /// sent when every prompt of its group is as short.
+    /// sent when every prompt of its group is as short, if it is also at most [`SHORT_WORDS`] words.
     pub short: usize,
+}
+
+/// The most words of a short prompt. "yes", "do it" and "go ahead" say nothing about the person;
+/// "I have a dog" is one of the facts the profile is for, and has more words than that.
+const SHORT_WORDS: usize = 2;
+
+/// Whether a prompt is too short to hold anything for the profile: at most `limit` characters
+/// without the spaces around it, and at most [`SHORT_WORDS`] words.
+fn is_short(text: &str, limit: usize) -> bool {
+    let text = text.trim();
+    text.chars().count() <= limit && text.split_whitespace().count() <= SHORT_WORDS
 }
 
 /// How many [`Timing::settle`] pauses a burst of live prompts waits at most, so prompts that never
@@ -1842,10 +1853,7 @@ impl Inner {
         let Some(first) = fresh.first() else {
             return Ok((Done::Skipped, 0));
         };
-        if fresh
-            .iter()
-            .all(|p| p.text.trim().chars().count() <= self.timing.short)
-        {
+        if fresh.iter().all(|p| is_short(&p.text, self.timing.short)) {
             let mut journal = lock(&self.journal);
             for prompt in &fresh {
                 journal
@@ -2092,6 +2100,17 @@ impl Inner {
 #[allow(clippy::unwrap_used)] // a failed `unwrap` in a test is a failed test
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_prompt_is_a_few_characters_in_at_most_two_words() {
+        for text in ["yes", " do it ", "go ahead", "continue", "looks good"] {
+            assert!(is_short(text, 20), "{text}");
+        }
+        for text in ["I have a dog", "I live in Berlin", "I am vegan"] {
+            assert!(!is_short(text, 20), "{text}");
+        }
+        assert!(!is_short("implementation", 10));
+    }
 
     fn manager(name: &str) -> Manager {
         let dir = std::env::temp_dir().join(format!("cb-manage-{name}-{}", std::process::id()));
