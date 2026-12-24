@@ -88,6 +88,10 @@ const MAX_FINDINGS: u64 = 1024 * 1024;
 const MAX_REPORT: u64 = 64 * 1024;
 /// How long a run waits for a tool call that is still running when the session has ended.
 const TOOLS_SETTLE: Duration = Duration::from_secs(10);
+/// How many times a run that the agent did not live to end starts again by itself. A lock of the
+/// memory replaces the worker, and the run with it; without a bound a run that brings the agent
+/// down would start over for ever.
+const MAX_RESUMES: u32 = 3;
 /// How often the collection switch is looked at while the session runs.
 const WATCH_EVERY: Duration = Duration::from_millis(200);
 
@@ -147,6 +151,18 @@ struct Run {
     facts_waiting: u64,
     /// What the read of the sessions did, once it has.
     read: Option<ReadRun>,
+    /// What the run was started with, so that a run the agent did not live to end (the memory was
+    /// locked, the agent restarted) can start again. None in a state an older agent wrote.
+    request: Option<Started>,
+    /// How many times the run has started again after the agent stopped under it.
+    resumes: u32,
+}
+
+/// The period and kind of read a run was started with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Started {
+    days: Option<u32>,
+    full: bool,
 }
 
 /// What the read of the sessions of a run did.
@@ -322,6 +338,9 @@ struct Inner {
     /// Where the person's agents keep their rules, copied into the run's folder. Without it no
     /// rules are copied.
     rules: Option<crate::rules_files::Roots>,
+    /// The run the agent did not live to end, to start again by [`SetupJob::resume`], with how many
+    /// times it has started again.
+    resume: Mutex<Option<(Started, u32)>>,
 }
 
 /// The setup job. Cheap to clone.
@@ -362,6 +381,7 @@ impl SetupJob {
                 active: AtomicBool::new(false),
                 notes: None,
                 rules: None,
+                resume: Mutex::new(None),
             }),
         };
         // Files kept aside are put back whatever the state says: a run that ended could not put
@@ -377,10 +397,34 @@ impl SetupJob {
             }
             run.step = Step::Failed;
             run.error = Some("the agent stopped while the setup was running".into());
+            if let Some(request) = run.request
+                && run.resumes < MAX_RESUMES
+            {
+                *lock(&job.inner.resume) = Some((request, run.resumes));
+            }
             job.inner.save(&run);
         }
         *lock(&job.inner.run) = run;
         job
+    }
+
+    /// Start again the run that the agent did not live to end, as the person started it: a lock of
+    /// the memory replaces the agent's worker, and the run that went in the old one with it. Call
+    /// it once the job has what its runs need (the feed, the facts, the notes). A run is started
+    /// again up to [`MAX_RESUMES`] times; after that, or when the start is refused (collection is
+    /// off), the run stays `failed` and the person starts it again. Answers whether a run started.
+    pub fn resume(&self) -> bool {
+        let Some((request, resumes)) = lock(&self.inner.resume).take() else {
+            return false;
+        };
+        if let Err(reason) = self.inner.begin(request, resumes + 1) {
+            eprintln!("setup: the run was not started again: {reason}");
+            return false;
+        }
+        let inner = Arc::clone(&self.inner);
+        let days = request.days.and_then(NonZeroU32::new);
+        std::thread::spawn(move || inner.execute(days, request.full));
+        true
     }
 
     /// Read the sessions in rounds for notes (see [`crate::session_notes`]) through `ask`, before
@@ -460,7 +504,11 @@ impl SetupJob {
             Some(days) => days,
             None => None,
         };
-        match self.inner.begin() {
+        let started = Started {
+            days: days.map(NonZeroU32::get),
+            full: request.full,
+        };
+        match self.inner.begin(started, 0) {
             Ok(()) => {
                 let inner = Arc::clone(&self.inner);
                 let full = request.full;
@@ -500,7 +548,7 @@ impl SetupJob {
 
 impl Inner {
     /// Why a run may not start now, or the start of one.
-    fn begin(&self) -> Result<(), &'static str> {
+    fn begin(&self, request: Started, resumes: u32) -> Result<(), &'static str> {
         if !self.settings.collects(crate::chat::SOURCE) {
             return Err("collection is off, so the setup does not run");
         }
@@ -528,6 +576,8 @@ impl Inner {
                 step: Step::WritingFiles,
                 facts_waiting: waiting,
                 facts_error: why,
+                request: Some(request),
+                resumes,
                 ..Run::default()
             };
             self.cancel.store(false, Ordering::SeqCst);

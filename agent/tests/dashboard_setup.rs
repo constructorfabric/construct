@@ -1236,6 +1236,56 @@ fn after_a_restart_in_the_middle_of_a_run_the_status_says_so_and_the_old_files_a
 }
 
 #[test]
+fn a_run_the_agent_did_not_live_to_end_starts_again_when_the_new_worker_resumes_it() {
+    // A lock of the memory replaces the worker in the middle of a run.
+    let open = Arc::new(AtomicBool::new(false));
+    let mut turns = run_of(&dashboard(&["lab"], &json!({})));
+    turns[1] = Turn::Gated(Arc::clone(&open), Box::new(Turn::Text("done")));
+    turns.extend(run_of(&dashboard(&["lab"], &json!({}))));
+    let stand = Stand::new(turns);
+    stand.ask("dashboard-setup-start");
+    wait_for("the second request", || stand.rig.bodies().len() >= 2);
+
+    let restarted = stand.rig.open_job(None);
+    assert_eq!(restarted.status()["state"], "failed");
+    assert!(restarted.resume(), "the run was not started again");
+    assert!(!restarted.resume(), "a run is started again once");
+    let done = wait_for_job(&restarted, "done");
+    assert_eq!(done["report"], REPORT);
+    assert!(done.get("error").is_none(), "{done}");
+
+    open.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn a_run_that_keeps_stopping_the_agent_is_started_again_only_a_few_times() {
+    let stand = Stand::with(Vec::new(), |data| {
+        let state = json!({
+            "step": "reading_and_building",
+            "request": { "days": 30, "full": false },
+            "resumes": 3,
+        });
+        std::fs::write(data.join(STATE_FILE), state.to_string()).unwrap();
+    });
+    let job = stand.rig.open_job(None);
+    assert!(!job.resume());
+    let status = job.status();
+    assert_eq!(status["state"], "failed", "{status}");
+    assert!(status["error"].as_str().unwrap().contains("agent stopped"));
+}
+
+#[test]
+fn a_state_an_older_agent_left_is_not_started_again() {
+    let stand = Stand::with(Vec::new(), |data| {
+        let state = json!({ "step": "writing_files", "sessions": 1 });
+        std::fs::write(data.join(STATE_FILE), state.to_string()).unwrap();
+    });
+    let job = stand.rig.open_job(None);
+    assert!(!job.resume());
+    assert_eq!(job.status()["state"], "failed");
+}
+
+#[test]
 fn a_state_file_a_dead_run_left_reads_as_failed_and_a_new_start_runs_to_the_end() {
     let stand = Stand::with(run_of(&dashboard(&[], &json!({}))), |data| {
         let state = json!({ "step": "writing_files", "sessions": 1, "text_bytes": 5 });
