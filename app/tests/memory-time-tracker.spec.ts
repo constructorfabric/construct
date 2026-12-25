@@ -127,10 +127,10 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       // A project only the Time tracker knows opens a page of its tasks and activities.
       await cards.getByRole('button', { name: 'Roadmap', exact: true }).click();
       const tracked = page.locator('#memory-thing[data-source="time-tracker"]');
-      // The title and what the Time tracker counted are in the header, under the arrow's row.
+      // The way back and the title are the whole header.
       const header = thingHeader(page);
       await expect(header.getByRole('heading', { name: 'Roadmap', level: 1 })).toBeVisible();
-      await expect(header).toContainText('Time tracker: this week 1 h, last week 1 h');
+      await expect(header).toHaveText('Work · ProjectsRoadmap');
       await expect(tracked).toContainText('Plan the quarter');
       // What only the Time tracker counted is said in one quiet line, not in a banner.
       await expect(tracked.locator('#memory-tracked-note')).toHaveText(
@@ -141,7 +141,8 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await tracked.getByRole('button', { name: 'Planning', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Planning', level: 1 })).toBeVisible();
       await expect(page.locator('#memory-thing')).toContainText('Roadmap');
-      await page.locator('#memory-back').click();
+      // Roadmap is not in the profile, so it may be a folder: it is in the task, not in a list.
+      await expect(page.locator('#memory-thing [data-section="Related"]')).toHaveCount(0);
       await page.locator('#memory-back').click();
 
       await page.getByRole('tab', { name: /^Activities/ }).click();
@@ -155,27 +156,119 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await expect(
         thingHeader(page).getByRole('heading', { name: 'Atlas', level: 1 }),
       ).toBeVisible();
-      await expect(thingHeader(page)).toContainText('Time tracker: this week 3 h, last week 3 h');
+      await expect(thingHeader(page)).toHaveText('Work · ProductsAtlas');
       await expect(tracked.getByRole('button', { name: 'Mobile app', exact: true })).toBeVisible();
       await expect(tracked).not.toContainText('Activities');
       await screenshotBothThemes(page, 'memory-tracked-product');
       await tracked.getByRole('button', { name: 'Mobile app', exact: true }).click();
-      // The profile holds Mobile app: its own page opens, with what the Time tracker counted for it.
+      // The profile holds Mobile app: its own page opens, with the things the Time tracker links to it.
       const own = page.locator('#memory-thing:not([data-source])');
       await expect(
         thingHeader(page).getByRole('heading', { name: 'Mobile app', level: 1, exact: true }),
       ).toBeVisible();
-      await expect(thingHeader(page)).toContainText(
-        'Time tracker: this week 4 h 30 min, last week 4 h 30 min',
-      );
-      await expect(own).toContainText('Fix login');
-      await expect(own.getByRole('button', { name: 'Development', exact: true })).toBeVisible();
-      await expect(own.getByRole('button', { name: 'Documentation', exact: true })).toBeVisible();
-      await expect(own.getByRole('button', { name: 'Atlas', exact: true })).toBeVisible();
+      await expect(thingHeader(page)).toHaveText('Work · ProjectsMobile appForget');
+      await expect(own.locator('[data-section="Related"]').getByRole('listitem')).toHaveText([
+        /^Atlas\s*Product$/,
+        /^Development\s*Activity$/,
+        /^Documentation\s*Activity$/,
+      ]);
+      // Its tasks and its time are in the tracker.
+      await expect(own).not.toContainText('Fix login');
+      await expect(own).not.toContainText('4 h 30 min');
       await screenshotBothThemes(page, 'memory-profile-with-tracker');
       // The matched activity opens its profile page.
       await own.getByRole('button', { name: 'Development', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Development', level: 1 })).toBeVisible();
+    },
+  );
+});
+
+test('the page of a product lists its projects under Related, without folders, times and tasks', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  host.nodes = [
+    {
+      id: 'd-construct',
+      kind: 'product',
+      value: { name: 'Construct', summary: 'A desktop browser.', platform: 'macOS' },
+    },
+    {
+      id: 'p-onboarding',
+      kind: 'project',
+      value: { name: 'Onboarding', summary: 'The first run of the app.' },
+    },
+    { id: 'p-mobile', kind: 'project', value: { name: 'Mobile app' } },
+    { id: 'd-glasshouse', kind: 'product', value: { name: 'Glasshouse' } },
+    { id: 'd-agent', kind: 'product', value: { name: 'Agent' } },
+    { id: 't-design', kind: 'team', value: { name: 'Design' } },
+  ];
+  host.links = [
+    { from: 'p-onboarding', to: 'd-construct', kind: 'about' },
+    ...['d-glasshouse', 'd-agent', 't-design'].map((from) => ({
+      from,
+      to: 'd-construct',
+      kind: 'related_to',
+    })),
+  ];
+  host.learned = { 'd-construct': [{ tool: 'mcp.manage_facts', count: 4 }] };
+  const construct = { activity: 'Development', product: 'Construct' };
+  const rows = [
+    { name: 'Draw the loader', project: 'Onboarding', minutes: 120, ...construct },
+    { name: 'Fix login', project: 'Mobile app', minutes: 60, ...construct },
+    // The Time tracker names it by its folder; the profile holds no such project.
+    { name: 'Rename the twin', project: 'knowledge-twin-pm', minutes: 30, ...construct },
+  ];
+  await withHostAndAgent(
+    session,
+    host,
+    (line) =>
+      line.startsWith('dashboard-numbers ')
+        ? numbers(rows)
+        : line === 'dashboard-get'
+          ? JSON.stringify({ document })
+          : line.startsWith('settings-get')
+            ? settingsReply(true)
+            : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 }),
+    async (page) => {
+      host.announce();
+      await openMemory(page).click();
+      await page.getByRole('tab', { name: /^Products/ }).click();
+      await page
+        .locator('#memory-cards')
+        .getByRole('button', { name: 'Construct', exact: true })
+        .click();
+      await expect(thingHeader(page)).toHaveText('Work · ProductsConstructForget');
+      const thing = page.locator('#memory-thing');
+      await expect(thing.getByRole('heading', { level: 2 })).toHaveText([
+        'Summary',
+        'Learned from',
+        'Related',
+      ]);
+      const related = thing.locator('[data-section="Related"]');
+      const shown = [
+        /^Agent\s*Product$/,
+        /^Design\s*Team$/,
+        /^Glasshouse\s*Product$/,
+        /^Mobile app\s*Project$/,
+      ];
+      await expect(related.getByRole('listitem')).toHaveText(shown);
+      await related.evaluate((el) => {
+        el.scrollIntoView({ block: 'end' });
+      });
+      await screenshotBothThemes(page, 'memory-product-related');
+      await related.getByRole('button', { name: 'Show full history (1 more)' }).click();
+      await expect(related.getByRole('listitem')).toHaveText([
+        ...shown,
+        /^Onboarding\s*Project\s*The first run of the app\.$/,
+      ]);
+      await thingHeader(page).scrollIntoViewIfNeeded();
+      await screenshotBothThemes(page, 'memory-product');
+      await page.locator('#memory-back').click();
+      await expect(page.getByRole('tab', { name: /^Products/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
     },
   );
 });
@@ -348,10 +441,7 @@ test('a name the Time tracker writes another way takes the profile entry the age
       await expect(
         thingHeader(page).getByRole('heading', { name: 'construct', level: 1 }),
       ).toBeVisible();
-      await expect(thingHeader(page)).toContainText('Active');
-      await expect(thingHeader(page)).toContainText(
-        'Time tracker: this week 1 h 30 min, last week 1 h 30 min',
-      );
+      await expect(thingHeader(page)).toHaveText('Work · ProjectsconstructForget');
       await screenshotBothThemes(page, 'memory-matched-by-agent');
     },
   );

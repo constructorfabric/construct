@@ -39,8 +39,8 @@ const card = (page: Page, name: string) =>
 
 const tab = (page: Page, name: RegExp | string) => page.getByRole('tab', { name });
 
-/** The arrow of a page's header: named Back, whatever page it leads to. */
-const back = (page: Page) => page.getByRole('button', { name: 'Back', exact: true });
+/** The way back above a page's title, named by the list it leads to. */
+const back = (page: Page) => page.getByRole('button', { name: /^Back to / });
 
 test('the Memory page shows Work with the kinds it has as tabs with counts, and the things as cards', async ({
   session,
@@ -263,22 +263,19 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       .click();
     const thing = page.locator('#memory-thing');
     await expect(back(page)).toBeVisible();
-    await expect(back(page)).toHaveText('');
+    await expect(back(page)).toHaveText('Work · Projects');
+    await expect(back(page)).toHaveAccessibleName('Back to Work · Projects');
     await expect(back(page)).toHaveAttribute('id', 'memory-back');
-    // The arrow, the title, the kind and the status with the age under it, and Forget are one
-    // header, and the page's cards follow it.
+    // The way back, the title and Forget are one header with no line of kind, status and age, and
+    // the page's cards follow it.
     const header = thingHeader(page);
     await expect(
       header.getByRole('heading', { name: 'Construct onboarding', level: 1 }),
     ).toBeVisible();
-    const meta = header.locator('#memory-thing-meta');
-    await expect(meta).toContainText('Project');
-    await expect(meta).toContainText('Active');
-    await expect(meta).toContainText('1 h ago');
+    await expect(header).toHaveText('Work · ProjectsConstruct onboardingForget');
     await expect(header.getByRole('button', { name: /^Forget / }).locator('svg')).toBeVisible();
     await expect(thing.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(thing.getByRole('button', { name: /^Forget / })).toHaveCount(0);
-    await expect(thing.locator('#memory-thing-meta')).toHaveCount(0);
     await expect(thing).toContainText('1 overdue');
     await expect(thing).toContainText('1 due in the next 2 days');
     for (const section of [
@@ -316,12 +313,41 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       'text-decoration-line',
       'line-through',
     );
-    await expect(thing.getByRole('button', { name: 'Construct', exact: true })).toBeVisible();
+    // Each tool is a row with its mark, its name and its amount.
+    const learned = thing.locator('[data-section="Learned from"]');
+    await expect(learned.getByRole('listitem')).toHaveCount(3);
+    await expect(learned.getByRole('listitem').first()).toHaveText(/^CC\s*Claude Code\s*18 times$/);
+    // The note is text; only the name of the place is a link.
+    await expect(learned.locator('p')).toHaveText(
+      'What each tool may read is in Settings → Connection',
+    );
+    await expect(learned.getByRole('button')).toHaveText('Settings → Connection');
+    // A related thing has its kind beside its name, both at the start of the row.
+    const related = thing.locator('[data-section="Related"]').getByRole('listitem');
+    await expect(related).toHaveText([/^Construct\s*Product\s*A desktop browser/]);
+    const name = related.getByRole('button', { name: 'Construct', exact: true });
+    const [row, link, kind] = [
+      await related.boundingBox(),
+      await name.boundingBox(),
+      await related.getByText('Product', { exact: true }).boundingBox(),
+    ];
+    expect(link?.x).toBeCloseTo(row?.x ?? NaN, 0);
+    expect(kind?.x ?? 0).toBeGreaterThan((link?.x ?? NaN) + (link?.width ?? NaN));
+    expect(kind?.y ?? NaN).toBeLessThan((link?.y ?? NaN) + (link?.height ?? NaN));
     await screenshotBothThemes(page, 'memory-project');
+    await learned.evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+    });
+    await screenshotBothThemes(page, 'memory-learned-from');
+    await learned.getByRole('button').click();
+    await expect(page.getByRole('tab', { name: 'Connection' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
 
-test('Forget is at the end of the header: beside the title where the page is wide, under the badges where it is narrow', async ({
+test('Forget is at the end of the row of the title, under the way back, however wide the page is', async ({
   session,
 }) => {
   const host = newHost(session);
@@ -342,29 +368,28 @@ test('Forget is at the end of the header: beside the title where the page is wid
     };
     const forget = header.getByRole('button', { name: /^Forget / });
     const title = header.getByRole('heading', { level: 1 });
-    const meta = header.locator('#memory-thing-meta');
-
-    // The chat takes room from the page, and the kit's header puts its actions on a line of their own.
-    await expect(async () => {
-      const [asked, kinds] = [await box(forget), await box(meta)];
-      expect(asked.y).toBeGreaterThanOrEqual(kinds.y + kinds.height);
-      expect(asked.x).toBeCloseTo((await box(header)).x, 0);
-    }).toPass();
+    const inPlace = async () => {
+      await expect(async () => {
+        const [asked, name, whole] = [await box(forget), await box(title), await box(header)];
+        const way = await box(back(page));
+        expect(way.y + way.height).toBeLessThanOrEqual(name.y);
+        expect(asked.y).toBeLessThan(name.y + name.height);
+        expect(asked.y).toBeGreaterThanOrEqual(name.y - 4);
+        expect(asked.x + asked.width).toBeCloseTo(whole.x + whole.width, 0);
+      }).toPass();
+    };
+    // The chat takes room from the page.
+    await inPlace();
     await screenshotBothThemes(page, 'memory-project-narrow');
-
-    // With the page wide, they are at the end of the row of the title, inside the header.
     await closeChat(page);
-    await expect(async () => {
-      const [asked, name, whole] = [await box(forget), await box(title), await box(header)];
-      expect(asked.y).toBeLessThan(name.y + name.height);
-      expect(asked.x + asked.width).toBeCloseTo(whole.x + whole.width, 0);
-      expect(asked.y + asked.height).toBeLessThanOrEqual(whole.y + whole.height);
-    }).toPass();
+    await inPlace();
     await screenshotBothThemes(page, 'memory-project-wide');
   });
 });
 
-test('a linked thing opens its own page and Back returns, step by step', async ({ session }) => {
+test('a linked thing opens its own page, and the way back returns to the list', async ({
+  session,
+}) => {
   const host = newHost(session);
   fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
@@ -378,7 +403,7 @@ test('a linked thing opens its own page and Back returns, step by step', async (
     await expect(
       thingHeader(page).getByRole('heading', { name: 'Priya Shah', level: 1 }),
     ).toBeVisible();
-    await expect(thingHeader(page)).toContainText('Colleague');
+    await expect(back(page)).toHaveText('Work · Colleagues');
     await expect(thing).toContainText('Product designer');
     await expect(thing).toContainText('Designs the onboarding screens.');
     await expect(thing).toContainText('Design');
@@ -388,10 +413,6 @@ test('a linked thing opens its own page and Back returns, step by step', async (
     await expect(thing).toContainText('the chat');
     await screenshotBothThemes(page, 'memory-colleague');
 
-    await back(page).click();
-    await expect(
-      thingHeader(page).getByRole('heading', { name: 'Construct onboarding', level: 1 }),
-    ).toBeVisible();
     await back(page).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
     await expect(tab(page, /^All/)).toHaveAttribute('aria-selected', 'true');
