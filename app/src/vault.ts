@@ -1,11 +1,14 @@
 import path from 'node:path';
 import { isRecord, parseLine } from './agent-json';
-import { agentSocketPath, callSocket } from './agent-socket';
+import { AgentTimeoutError, agentSocketPath, callSocket } from './agent-socket';
 import { TEST_RUN_VARIABLE } from './agent-service';
 import { autoLockMinutes, isFreshProfile } from './vault-protocol';
 import type { VaultStatus } from './vault-protocol';
 
 const unavailable: VaultStatus = { state: 'error' };
+
+/** How many late status answers in a row close an open session. */
+const maxLateAnswers = 3;
 
 // Only unpackaged tests can run directly against a disposable worker.
 export function vaultRequired(
@@ -94,6 +97,8 @@ export class Vault {
   private pending = false;
   private lockRequest: Promise<VaultStatus> | null = null;
   private polling = false;
+  /** The status answers in a row that came too late. */
+  private late = 0;
   // Registration can finish after the renderer's first status request.
   private readonly startupDeadline = Date.now() + 3000;
   current: VaultStatus = { state: 'starting' };
@@ -115,6 +120,7 @@ export class Vault {
     this.polling = true;
     try {
       const next = await this.call('memory-lock-status');
+      this.late = 0;
       if (version !== this.version) return;
       // Startup, agent replacement or an unlock from another client must never restore our UI.
       if (next.state === 'unlocked' && this.current.state !== 'unlocked') {
@@ -122,8 +128,15 @@ export class Vault {
       } else {
         this.publish(next);
       }
-    } catch {
+    } catch (error) {
       if (version !== this.version) return;
+      // A computer that is busy answers late, and the session is still ours: dropping it here would
+      // lock memory at the next answer, under the work that runs in it. An agent that is gone or
+      // answers something else ends the session at once, and so does one that stays silent.
+      if (error instanceof AgentTimeoutError && this.current.state === 'unlocked') {
+        this.late += 1;
+        if (this.late < maxLateAnswers) return;
+      }
       if (this.current.state === 'starting' && Date.now() < this.startupDeadline) return;
       this.publish(unavailable);
     } finally {

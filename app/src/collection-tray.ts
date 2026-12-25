@@ -1,7 +1,7 @@
 import { TEST_RUN_VARIABLE } from './agent-service';
 import type { CollectionInput, LoadedSettings, SettingsResult } from './agent-settings';
 import type { AgentStatus } from './agent-status';
-import { isRunning, setupProgress } from './dashboard-setup-protocol';
+import { isRunning, setupPercent } from './dashboard-setup-protocol';
 import type { SetupResult, SetupState, SetupStatus } from './dashboard-setup-protocol';
 import { nextMidnight, pausedUntil, resumeReason } from './resume-label';
 import { t } from './translation';
@@ -294,7 +294,7 @@ export function trayView(input: TrayInput): TrayView {
       ...(own.length > problemLines
         ? [action('open-status', t('Tray.More', { count: own.length - problemLines }))]
         : []),
-      ...(reading ? [text(t('Tray.FirstRead', { percent: setupProgress[firstRead.state] }))] : []),
+      ...(reading ? [text(t('Tray.FirstRead', { percent: setupPercent(firstRead.state, firstRead.progress) }))] : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]
         : []),

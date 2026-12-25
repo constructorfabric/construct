@@ -341,7 +341,7 @@ fn a_timed_pause_during_a_full_read_that_wipes_the_profile_is_kept_at_once() {
             Arc::clone(&release),
         );
         thread::spawn(move || {
-            stand.manage.wipe_profile(&|| {
+            stand.manage.wipe_profile(&|| {}, &|| {
                 waiting.store(true, Ordering::SeqCst);
                 while !release.load(Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(5));
@@ -1224,7 +1224,7 @@ fn a_full_read_cut_off_while_the_host_erases_leaves_the_agents_own_stores_and_co
     host.answer(202, ERASING);
     host.answer(200, ERASING);
     assert_eq!(
-        stand.manage.wipe_profile(&|| false).unwrap_err(),
+        stand.manage.wipe_profile(&|| {}, &|| false).unwrap_err(),
         "the wait for the erasure was stopped"
     );
     assert!(stand.collecting());

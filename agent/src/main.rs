@@ -208,6 +208,14 @@ fn run() -> std::io::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Before the setup goes on and the socket answers: a memory that is locked as soon as it opens
+    // stops the agent here, and a signal nobody listens for would end it with nothing put away.
+    let (mut term, mut int) = rt.block_on(async {
+        Ok::<_, std::io::Error>((
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+        ))
+    })?;
     let link = construct_agent::chat::Link::default();
     let manage = open_manage(settings.as_ref(), &link, &model_state);
     // A timed pause ends through the same guard as any other switch-on.
@@ -606,19 +614,17 @@ fn run() -> std::io::Result<()> {
         follow_erase,
     ));
 
-    let (mut term, mut int) = rt.block_on(async {
-        Ok::<_, std::io::Error>((
-            signal(SignalKind::terminate())?,
-            signal(SignalKind::interrupt())?,
-        ))
-    })?;
-
     let result = rt.block_on(async {
         let stop_signal = async {
             let signal = tokio::select! {
                 _ = term.recv() => "SIGTERM",
                 _ = int.recv() => "SIGINT",
             };
+            // First of all: the run uses the host and the database that are stopped next, and it
+            // must not add to the queues once they are handed over.
+            if let Some(setup) = &setup {
+                setup.interrupt();
+            }
             if construct_agent::vault::worker_root().is_some() {
                 // Stop producing new inputs before handing the queues to the next worker.
                 drop(follow_alive.take());
@@ -730,6 +736,15 @@ fn run() -> std::io::Result<()> {
         stop_all(host, Some(&database)).await;
         result
     });
+    // The runtime goes when this function returns, and a setup run that is still on it would panic.
+    // The supervisor kills a worker that takes too long, so the wait is short; a run that outlasts
+    // it is kept for the next worker all the same.
+    if let Some(setup) = &setup {
+        setup.interrupt();
+        if !setup.wait_ended(std::time::Duration::from_secs(2)) {
+            eprintln!("the dashboard setup was still running when the agent stopped");
+        }
+    }
     drop(follow_alive);
     drop(screen_alive);
     drop(looks_alive);
