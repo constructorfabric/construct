@@ -46,19 +46,19 @@ The UI calls a typed Electron bridge. The main process validates requests, manag
 
 #### Functional Drivers
 
-| Driver | Design response | Verification |
-|---|---|---|
-| Complete request coverage | Typed query or mutation for every invoke, including imperative commands and status reads during startup | Compare preload and adapter keys in CI |
-| Cross-page continuity | Separate live operations from page observers | Switch pages during chat, erasure and setup |
+| Driver                    | Design response                                                                                         | Verification                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Complete request coverage | Typed query or mutation for every invoke, including imperative commands and status reads during startup | Compare preload and adapter keys in CI      |
+| Cross-page continuity     | Separate live operations from page observers                                                            | Switch pages during chat, erasure and setup |
 
 #### NFR Allocation
 
-| Quality attribute | Design response | Verification |
-|---|---|---|
-| Vault isolation | Private cache lifetime ends as soon as workspace access ends | Lock with delayed replies, unlock, verify fresh state |
-| Low idle cost | One polling owner per resource, visibility gates, selective subscriptions | Count bridge calls and React commits in a repeatable session |
-| Bounded memory | Cancel queued work, settle all callers, release unused observers and payloads | Check live resource counts and retained heap after repeated navigation |
-| Correctness under races | Keep domain ordering, capability checks and last-good data rules | Resolve requests out of order, reject IPC, restart agent |
+| Quality attribute       | Design response                                                               | Verification                                                           |
+| ----------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Vault isolation         | Private cache lifetime ends as soon as workspace access ends                  | Lock with delayed replies, unlock, verify fresh state                  |
+| Low idle cost           | One polling owner per resource, visibility gates, selective subscriptions     | Count bridge calls and React commits in a repeatable session           |
+| Bounded memory          | Cancel queued work, settle all callers, release unused observers and payloads | Check live resource counts and retained heap after repeated navigation |
+| Correctness under races | Keep domain ordering, capability checks and last-good data rules              | Resolve requests out of order, reject IPC, restart agent               |
 
 ### 1.3 Architecture Layers
 
@@ -113,15 +113,15 @@ Private data stays in process memory. No cache persistence, cross-window sharing
 
 The source of truth is the TypeScript [ConstructAgentApi](../../app/src/agent-status.ts) and its protocol modules. Key families below are conceptual. Include every input that changes the answer, with stable primitive values and canonical day bounds. Put the session boundary in the client and scope agent-owned resources to a run generation. Keep status independent so it can detect restarts.
 
-| Snapshot | Identity within the client | Relationship and invariant |
-|---|---|---|
-| [Vault](../../app/src/vault-protocol.ts) and status | Gate status, workspace status | A null vault means this platform runs without the gate. A transient unknown agent differs from a confirmed stop. |
-| [Settings](../../app/src/agent-settings.ts) | Agent generation and settings | Shared by consent, Settings, Dashboard and Memory. Keep first-start decisions and dirty fields local. |
-| [Suggestions](../../app/src/suggestions-protocol.ts) | List, progress per ID, preview per ID and option with input revision | Sidebar and time card select from the same list. Progress uses a cursor inside one record per ID. |
-| [Dashboard](../../app/src/dashboard-protocol.ts) | Document, numbers or summary by semantic document revision, widget or sessions mode and exact day bounds, drill-down by full source | Memory reuses identical week reads. A project change invalidates dependent counts. Ignore problem-only changes for number identity. |
-| [Memory](../../app/src/memory-protocol.ts) | Version, profile, node by profile revision and fact ID, matching by profile and tracker input revision | Retire prior revisions promptly. Never use the complete profile or names as a key. |
-| [Chat](../../app/src/chat-protocol.ts) | List and transient detail by conversation ID | Live calls bind to call IDs in the reducer. Hydrate once, then release the detail query. |
-| [Phones](../../app/src/phone-protocol.ts) and [feedback](../../app/src/feedback-protocol.ts) | Roster by cursor, status by offer attempt, feedback reads by window | Offer secrets and image buffers have short, explicit lifetimes. |
+| Snapshot                                                                                     | Identity within the client                                                                                                          | Relationship and invariant                                                                                                          |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [Vault](../../app/src/vault-protocol.ts) and status                                          | Gate status, workspace status                                                                                                       | A null vault means this platform runs without the gate. A transient unknown agent differs from a confirmed stop.                    |
+| [Settings](../../app/src/agent-settings.ts)                                                  | Agent generation and settings                                                                                                       | Shared by consent, Settings, Dashboard and Memory. Keep first-start decisions and dirty fields local.                               |
+| [Suggestions](../../app/src/suggestions-protocol.ts)                                         | List, progress per ID, preview per ID and option with input revision                                                                | Sidebar and time card select from the same list. Progress uses a cursor inside one record per ID.                                   |
+| [Dashboard](../../app/src/dashboard-protocol.ts)                                             | Document, numbers or summary by semantic document revision, widget or sessions mode and exact day bounds, drill-down by full source | Memory reuses identical week reads. A project change invalidates dependent counts. Ignore problem-only changes for number identity. |
+| [Memory](../../app/src/memory-protocol.ts)                                                   | Version, profile, node by profile revision and fact ID, matching by profile and tracker input revision                              | Retire prior revisions promptly. Never use the complete profile or names as a key.                                                  |
+| [Chat](../../app/src/chat-protocol.ts)                                                       | List and transient detail by conversation ID                                                                                        | Live calls bind to call IDs in the reducer. Hydrate once, then release the detail query.                                            |
+| [Phones](../../app/src/phone-protocol.ts) and [feedback](../../app/src/feedback-protocol.ts) | Roster by cursor, status by offer attempt, feedback reads by window                                                                 | Offer secrets and image buffers have short, explicit lifetimes.                                                                     |
 
 A revision is a small opaque identifier assigned when the normalized result-affecting input changes. Compare inputs for equality, reuse a revision for equal inputs, and retire obsolete mappings. Never log raw keys, instructions, addresses, paths or private identifiers. Use a bounded per-owner revision for transient previews and filters containing user text. Include the owner ID to avoid collisions between two open previews.
 
@@ -163,14 +163,14 @@ The [queries directory](../../app/src/ui/queries) owns the client factory, typed
 
 Use `useQuery` for observed snapshots, `fetchQuery` for user-triggered and dependent reads, and `useInfiniteQuery` for session pages. Use `useMutation` or a scoped imperative mutation for commands. Keep effects for subscriptions, real lifecycle actions, DOM and external synchronization. The [method inventory](migration-plan.md#bridge-inventory) covers every exposed method.
 
-| Policy | Proposed starting point |
-|---|---|
-| Network | [Always mode](https://tanstack.com/query/latest/docs/framework/react/guides/network-mode) for local IPC queries and mutations. Let main report external service errors. Never replay a queued command when internet returns. |
-| Freshness | Set `staleTime` to 15 seconds for Dashboard and Memory settings reads and Infinity for stable app metadata. Use explicit intervals for volatile state. Force a fresh read when a workflow requires it. Disable automatic focus and reconnect refresh globally. Refresh specific visible stale resources on resume. |
-| Retention | Set `gcTime` to 60 seconds for small shared snapshots, 15 seconds for small reusable detail results, and zero for sensitive or large transient query results. Unobserved mutations use a five-second collection interval. Pending mutations recheck on this interval, so zero would risk a tight timer loop. Reset mutation observers after consuming sensitive outcomes. Actively remove obsolete revisions. |
-| Failure | Default retries off. Preserve bounded startup retries, old-agent fallbacks and domain-controlled polling. Never auto-replay destructive or billable actions. |
-| Concurrency | One polling owner per key. Other consumers use stable `select` functions without an interval. Gate reads with `enabled` and vary `refetchInterval` with job state. Coalesce manual refresh while busy. Serialize ordered writes by resource and separately reject duplicate submissions. |
-| Rendering | Keep JSON-compatible snapshots for structural sharing. Use stable selectors near consumers. Avoid subscribing the workspace to every progress tick, chat token or suggestion draft. |
+| Policy      | Proposed starting point                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Network     | [Always mode](https://tanstack.com/query/latest/docs/framework/react/guides/network-mode) for local IPC queries and mutations. Let main report external service errors. Never replay a queued command when internet returns.                                                                                                                                                                                  |
+| Freshness   | Set `staleTime` to 15 seconds for Dashboard and Memory settings reads and Infinity for stable app metadata. Use explicit intervals for volatile state. Force a fresh read when a workflow requires it. Disable automatic focus and reconnect refresh globally. Refresh specific visible stale resources on resume.                                                                                            |
+| Retention   | Set `gcTime` to 60 seconds for small shared snapshots, 15 seconds for small reusable detail results, and zero for sensitive or large transient query results. Unobserved mutations use a five-second collection interval. Pending mutations recheck on this interval, so zero would risk a tight timer loop. Reset mutation observers after consuming sensitive outcomes. Actively remove obsolete revisions. |
+| Failure     | Default retries off. Preserve bounded startup retries, old-agent fallbacks and domain-controlled polling. Never auto-replay destructive or billable actions.                                                                                                                                                                                                                                                  |
+| Concurrency | One polling owner per key. Other consumers use stable `select` functions without an interval. Gate reads with `enabled` and vary `refetchInterval` with job state. Coalesce manual refresh while busy. Serialize ordered writes by resource and separately reject duplicate submissions.                                                                                                                      |
+| Rendering   | Keep JSON-compatible snapshots for structural sharing. Use stable selectors near consumers. Avoid subscribing the workspace to every progress tick, chat token or suggestion draft.                                                                                                                                                                                                                           |
 
 [Inactive cache collection](https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults) does not bound mounted data. [Polling timers belong to observers](https://tanstack.com/query/latest/docs/framework/react/guides/polling). A shared key alone does not eliminate staggered timers. [Mutation scopes](https://tanstack.com/query/latest/docs/framework/react/reference/functions/useMutation) order submissions but still execute both copies of a double click.
 
@@ -210,23 +210,23 @@ Receives retirement from `cpt-cf-construct-component-query-lifetime` and publish
 
 Keep the existing [global bridge type](../../app/src/bridge.d.ts), channel allowlist, sender checks, IPC validation and content security policy. The renderer adapter accepts a typed bridge for tests. Older agents may omit features. Preserve the current unsupported-command behavior.
 
-| Boundary | Contract |
-|---|---|
-| Read | Return validated data, including legitimate nulls. Convert rejection and terminal protocol errors into sanitized typed errors inside the query function. Represent working, reading, refused, unsupported and unknown according to each protocol. Preserve the previous successful snapshot for transient background failures where the screen already does so. |
-| Write | Apply confirmed fields to the current snapshot. Cancel or fence older reads and reconcile affected keys after settlement, including partial failures. Preserve existing form drafts. A command result of false or null needs its own protocol interpretation. |
+| Boundary          | Contract                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read              | Return validated data, including legitimate nulls. Convert rejection and terminal protocol errors into sanitized typed errors inside the query function. Represent working, reading, refused, unsupported and unknown according to each protocol. Preserve the previous successful snapshot for transient background failures where the screen already does so.                               |
+| Write             | Apply confirmed fields to the current snapshot. Cancel or fence older reads and reconcile affected keys after settlement, including partial failures. Preserve existing form drafts. A command result of false or null needs its own protocol interpretation.                                                                                                                                 |
 | Sensitive payload | Keep credentials, QR offers, feedback images and message bodies out of mutation variables, keys, metadata and diagnostic errors. For sensitive commands pass an opaque operation ID, consume its input once from an owner-local slot, and release it on every exit. Transfer sensitive results directly to the intended short-lived owner. Avoid closures capturing entire forms or canvases. |
-| Event | Registration returns a disposer. Associate each listener with a session or operation. Route callbacks only while that owner is valid. |
+| Event             | Registration returns a disposer. Associate each listener with a session or operation. Route callbacks only while that owner is valid.                                                                                                                                                                                                                                                         |
 
 ### 3.4 Internal Dependencies
 
-| Producer | Consumers and invalidation |
-|---|---|
-| Settings writes, consent, tray event | Merge only acknowledged fields using the existing collection merge rules. Reconcile shared settings, status and collection-dependent views. Keep a bounded refresh while Dashboard needs changes from outside the window. |
-| Dashboard edit or setup completion | Refresh document and affected counts, summaries, sessions and Memory tracker. Keep ordered edits and the last accepted document if a later edit fails. |
-| Suggestion command | Refresh the list and affected progress. Invalidate related tracker or Memory data when the action changes them. Keep the send guard until reconciliation. |
-| Forget activity or fact | Reconcile tracker even when the second step fails. Remove deleted facts and owned nodes, retire matches, refresh profile and prevent resurrection by old requests. |
-| Chat start, terminal event or delete | Coalesce list refreshes. Drop deleted detail and scroll entries. Never refetch the active transcript over a stream. |
-| Erasure | Keep the erasure coordinator alive above page changes. Reconcile settings and chats on every answer, including refusal. Reset affected queries and clear chat state, suggestion drafts and scroll positions on confirmed erasure. Active readers refetch. |
+| Producer                             | Consumers and invalidation                                                                                                                                                                                                                                |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings writes, consent, tray event | Merge only acknowledged fields using the existing collection merge rules. Reconcile shared settings, status and collection-dependent views. Keep a bounded refresh while Dashboard needs changes from outside the window.                                 |
+| Dashboard edit or setup completion   | Refresh document and affected counts, summaries, sessions and Memory tracker. Keep ordered edits and the last accepted document if a later edit fails.                                                                                                    |
+| Suggestion command                   | Refresh the list and affected progress. Invalidate related tracker or Memory data when the action changes them. Keep the send guard until reconciliation.                                                                                                 |
+| Forget activity or fact              | Reconcile tracker even when the second step fails. Remove deleted facts and owned nodes, retire matches, refresh profile and prevent resurrection by old requests.                                                                                        |
+| Chat start, terminal event or delete | Coalesce list refreshes. Drop deleted detail and scroll entries. Never refetch the active transcript over a stream.                                                                                                                                       |
+| Erasure                              | Keep the erasure coordinator alive above page changes. Reconcile settings and chats on every answer, including refusal. Reset affected queries and clear chat state, suggestion drafts and scroll positions on confirmed erasure. Active readers refetch. |
 
 ### 3.5 External Dependencies
 
