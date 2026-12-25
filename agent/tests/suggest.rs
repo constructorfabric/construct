@@ -1183,7 +1183,7 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
         json!({ "passes": 5, "asked": 5, "new": 1, "known": 1, "closed": 0,
                 "held": 1, "released": 0, "closed_held": 0,
                 "unreadable": 2, "put_back": 1, "given_up": 0, "missing": 1, "dropped": 0,
-                "superseded": 0, "bad_fields": 0 })
+                "too_old": 0, "not_theirs": 0, "superseded": 0, "bad_fields": 0 })
     );
     let text = shown.to_string();
     assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
@@ -1676,6 +1676,31 @@ async fn an_idea_is_kept_only_when_it_is_the_persons_own() {
         .map(|s| s.what)
         .collect();
     assert!(!whats.contains(&"Do the export".to_owned()), "{whats:?}");
+}
+
+#[tokio::test]
+async fn a_pass_counts_why_it_kept_nothing_of_what_was_found() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    let mut to_bob = request(0, "Anna", "Bob sends the Q3 numbers", "Q3");
+    to_bob["to"] = json!("Bob");
+    let mut to_no_one = request(0, "Anna", "We send the Q3 numbers", "Q3");
+    to_no_one.as_object_mut().unwrap().remove("to");
+    let of_anna = idea(0, "Do the export", &json!({ "from": "Anna" }));
+    let mut of_yesterday = request(0, "Anna", "Send the Q2 numbers", "Q2");
+    of_yesterday["date"] = json!("2026-12-05");
+    rig.fake
+        .says(&json!({ "suggestions": [to_bob, to_no_one, of_anna, of_yesterday] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.added, outcome.too_old, outcome.not_theirs),
+        (0, 1, 3)
+    );
+    let shown = rig.suggest.status();
+    for part in ["last", "totals"] {
+        assert_eq!(shown[part]["too_old"], 1, "{part}");
+        assert_eq!(shown[part]["not_theirs"], 3, "{part}");
+    }
 }
 
 #[tokio::test]

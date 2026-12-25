@@ -55,7 +55,9 @@ where they would run. A suggestion that has an option to run does not take one, 
 run takes a reply instead. When a run ends, its final message is in `run.message` of the answer.
 
 The log is `~/Library/Logs/construct-agent.log`. A line `suggestions: 1 turns, 1 new, ...` says that a
-message was looked at and one new suggestion was made. The text of a window is never in the log.
+message was looked at and one new suggestion was made. When something was found and not kept, the line ends
+with how many and why: `1 of an earlier day left out` or `1 not for the person left out`. The text of a
+window is never in the log.
 
 To time a way in, poll `suggestions-all` every 2 seconds from the moment the message is shown, and write
 down the first poll that lists the new suggestion. That poll can be up to 2 seconds late, and so is every
@@ -66,8 +68,8 @@ down the first poll that lists the new suggestion. That poll can be up to 2 seco
 Each way ends in a card on the **Suggestions** page. The card says where the request was seen
 (**Seen in Window text** or **Seen in Claude Code**), quotes it, and lists what can be done.
 
-The agent tells the finder who you are: the name of your own node in your profile and the name of the
-computer's user. A request starts a card only when it asks you: by your name, with a mention, in a
+The agent tells the finder who you are: the name of your own node in your profile, and the full
+name and the login of your account on this Mac. A request starts a card only when it asks you: by your name, with a mention, in a
 message to you, or as a task assigned to you. "We need to do X" and a request to someone else start
 none, and the card says who asks you to do what. An idea starts a card only when it is your own.
 
