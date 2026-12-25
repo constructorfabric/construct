@@ -414,6 +414,58 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
   ]);
 });
 
+test('a message sent after the first read is shown below the onboarding, with its answer', async ({
+  session,
+}) => {
+  const agent = standIn();
+  const done = JSON.stringify({ state: 'done', sessions: 3, text_bytes: 0, sent: 0, received: 0 });
+  await withStandIn(
+    session,
+    (line) => {
+      if (line.startsWith('dashboard-setup-start') || line === 'dashboard-setup-status') {
+        return done;
+      }
+      if (line === 'chat-list') {
+        return JSON.stringify({ conversations: [] });
+      }
+      if (line.startsWith('chat-send ')) {
+        return [
+          { event: 'start', conversation: 'c-1' },
+          { event: 'delta', text: 'Here is what I found.' },
+          { event: 'done' },
+        ]
+          .map((event) => JSON.stringify(event))
+          .join('\n');
+      }
+      return standInReply(agent, line);
+    },
+    async (page) => {
+      await expect(start(page)).toBeVisible({ timeout: waitMs });
+      await sayYes(page);
+      await tick(page, 'claude_code');
+      await page.locator('#consent-allow').click();
+      await expect(page.locator('#onboarding-ready')).toBeVisible();
+
+      await page.locator('#chat-input').fill('what did you find?');
+      await page.locator('#chat-input').press('Enter');
+      const sent = page.getByText('what did you find?', { exact: true });
+      const answer = page.getByText('Here is what I found.', { exact: true });
+      await expect(answer).toBeVisible();
+      const order = await page
+        .locator('#chat-thread [data-role]')
+        .evaluateAll((turns) =>
+          turns
+            .map((turn) => (turn.closest('#onboarding') === null ? turn.textContent : 'onboarding'))
+            .filter((turn, index, all) => turn !== 'onboarding' || all[index - 1] !== 'onboarding'),
+        );
+      expect(order).toEqual(['onboarding', 'what did you find?', 'Here is what I found.']);
+      await expect(sent).toBeInViewport();
+      await expect(answer).toBeInViewport();
+      await screenshotBothThemes(page, 'onboarding-then-chat');
+    },
+  );
+});
+
 test('a source the app does not know yet shows under the name the agent gives it', async ({
   session,
 }) => {

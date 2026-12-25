@@ -99,7 +99,7 @@ export function ChatPage({
   readonly onScreen: boolean;
   /** Whether the chat is the page itself: only then its greeting is the heading of the window. */
   readonly asPage: boolean;
-  /** The first-run walk-through, shown after the messages while the first start is not over. */
+  /** The first-run walk-through, shown before the messages while the first start is not over. */
   readonly onboarding: ReactNode;
   /** The person's first name for the greeting of the empty chat; empty when it is not known. */
   readonly userName: string;
@@ -221,6 +221,7 @@ export function ChatPage({
             }}
           >
             <MessageScrollerContent className={styles.threadContent}>
+              {onboarding}
               {threadRows(messages).map((row) => {
                 if (row.kind === 'tools') {
                   return (
@@ -286,7 +287,6 @@ export function ChatPage({
                   {item.node}
                 </MessageScrollerItem>
               ))}
-              {onboarding}
               {empty && onboarding === null ? (
                 <EmptyChat onExample={chat.send} userName={userName} asPage={asPage} />
               ) : null}
