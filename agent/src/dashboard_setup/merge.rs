@@ -1,12 +1,16 @@
-//! What the person changed in the dashboard since the last run, put into the page a run wrote.
+//! The page a run leaves: the layout as it was before the run, with the hidden projects and the
+//! names of the projects the session chose.
 //!
-//! A run starts from the dashboard as it is, and the session may rewrite the whole file. What the
-//! person changed is what differs from the dashboard the last finished run left (the baseline).
-//! Before a first run there is none, and the baseline is the default dashboard, the one the agent
-//! writes when there is no file: what the person did to it, in the page or through the chat,
-//! before their first setup is theirs too.
+//! The session writes the whole file, but the layout is not its to choose: the widgets, their
+//! places, the period and everything else but the hidden projects and the names stay as they were.
+//! Of those two, what the person changed themselves is kept too. That is what differs from the
+//! dashboard the last finished run left (the baseline). Before a first run there is none, and
+//! every project that is hidden or named on the page is the person's: the default dashboard has
+//! none.
 
 use serde_json::{Map, Value, json};
+
+use crate::dashboard::{default_activity, validate_activity};
 
 /// The hidden projects and the names of a document, as its payload keeps them.
 fn marks(document: &Value) -> (Vec<Value>, Map<String, Value>) {
@@ -22,19 +26,6 @@ fn marks(document: &Value) -> (Vec<Value>, Map<String, Value>) {
         .cloned()
         .unwrap_or_default();
     (hidden, names)
-}
-
-fn widgets(document: &Value) -> Vec<Value> {
-    document
-        .get("payload")
-        .and_then(|p| p.get("widgets"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn id_of(widget: &Value) -> Option<&str> {
-    widget.get("id").and_then(Value::as_str)
 }
 
 /// Puts the person's hidden and shown projects and names into `payload`.
@@ -67,65 +58,36 @@ fn keep_marks(payload: &mut Map<String, Value>, now: &Value, base: &Value) -> Op
     Some(())
 }
 
-/// Puts the widgets the person added or changed into `payload`, and takes out those they removed.
-fn keep_widgets(payload: &mut Map<String, Value>, now: &Value, base: &Value) -> Option<()> {
-    let (now, base) = (widgets(now), widgets(base));
-    let list = payload.get_mut("widgets")?.as_array_mut()?;
-    for widget in &now {
-        let Some(id) = id_of(widget) else { continue };
-        if base.iter().any(|old| old == widget) {
-            continue;
-        }
-        match list.iter().position(|w| id_of(w) == Some(id)) {
-            Some(at) => list[at] = widget.clone(),
-            None => list.push(widget.clone()),
-        }
-    }
-    for old in &base {
-        let Some(id) = id_of(old) else { continue };
-        if !now.iter().any(|w| id_of(w) == Some(id)) {
-            list.retain(|w| id_of(w) != Some(id));
-        }
-    }
-    Some(())
-}
-
-/// `after`, the dashboard the session wrote, with what the person changed in `now`, the dashboard
-/// as it was when the run began, since `baseline`, the dashboard the last run left: a project they
-/// hid stays hidden, one they showed again stays shown, a name they gave or took away stays so,
-/// and, when `with_widgets` is set, a widget they added or changed stays and one they removed
-/// stays removed. `None` when there is nothing to change, or when `now` is not a document with a
-/// payload. Without a `baseline` it is the default dashboard.
-pub(super) fn keep_changes(
-    now: &str,
-    baseline: Option<&str>,
-    after: &Value,
-    with_widgets: bool,
-) -> Option<Value> {
-    let now: Value = serde_json::from_str(now).ok()?;
-    now.get("payload")?;
-    let base: Value = baseline
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_else(|| first_baseline(&now));
-    let mut kept = after.clone();
-    let payload = kept.get_mut("payload")?.as_object_mut()?;
-    keep_marks(payload, &now, &base)?;
-    if with_widgets {
-        keep_widgets(payload, &now, &base)?;
-    }
-    (kept != *after).then_some(kept)
-}
-
-/// The dashboard before a first run: the default, or the earlier default when the file is still
-/// that one (the agent moves it at start, but a failed write leaves it), so a person who kept the
-/// page of earlier builds did not add its widgets.
-fn first_baseline(now: &Value) -> Value {
-    let mut same_type = now.clone();
-    same_type["type"] = json!(crate::dashboard::ACTIVITY_TYPE);
-    if same_type == crate::dashboard::earlier_default_activity() {
-        same_type
+/// The page a run leaves. `now` is the dashboard as it was when the run began, `baseline` the one
+/// the last run left and `after` the one the session wrote.
+///
+/// It is `now` with the hidden projects and the names of `after`, and with what the person changed
+/// of these since `baseline`: a project they hid stays hidden, one they showed again stays shown,
+/// and a name they gave or took away stays so. When `now` is missing or is no dashboard, the page
+/// starts from the default one.
+pub(super) fn page(now: Option<&str>, baseline: Option<&str>, after: &Value) -> Value {
+    let parsed = |text: &str| serde_json::from_str::<Value>(text).ok();
+    let now = now.and_then(parsed);
+    let mut page = now
+        .clone()
+        .filter(|now| validate_activity(now).is_ok())
+        .unwrap_or_else(default_activity);
+    let (hidden, names) = marks(after);
+    page["payload"]["hidden_projects"] = json!(hidden);
+    page["payload"]["project_names"] = Value::Object(names);
+    // A page that does not pass its type can still say which projects the person hid.
+    let Some(now) = now.filter(|now| now.get("payload").is_some()) else {
+        return page;
+    };
+    let base = baseline.and_then(parsed).unwrap_or_default();
+    let mut kept = page.clone();
+    let done = kept["payload"]
+        .as_object_mut()
+        .and_then(|payload| keep_marks(payload, &now, &base));
+    if done.is_some() && validate_activity(&kept).is_ok() {
+        kept
     } else {
-        crate::dashboard::default_activity()
+        page
     }
 }
 
@@ -133,8 +95,12 @@ fn first_baseline(now: &Value) -> Value {
 mod tests {
     use super::*;
 
+    /// The default page with these hidden projects and names.
     fn document(hidden: &[&str], names: &Value) -> Value {
-        json!({ "payload": { "hidden_projects": hidden, "project_names": names, "widgets": [] } })
+        let mut document = default_activity();
+        document["payload"]["hidden_projects"] = json!(hidden);
+        document["payload"]["project_names"] = names.clone();
+        document
     }
 
     #[test]
@@ -146,14 +112,12 @@ mod tests {
             &json!({ "/w/shop": "My shop", "/w/blog": "Blog" }),
         );
         let after = document(&["/w/lab", "/w/old"], &json!({ "/w/shop": "PLAT" }));
-        let kept = keep_changes(&now.to_string(), Some(&baseline), &after, true).unwrap();
         assert_eq!(
-            kept["payload"]["hidden_projects"],
-            json!(["/w/old", "/w/blog"])
-        );
-        assert_eq!(
-            kept["payload"]["project_names"],
-            json!({ "/w/shop": "My shop", "/w/blog": "Blog" })
+            page(Some(&now.to_string()), Some(&baseline), &after),
+            document(
+                &["/w/old", "/w/blog"],
+                &json!({ "/w/shop": "My shop", "/w/blog": "Blog" })
+            )
         );
     }
 
@@ -161,90 +125,53 @@ mod tests {
     fn a_name_the_session_gave_last_time_is_the_sessions_to_change() {
         let baseline = document(&[], &json!({ "/w/shop": "PLAT" })).to_string();
         let after = document(&[], &json!({ "/w/shop": "Shop again" }));
-        assert_eq!(keep_changes(&baseline, Some(&baseline), &after, true), None);
+        assert_eq!(page(Some(&baseline), Some(&baseline), &after), after);
     }
 
     #[test]
-    fn without_a_baseline_everything_on_the_page_is_the_persons() {
-        let now = document(&["/w/lab"], &json!({ "/w/shop": "My shop" })).to_string();
+    fn without_a_baseline_every_hidden_project_and_name_is_the_persons() {
+        let now = document(&["/w/lab"], &json!({ "/w/shop": "My shop" }));
         let after = document(&[], &json!({}));
-        let kept = keep_changes(&now, None, &after, true).unwrap();
-        assert_eq!(kept["payload"]["hidden_projects"], json!(["/w/lab"]));
-        assert_eq!(
-            kept["payload"]["project_names"],
-            json!({ "/w/shop": "My shop" })
-        );
-        assert_eq!(keep_changes("not json", None, &after, true), None);
-    }
-
-    fn widget(id: &str, row: u32) -> Value {
-        json!({ "id": id, "kind": "total",
-            "position": { "column": 0, "row": row, "width": 12, "height": 2 } })
-    }
-
-    fn with_widgets(list: &[Value]) -> Value {
-        let mut document = document(&[], &json!({}));
-        document["payload"]["widgets"] = json!(list);
-        document
+        assert_eq!(page(Some(&now.to_string()), None, &after), now);
     }
 
     #[test]
-    fn a_widget_the_person_added_changed_or_removed_stays_so() {
-        let baseline = with_widgets(&[widget("a", 0), widget("b", 2), widget("c", 4)]);
-        // The person changed `b`, removed `c` and added `mine`.
-        let now = with_widgets(&[widget("a", 0), widget("b", 9), widget("mine", 6)]);
-        // The session left `a`, moved `c`, and added `new`.
-        let after = with_widgets(&[
-            widget("a", 0),
-            widget("b", 2),
-            widget("c", 5),
-            widget("new", 8),
-        ]);
-        let kept =
-            keep_changes(&now.to_string(), Some(&baseline.to_string()), &after, true).unwrap();
-        let ids: Vec<&str> = kept["payload"]["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| w["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, ["a", "b", "new", "mine"]);
-        assert_eq!(kept["payload"]["widgets"][1]["position"]["row"], 9);
-        // Asked not to, the widgets are the session's.
+    fn the_layout_is_the_one_before_the_run() {
+        let widget = |id: &str, row: u32| {
+            json!({ "id": id, "kind": "total",
+                "position": { "column": 0, "row": row, "width": 12, "height": 2 } })
+        };
+        // The last run left `a` and `b`; the person moved `b`, and the session writes a page of
+        // its own.
+        let mut baseline = document(&[], &json!({}));
+        baseline["payload"]["widgets"] = json!([widget("a", 0), widget("b", 2)]);
+        let mut now = baseline.clone();
+        now["payload"]["widgets"] = json!([widget("a", 0), widget("b", 9)]);
+        let mut after = document(&["/w/lab"], &json!({}));
+        after["title"] = json!("My work");
+        after["payload"]["period"] = json!("last_7_days");
+        after["payload"]["widgets"] = json!([widget("a", 4), widget("new", 0)]);
+        let mut expected = now.clone();
+        expected["payload"]["hidden_projects"] = json!(["/w/lab"]);
         assert_eq!(
-            keep_changes(&now.to_string(), Some(&baseline.to_string()), &after, false),
-            None
+            page(Some(&now.to_string()), Some(&baseline.to_string()), &after),
+            expected
         );
     }
 
     #[test]
-    fn before_a_first_run_the_page_of_earlier_builds_is_the_baseline_when_it_is_the_file() {
-        let now = crate::dashboard::earlier_default_activity();
-        // The session writes a page of its own; the old default widgets were not the person's, so
-        // none of them is put back.
-        let after = with_widgets(&[widget("new", 0)]);
-        assert_eq!(keep_changes(&now.to_string(), None, &after, true), None);
-    }
-
-    #[test]
-    fn before_a_first_run_the_default_page_is_the_baseline() {
-        let mut now = crate::dashboard::default_activity();
-        // The person added a widget and hid a project, and left the default widgets as they are.
-        now["payload"]["widgets"]
-            .as_array_mut()
-            .unwrap()
-            .push(widget("mine", 14));
-        now["payload"]["hidden_projects"] = json!(["/w/lab"]);
-        let after = with_widgets(&[widget("new", 0)]);
-        let kept = keep_changes(&now.to_string(), None, &after, true).unwrap();
-        let ids: Vec<&str> = kept["payload"]["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| w["id"].as_str().unwrap())
-            .collect();
-        // The default widgets, which the person did not change, are not put back.
-        assert_eq!(ids, ["new", "mine"]);
-        assert_eq!(kept["payload"]["hidden_projects"], json!(["/w/lab"]));
+    fn a_page_that_is_no_dashboard_gives_the_default_layout_and_keeps_what_the_person_hid() {
+        let after = document(&["/w/old"], &json!({}));
+        assert_eq!(page(None, None, &after), after);
+        assert_eq!(page(Some("not json"), None, &after), after);
+        let mut broken = document(&["/w/lab"], &json!({}));
+        broken["payload"]["widgets"] = json!("none");
+        assert_eq!(
+            page(Some(&broken.to_string()), None, &after),
+            document(&["/w/old", "/w/lab"], &json!({}))
+        );
+        // What it hides is no list of projects: the page is the session's marks alone.
+        broken["payload"]["hidden_projects"] = json!([7]);
+        assert_eq!(page(Some(&broken.to_string()), None, &after), after);
     }
 }
