@@ -54,7 +54,7 @@ const failing: [
     5000,
     { getSuggestions: async () => refused },
     'getSuggestions',
-    () => useSuggestions(1).state.kind,
+    () => useSuggestions({ owner: 1, replaced: null, asking: true }).state.kind,
   ],
   [
     'the chat list',

@@ -162,6 +162,7 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
       ]),
     [date, view, document],
   );
+  const frameKey = ['dashboard', 'frame', revision(document), date, view];
   // Commit one coherent frame. A project edit may reuse the previous layout while counting.
   const count = useQuery<{
     shape: string;
@@ -171,13 +172,16 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
     screen: ScreenState;
     failure: string | null;
   }>({
-    queryKey: ['dashboard', 'frame', revision(document), date, view],
+    queryKey: frameKey,
     enabled: enabled && !!document,
     gcTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: refreshMs,
+    refetchInterval: (query) => (query.state.error instanceof ReadingHistory ? retryMs : refreshMs),
     // A retry leaves the previous frame of the same layout on show, where an error would drop it.
-    retry: (_, error) => error instanceof ReadingHistory,
+    // It ends once no page on show wants the frame.
+    retry: (_, error) =>
+      error instanceof ReadingHistory &&
+      client.getQueryCache().find({ queryKey: frameKey, exact: true })?.isActive() === true,
     retryDelay: retryMs,
     placeholderData: (old) => (old?.shape === shape ? old : undefined),
     queryFn: async ({ client, queryKey }) => {
@@ -223,7 +227,8 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
     }
     // Numbers of the same page, counted before a project was hidden or renamed, stay on show
     // until the new ones come: the rows do not vanish under the user's hands.
-    if (!loaded && countError) return { kind: 'failed', reason: lostAgent(countError) };
+    if (!loaded && countError && !(countError instanceof ReadingHistory))
+      return { kind: 'failed', reason: lostAgent(countError) };
     if (loaded?.shape !== shape) {
       return { kind: 'reading' };
     }

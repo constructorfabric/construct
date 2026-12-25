@@ -227,19 +227,23 @@ export function useMemory(starting = false): Memory {
   });
   const result = matchingEnabled ? matched : undefined;
   known.current = result;
+  const ready = profile !== undefined;
+  const { categories, collecting, tracked } = profile ?? {};
+  // The cards and an open thing read their nodes again when this changes, so it follows what the
+  // page shows, not the time of the last look.
   const state = useMemo<MemoryState>(() => {
     // A version that cannot be read reads the profile again, so an error is the profile's own.
     if (error) return { kind: 'failed', reason: message(error) };
-    if (!profile) return { kind: 'reading' };
+    if (!ready) return { kind: 'reading' };
     return {
       kind: 'ready',
-      categories: profile.categories,
-      collecting: profile.collecting,
-      tracked: profile.tracked,
+      categories: categories ?? [],
+      collecting: collecting ?? null,
+      tracked: tracked ?? null,
       matches: result?.matches ?? [],
       matching: result?.matching ?? 'done',
     };
-  }, [profile, error, result]);
+  }, [ready, categories, collecting, tracked, error, result]);
   const remove = useCallback(
     async (factId: string, name: string, activity = false): Promise<boolean> => {
       // The state of `deleting` shows after a render; this holds at once, for a second click.

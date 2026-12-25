@@ -59,7 +59,7 @@ export function useSessions(source: SessionsSource): SessionsList {
     list,
     total: data?.pages.at(-1)?.total ?? null,
     loading: isFetching,
-    error: error ? lostAgent(error) : null,
+    error: error && !isFetching ? lostAgent(error) : null,
     hasMore: hasNextPage,
     more: () => {
       if (!data) void refetch({ cancelRefetch: false });

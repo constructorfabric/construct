@@ -128,12 +128,15 @@ export function useErasing(reload: () => void, clearErased: () => void): Erasing
       wait(result.running ? carried : null);
       return;
     }
-    setState({ kind: 'failed', reason: result.error, refused: result.error });
+    const failed: Erasure = { kind: 'failed', reason: result.error, refused: result.error };
+    latest.current = failed;
+    setState(failed);
     // An answer that came late or failed may leave the gear erasing: the wait goes on, and the agent's reason stays the end.
     const erasing = await client
       .fetchQuery({ queryKey: ['erasure', 'after'], ...erasureStatus })
       .catch(() => null);
-    if (erasing?.ok && erasing.erasing) wait(result.error);
+    // The person may have confirmed again meanwhile: a late answer is not about that erasure.
+    if (latest.current === failed && erasing?.ok && erasing.erasing) wait(result.error);
   }, [client, commands, reload]);
 
   return { state, start, look };

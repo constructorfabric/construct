@@ -143,7 +143,7 @@ On leaving unlocked state, mark the scope closed synchronously, prevent new work
 
 ##### Responsibility boundaries
 
-Suggestions use the running PID as their owner. Unknown status pauses their polling. A confirmed stop retires that owner. Consent retries are keyed by PID until resolved. Other resources use workspace or view lifetimes and their existing refresh rules. The gate and native window state have separate lifetimes.
+Suggestions use the running PID as their owner. Unknown status pauses their polling and keeps the last owner, so the list, run steps and previews stay on screen. The owner is tracked above the pages, so a page opened during an unknown status finds it too. When a new PID replaces a running one, the previous list stays until the new agent answers. A confirmed stop retires that owner and its list. Consent retries are keyed by PID until resolved. Other resources use workspace or view lifetimes and their existing refresh rules. The gate and native window state have separate lifetimes.
 
 ##### Related components (by ID)
 

@@ -69,18 +69,27 @@ export function useChat(agentRunning: boolean): Chat {
   const { data: conversations, refetch } = list;
   const error = useShownError(list);
   // An event may arrive after the agent built a snapshot but before it reached this window.
-  const refresh = useCallback(async () => {
-    if (closed.current || !currentClient(client)) return null;
-    await client.cancelQueries({ queryKey: ['chat', 'list'] });
-    if (closed.current || !currentClient(client)) return null;
-    const result = await refetch({ cancelRefetch: false });
-    if (result.isError || closed.current) return null;
-    dispatch({ type: 'notice', notice: null });
-    return result.data ?? null;
+  // Each refresh cancels the one before, which then answers with the newer list, not the old one.
+  const newest = useRef<Promise<readonly ConversationSummary[] | null>>(null);
+  const refresh = useCallback(() => {
+    const read = async (): Promise<readonly ConversationSummary[] | null> => {
+      if (closed.current || !currentClient(client)) return null;
+      await client.cancelQueries({ queryKey: ['chat', 'list'] });
+      if (closed.current || !currentClient(client)) return null;
+      const result = await refetch({ cancelRefetch: false });
+      if (newest.current !== mine) return newest.current;
+      if (result.isError || closed.current) return null;
+      dispatch({ type: 'notice', notice: null });
+      return result.data ?? null;
+    };
+    const mine = read();
+    newest.current = mine;
+    return mine;
   }, [client, refetch]);
+  // A read started before the agent ran may still fail, so this one replaces it, not joins it.
   useEffect(() => {
-    if (agentRunning && !conversations) void refetch({ cancelRefetch: false });
-  }, [agentRunning, conversations, refetch]);
+    if (agentRunning && !conversations) void refresh();
+  }, [agentRunning, conversations, refresh]);
 
   /** The answer `call` is over: whoever waits for all of them to end is told when none is left. */
   const ended = useCallback((call: string): void => {

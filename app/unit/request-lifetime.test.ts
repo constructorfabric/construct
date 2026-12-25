@@ -163,7 +163,7 @@ it('forgets local and cached content only after confirmed erasure, even if the l
     },
     () => {
       const chat = useChat(false);
-      const suggestions = useSuggestions(1);
+      const suggestions = useSuggestions({ owner: 1, replaced: null, asking: true });
       const erase = useErasing(chat.reload, () => {
         chat.clear();
         suggestions.clear();

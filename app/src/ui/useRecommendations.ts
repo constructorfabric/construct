@@ -76,6 +76,10 @@ export function useRecommendations(): RecommendationsState {
       return { next: previous?.kind === 'ready' && next.kind !== 'ready' ? previous : next, wait };
     },
     refetchInterval: (query) => query.state.data?.wait ?? false,
+    // Polling pauses while the window is hidden. On return, ask only if the wait has passed: a
+    // look can start the model.
+    refetchOnWindowFocus: ({ state }) =>
+      Date.now() - state.dataUpdatedAt >= (state.data?.wait ?? 0),
   });
   return data?.next ?? { kind: 'working' };
 }

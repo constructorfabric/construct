@@ -1,7 +1,7 @@
 import { reads } from './queries/bridge';
 import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import type { AgentReach } from './queries/suggestions';
+import type { AgentOwner, AgentReach } from './queries/suggestions';
 import { mergeProgress } from '../suggestions-protocol';
 import type { RunProgress } from '../suggestions-protocol';
 
@@ -11,8 +11,8 @@ export const progressPollMs = 2000;
 /** What an agent that does not have the command answers with. */
 const unknownCommand = 'unknown command';
 
-function progressOptions(agent: AgentReach, id: string) {
-  const queryKey = ['suggestions', agent, 'progress', id] as const;
+function progressOptions(owner: AgentReach, id: string) {
+  const queryKey = ['suggestions', owner, 'progress', id] as const;
   return queryOptions<RunProgress | null>({
     queryKey,
     gcTime: 15_000,
@@ -49,30 +49,30 @@ export interface RunProgressFeed {
 export function useRunProgress(
   going: readonly string[],
   opened: { readonly id: string; readonly running: boolean } | null,
-  agent: AgentReach,
+  { owner, asking }: AgentOwner,
 ): RunProgressFeed {
   const client = useQueryClient();
   const finished = opened && !opened.running ? opened.id : null;
   const ids = finished === null ? going : [...going, finished];
   const queries = useQueries({
     queries: ids.map((id) => ({
-      ...progressOptions(agent, id),
-      enabled: typeof agent === 'number' && id !== finished,
+      ...progressOptions(owner, id),
+      enabled: asking && id !== finished,
     })),
   });
   // The same query may already be observed when a running detail finishes.
   // Make one last read with its current cursor, then leave only a passive observer.
   useEffect(() => {
-    if (finished === null || typeof agent !== 'number') return;
+    if (finished === null || !asking) return;
     let active = true;
-    const options = progressOptions(agent, finished);
+    const options = progressOptions(owner, finished);
     void client.cancelQueries({ queryKey: options.queryKey, exact: true }).then(() => {
       if (active && client.getQueryState(options.queryKey)) void client.prefetchQuery(options);
     });
     return () => {
       active = false;
     };
-  }, [client, agent, finished]);
+  }, [client, owner, asking, finished]);
   const steps: Record<string, RunProgress> = {};
   for (const [index, id] of ids.entries()) {
     const progress = queries[index]?.data;

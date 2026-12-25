@@ -3,10 +3,9 @@ import { failureWhileNew, newCount as countNew, withReplying } from '../suggesti
 import type { DismissFailure, Suggestion } from '../suggestions-protocol';
 import { useShownError } from './queries/failure';
 import {
-  useListOwner,
   useSuggestionCommand,
   useSuggestionList,
-  type AgentReach,
+  type AgentOwner,
   type SuggestionAction,
 } from './queries/suggestions';
 
@@ -51,9 +50,9 @@ export interface Suggestions {
   readonly setDraft: (id: string, text: string) => void;
 }
 
-export function useSuggestions(agent: AgentReach): Suggestions {
-  const owner = useListOwner(agent);
-  const list = useSuggestionList(agent, owner);
+export function useSuggestions(agent: AgentOwner): Suggestions {
+  const { owner } = agent;
+  const list = useSuggestionList(agent);
   const { data } = list;
   const error = useShownError(list);
   const command = useSuggestionCommand(owner);

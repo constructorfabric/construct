@@ -4,10 +4,11 @@ import { useRunProgress } from '../src/ui/useRunProgress';
 import { expect, it, vi } from 'vitest';
 import { mountHook } from './renderer-hook';
 import { createRendererClient } from '../src/ui/queries/client';
-import { useTimeCard, type AgentReach } from '../src/ui/queries/suggestions';
+import { useAgentOwner, useTimeCard, type AgentReach } from '../src/ui/queries/suggestions';
 import { useSuggestions } from '../src/ui/useSuggestions';
 import type { SuggestionsResult } from '../src/suggestions-protocol';
 
+const agent12 = { owner: 12, replaced: null, asking: true };
 const empty: SuggestionsResult = { ok: true, suggestions: [] };
 const tick = (ms: number) =>
   act(async () => {
@@ -18,7 +19,11 @@ it('shares one list schedule with the time card, including focus and slow reads'
   vi.useFakeTimers();
   const client = createRendererClient();
   const getSuggestions = vi.fn(async (): Promise<SuggestionsResult> => empty);
-  const hook = mountHook({ getSuggestions }, () => [useSuggestions(12), useTimeCard(12)], client);
+  const hook = mountHook(
+    { getSuggestions },
+    () => [useSuggestions(agent12), useTimeCard(agent12)],
+    client,
+  );
   await tick(10001);
   expect(getSuggestions).toHaveBeenCalledTimes(3);
   getSuggestions.mockImplementationOnce(() => new Promise(() => {}));
@@ -37,7 +42,11 @@ it('supersedes a slow poll after a command and blocks a second press', async () 
   const client = createRendererClient();
   const getSuggestions = vi.fn(async (): Promise<SuggestionsResult> => empty);
   const dismissSuggestion = vi.fn(async () => ({ ok: true as const }));
-  const hook = mountHook({ getSuggestions, dismissSuggestion }, () => useSuggestions(12), client);
+  const hook = mountHook(
+    { getSuggestions, dismissSuggestion },
+    () => useSuggestions(agent12),
+    client,
+  );
   await tick(5);
   let late!: (s: SuggestionsResult) => void;
   getSuggestions.mockImplementationOnce(
@@ -67,7 +76,7 @@ it('retains a failed instruction draft without storing the words in mutation sta
   const instructSuggestion = vi.fn(async () => ({ ok: true as const, failed: true }));
   const hook = mountHook(
     { getSuggestions: async () => empty, instructSuggestion },
-    () => useSuggestions(12),
+    () => useSuggestions(agent12),
     client,
   );
   await tick(5);
@@ -103,7 +112,10 @@ it('keeps progress by ID, requests the final tail, then releases unused entries'
     { getSuggestionProgress: progress },
     () => {
       const [running, stop] = useState(true);
-      return { feed: useRunProgress(running ? ['one'] : [], { id: 'one', running }, 12), stop };
+      return {
+        feed: useRunProgress(running ? ['one'] : [], { id: 'one', running }, agent12),
+        stop,
+      };
     },
     client,
   );
@@ -131,7 +143,7 @@ it('stops polling when the agent lacks the progress command', async () => {
   }));
   const hook = mountHook(
     { getSuggestionProgress },
-    () => useRunProgress(['one'], null, 12),
+    () => useRunProgress(['one'], null, agent12),
     client,
   );
   await tick(6100);
@@ -149,7 +161,7 @@ it('preserves a list on unknown status, clears it after stop, and excludes the o
     { getSuggestions },
     () => {
       const [agent, setAgent] = useState<AgentReach>(12);
-      return { feed: useSuggestions(agent), setAgent };
+      return { feed: useSuggestions(useAgentOwner(agent)), setAgent };
     },
     client,
   );
@@ -186,7 +198,7 @@ it('drops a previous run indicator after the agent is replaced', async () => {
     { getSuggestions: async () => empty, chooseSuggestion: () => new Promise(() => {}) },
     () => {
       const [agent, setAgent] = useState<AgentReach>(12);
-      return { feed: useSuggestions(agent), setAgent };
+      return { feed: useSuggestions(useAgentOwner(agent)), setAgent };
     },
     client,
   );
@@ -211,7 +223,10 @@ it('starts a fresh final read when the last running poll is still in flight', as
     { getSuggestionProgress },
     () => {
       const [running, stop] = useState(true);
-      return { feed: useRunProgress(running ? ['one'] : [], { id: 'one', running }, 12), stop };
+      return {
+        feed: useRunProgress(running ? ['one'] : [], { id: 'one', running }, agent12),
+        stop,
+      };
     },
     client,
   );
@@ -230,7 +245,7 @@ it('does not revive the last successful list when unknown follows a confirmed st
     { getSuggestions: async () => empty },
     () => {
       const [agent, setAgent] = useState<AgentReach>(12);
-      return { feed: useSuggestions(agent), setAgent };
+      return { feed: useSuggestions(useAgentOwner(agent)), setAgent };
     },
     client,
   );
@@ -250,8 +265,8 @@ it('submits a time card once when two handlers fire before the next render', asy
   const hook = mountHook(
     { getSuggestions: async () => empty, makeTimeCard },
     () => {
-      useSuggestions(12);
-      return useTimeCard(12);
+      useSuggestions(agent12);
+      return useTimeCard(agent12);
     },
     client,
   );

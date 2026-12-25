@@ -68,7 +68,7 @@ import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 import { useNarrow } from './useNarrow';
-import { SuggestionAgent } from './queries/suggestions';
+import { SuggestionAgent, useAgentOwner, type AgentReach } from './queries/suggestions';
 import { useSuggestions, type Suggestions } from './useSuggestions';
 import { WebBrowserPage } from './WebBrowserPage';
 import { useOnboarding } from './useOnboarding';
@@ -101,18 +101,27 @@ const SuggestionDetails = createContext<Suggestions | null>(null);
 const ClearSuggestions = createContext<() => void>(() => {});
 const SuggestionCount = createContext(0);
 
-function SuggestionProvider({ children }: { readonly children: ReactNode }): ReactNode {
-  const suggestions = useSuggestions(useContext(SuggestionAgent));
+export function SuggestionProvider({
+  reach,
+  children,
+}: {
+  readonly reach: AgentReach;
+  readonly children: ReactNode;
+}): ReactNode {
+  const agent = useAgentOwner(reach);
+  const suggestions = useSuggestions(agent);
   return (
-    <ClearSuggestions.Provider value={suggestions.clear}>
-      <SuggestionCount.Provider value={suggestions.newCount}>
-        <SuggestionDetails.Provider value={suggestions}>{children}</SuggestionDetails.Provider>
-      </SuggestionCount.Provider>
-    </ClearSuggestions.Provider>
+    <SuggestionAgent.Provider value={agent}>
+      <ClearSuggestions.Provider value={suggestions.clear}>
+        <SuggestionCount.Provider value={suggestions.newCount}>
+          <SuggestionDetails.Provider value={suggestions}>{children}</SuggestionDetails.Provider>
+        </SuggestionCount.Provider>
+      </ClearSuggestions.Provider>
+    </SuggestionAgent.Provider>
   );
 }
 
-function WorkspaceSuggestions({
+export function WorkspaceSuggestions({
   onOpenThing,
 }: {
   readonly onOpenThing: (id: string) => void;
@@ -150,13 +159,11 @@ export function App(): ReactNode {
   const reach =
     status?.state === 'running' ? status.pid : status?.state === 'stopped' ? 'absent' : 'waiting';
   return (
-    <SuggestionAgent.Provider value={reach}>
-      <SuggestionProvider>
-        <ChatProvider running={status?.state === 'running'}>
-          <Workspace agent={agent} consent={consent} />
-        </ChatProvider>
-      </SuggestionProvider>
-    </SuggestionAgent.Provider>
+    <SuggestionProvider reach={reach}>
+      <ChatProvider running={status?.state === 'running'}>
+        <Workspace agent={agent} consent={consent} />
+      </ChatProvider>
+    </SuggestionProvider>
   );
 }
 

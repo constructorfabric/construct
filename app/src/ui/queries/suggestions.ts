@@ -6,26 +6,46 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LOG_TIME_OPTION, timeCardOf } from '../../suggestions-protocol';
 import type { SuggestionInstructResult, SuggestionReplyResult } from '../../suggestions-protocol';
 
 export type AgentReach = number | 'waiting' | 'absent';
-export const SuggestionAgent = createContext<AgentReach>('waiting');
 const unavailable = 'the app could not ask the agent';
-const listKey = (agent: AgentReach) => ['suggestions', agent, 'list'] as const;
+const listKey = (owner: AgentReach) => ['suggestions', owner, 'list'] as const;
 
-/** Keep the previous PID while status is unknown. A confirmed stop breaks that association. */
-export function useListOwner(agent: AgentReach): AgentReach {
-  const [known, setKnown] = useState(agent);
-  if (agent === 'waiting') return known;
-  if (known !== agent) setKnown(agent);
-  return agent;
+/** The agent process the suggestions belong to. Keys take `owner`; only `asking` starts a read. */
+export interface AgentOwner {
+  /** The last process known. An unknown status keeps it, and a confirmed stop ends it. */
+  readonly owner: AgentReach;
+  /** The process this one replaced without a stop in between. Its list shows until the next one. */
+  readonly replaced: number | null;
+  readonly asking: boolean;
 }
 
-function listOptions(agent: AgentReach) {
+export const SuggestionAgent = createContext<AgentOwner>({
+  owner: 'waiting',
+  replaced: null,
+  asking: false,
+});
+
+/** Lives above the pages: one opened during an unknown status must find the same process. */
+export function useAgentOwner(reach: AgentReach): AgentOwner {
+  const [known, setKnown] = useState<Omit<AgentOwner, 'asking'>>({ owner: reach, replaced: null });
+  if (reach !== 'waiting' && reach !== known.owner)
+    setKnown({
+      owner: reach,
+      replaced: typeof reach === 'number' && typeof known.owner === 'number' ? known.owner : null,
+    });
+  const asking = typeof reach === 'number';
+  return useMemo(() => ({ ...known, asking }), [known, asking]);
+}
+
+function listOptions({ owner, replaced }: AgentOwner) {
   return queryOptions({
-    queryKey: listKey(agent),
+    queryKey: listKey(owner),
+    placeholderData: (previous, query) =>
+      replaced !== null && query?.queryKey[1] === replaced ? previous : undefined,
     queryFn: async () => {
       const result = await reads()
         .getSuggestions()
@@ -37,28 +57,28 @@ function listOptions(agent: AgentReach) {
   });
 }
 
-export function useSuggestionList(agent: AgentReach, owner: AgentReach) {
+export function useSuggestionList(agent: AgentOwner) {
+  const { owner, asking } = agent;
   const client = useQueryClient();
   useEffect(() => {
-    if (agent === 'waiting') void client.cancelQueries({ queryKey: listKey(owner) });
-    if (agent !== 'waiting')
-      client.removeQueries({
-        queryKey: ['suggestions'],
-        type: 'inactive',
-        predicate: (q) => typeof q.queryKey[1] === 'number' && q.queryKey[1] !== agent,
-      });
-  }, [agent, owner, client]);
+    if (!asking) void client.cancelQueries({ queryKey: listKey(owner) });
+    client.removeQueries({
+      queryKey: ['suggestions'],
+      type: 'inactive',
+      predicate: (q) => typeof q.queryKey[1] === 'number' && q.queryKey[1] !== owner,
+    });
+  }, [asking, owner, client]);
   return useQuery({
-    ...listOptions(owner),
-    enabled: typeof agent === 'number',
+    ...listOptions(agent),
+    enabled: asking,
     refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 }
 
-async function reconcile(client: QueryClient, agent: AgentReach): Promise<void> {
+async function reconcile(client: QueryClient, owner: AgentReach): Promise<void> {
   // A previously started list read may still contain a card the command removed.
-  const filter = { queryKey: listKey(agent), exact: true, type: 'active' as const };
+  const filter = { queryKey: listKey(owner), exact: true, type: 'active' as const };
   await client.cancelQueries(filter);
   await client.refetchQueries(filter);
 }
@@ -67,12 +87,12 @@ export type SuggestionAction =
   | { kind: 'dismiss' | 'close' | 'reply' | 'instruct'; id: string }
   | { kind: 'choose'; id: string; option: string };
 
-export function useSuggestionCommand(agent: AgentReach) {
+export function useSuggestionCommand(owner: AgentReach) {
   const client = useQueryClient();
   // User text never becomes a mutation variable. Consume it as soon as the command starts.
   const words = useRef(new Map<string, string>());
   const { mutateAsync } = useMutation({
-    mutationKey: ['suggestions', agent, 'action'],
+    mutationKey: ['suggestions', owner, 'action'],
     mutationFn: async (
       action: SuggestionAction,
     ): Promise<SuggestionReplyResult | SuggestionInstructResult> => {
@@ -80,7 +100,7 @@ export function useSuggestionCommand(agent: AgentReach) {
       const api = actions();
       const text = words.current.get(id);
       words.current.delete(id);
-      if (!client.getQueryState(listKey(agent))) return { ok: false, error: unavailable };
+      if (!client.getQueryState(listKey(owner))) return { ok: false, error: unavailable };
       switch (action.kind) {
         case 'dismiss':
           return api.dismissSuggestion(id);
@@ -96,7 +116,7 @@ export function useSuggestionCommand(agent: AgentReach) {
             : api.instructSuggestion(id, text);
       }
     },
-    onSettled: () => reconcile(client, agent),
+    onSettled: () => reconcile(client, owner),
   });
   return (action: SuggestionAction, text?: string) => {
     if (text !== undefined) words.current.set(action.id, text);
@@ -104,21 +124,21 @@ export function useSuggestionCommand(agent: AgentReach) {
   };
 }
 
-export function useTimeCard(agent: AgentReach) {
-  const owner = useListOwner(agent);
+export function useTimeCard(agent: AgentOwner) {
+  const { owner } = agent;
   const client = useQueryClient();
   // Only the workspace owns the interval. This observer selects a single card.
-  const { data } = useQuery({ ...listOptions(owner), enabled: false, select: timeCardOf });
+  const { data } = useQuery({ ...listOptions(agent), enabled: false, select: timeCardOf });
   useEffect(() => {
     const again = () => {
       void client.refetchQueries(
-        { queryKey: listKey(agent), type: 'active' },
+        { queryKey: listKey(owner), type: 'active' },
         { cancelRefetch: false },
       );
     };
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
-  }, [client, agent]);
+  }, [client, owner]);
   const mutationKey = ['suggestions', owner, 'timeCard'];
   const press = useMutation({
     mutationKey,
@@ -143,9 +163,9 @@ export function useTimeCard(agent: AgentReach) {
 }
 
 export function usePreview(id: string, option: string, instruction?: string) {
-  const agent = useContext(SuggestionAgent);
-  const owner = useId();
-  // Only the opaque revision goes into a key. Keep the last preview while the user types.
+  const { owner, asking } = useContext(SuggestionAgent);
+  const view = useId();
+  // Only the opaque revision goes into a key.
   const [input, setInput] = useState({
     revision: 0,
     words: instruction ? undefined : instruction,
@@ -162,36 +182,32 @@ export function usePreview(id: string, option: string, instruction?: string) {
     );
     return () => clearTimeout(timer);
   }, [instruction, input, id, option]);
-  return useQuery({
-    queryKey: ['suggestions', agent, 'preview', id, option, owner, input.revision],
+  const { data } = useQuery({
+    queryKey: ['suggestions', owner, 'preview', id, option, view, input.revision],
     queryFn: async () => {
       const result = await reads().previewSuggestion(id, option, input.words);
       if (!result.ok) throw new Error(unavailable);
       return result;
     },
-    enabled:
-      typeof agent === 'number' &&
-      input.id === id &&
-      input.option === option &&
-      input.words === instruction,
-    placeholderData: (previous, query) =>
-      query?.queryKey[1] === agent && query.queryKey[3] === id && query.queryKey[4] === option
-        ? previous
-        : undefined,
+    enabled: asking && input.id === id && input.option === option && input.words === instruction,
     gcTime: 0,
-  }).data;
+  });
+  // The preview on show stays while the next one is read, and when that read fails.
+  const last = useRef<{ id: string; option: string; data: typeof data }>(undefined);
+  if (data) last.current = { id, option, data };
+  return last.current?.id === id && last.current.option === option ? last.current.data : undefined;
 }
 
 export function useContinuation(id: string, status: string) {
-  const agent = useContext(SuggestionAgent);
-  const key = ['suggestions', agent, 'continue', id, status];
+  const { owner, asking } = useContext(SuggestionAgent);
+  const key = ['suggestions', owner, 'continue', id, status];
   const { data: available } = useQuery({
     queryKey: key,
     queryFn: async () => {
       const result = await reads().canContinueSuggestion(id);
       return result.ok && result.available ? result.mode : null;
     },
-    enabled: typeof agent === 'number',
+    enabled: asking,
     gcTime: 0,
   });
   const { mutate, isPending, isError, data } = useMutation({

@@ -1,6 +1,6 @@
 import { createRendererClient } from '../src/ui/queries/client';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, StrictMode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, vi } from 'vitest';
 import type { ConstructAgentApi } from '../src/agent-status';
@@ -34,6 +34,31 @@ export function mountHook<T>(
   );
   act(() => root.render(<StrictMode>{element}</StrictMode>));
   return { current: () => value, unmount };
+}
+
+/** Mounts components in the document, for what a page shows rather than what a hook returns. */
+export function mountTree(bridge: object, tree: ReactNode) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('constructAgent', bridge);
+  const client = createRendererClient();
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  const render = (next: ReactNode) =>
+    act(() =>
+      root.render(
+        <StrictMode>
+          <QueryClientProvider client={client}>{next}</QueryClientProvider>
+        </StrictMode>,
+      ),
+    );
+  const unmount = () => {
+    if (cleanups.delete(unmount)) act(() => root.unmount());
+    element.remove();
+  };
+  cleanups.add(unmount);
+  render(tree);
+  return { element, render, unmount };
 }
 
 afterEach(() => {
