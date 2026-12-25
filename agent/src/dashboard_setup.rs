@@ -4,7 +4,8 @@
 //! `dashboard-setup-status` and `dashboard-setup-cancel`; the job runs on a thread of the agent,
 //! and its state is there when the window opens again.
 //!
-//! One run at a time. The steps of a run are `writing_files` (the session files of the period),
+//! One run at a time. The steps of a run are `writing_files` (the session files of the period; it
+//! waits first, and the status says `loading`, while the sessions are still being collected),
 //! `reading_and_building` (the session reads them and writes the findings, the report and the
 //! dashboard; the findings are then kept as facts and the activity time is told to read them) and
 //! the ends `done`, `failed` and `cancelled`. A run ends `cancelled` when the person cancels it and
@@ -66,6 +67,7 @@ use crate::chat::{Chat, Counter, ToolCount};
 use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
 use crate::dashboard_document::MAX_BYTES;
 use crate::erase::OwnStore;
+use crate::follow::Stats;
 use crate::host::write_private;
 use crate::ipc::error_response;
 use crate::manage::Manager;
@@ -361,6 +363,8 @@ struct Inner {
     /// Where the person's agents keep their rules, copied into the run's folder. Without it no
     /// rules are copied.
     rules: Option<crate::rules_files::Roots>,
+    /// How far the reader of the session files is with each tool.
+    scan: Option<Stats>,
     /// The run the agent did not live to end, to start again by [`SetupJob::resume`], with how many
     /// times it has started again.
     resume: Mutex<Option<(Started, u32)>>,
@@ -407,6 +411,7 @@ impl SetupJob {
                 active: AtomicBool::new(false),
                 notes: None,
                 rules: None,
+                scan: None,
                 resume: Mutex::new(None),
             }),
         };
@@ -499,6 +504,16 @@ impl SetupJob {
     pub fn with_rules(mut self, roots: crate::rules_files::Roots) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.rules = Some(roots);
+        }
+        self
+    }
+
+    /// Wait, at the start of a run, until the reader of the session files has gone through the
+    /// tools the person chose (see [`Stats::loading`]). Without it a run reads what is stored.
+    #[must_use]
+    pub fn with_scan(mut self, scan: Stats) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.scan = Some(scan);
         }
         self
     }
@@ -675,6 +690,9 @@ impl Inner {
                 .unwrap_or_default()
                 .into();
         }
+        if run.step == Step::WritingFiles && self.loading() {
+            reply["loading"] = true.into();
+        }
         if let Some((read, total)) = run.progress
             && run.step.running()
         {
@@ -763,6 +781,25 @@ impl Inner {
         }
     }
 
+    /// Whether the sessions of a tool the person chose are still being read into the store.
+    fn loading(&self) -> bool {
+        self.scan.as_ref().is_some_and(|scan| {
+            TOOLS
+                .into_iter()
+                .any(|tool| self.settings.collects(tool) && scan.loading(tool))
+        })
+    }
+
+    /// Waits until the sessions the run is to read are stored: right after the person allows a tool
+    /// its files are still being read, and a run would find no session, or only some of them. A tool
+    /// that cannot be read is not waited for. Answers `false` when the run is to end instead.
+    fn wait_for_sessions(&self) -> bool {
+        while self.loading() && !self.stopped() {
+            std::thread::sleep(WATCH_EVERY);
+        }
+        !self.stopped()
+    }
+
     fn step(&self, step: Step) {
         self.update(|run| run.step = step);
         if let Some(hook) = &self.on_step {
@@ -814,6 +851,9 @@ impl Inner {
         } else {
             // A panic must not leave the run `going` for ever, with nothing to end it.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if !self.wait_for_sessions() {
+                    return End::Cancelled;
+                }
                 self.work(days, full, before.findings.is_some(), &before)
             }));
             if result.is_err() {

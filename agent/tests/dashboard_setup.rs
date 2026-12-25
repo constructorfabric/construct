@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use connectors::{ClaudeCode, Registry};
 use construct_agent::chat::setup::CLAUDE_INSTRUCTION;
 use construct_agent::chat::tool::ChatTool;
 use construct_agent::claude_code::Search;
@@ -24,6 +25,7 @@ use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::Edit;
 use construct_agent::dashboard_setup::{STATE_FILE, Step};
 use construct_agent::erase::OwnStore;
+use construct_agent::follow::{Follower, Gate, Stats};
 use construct_agent::host::Connection;
 use construct_agent::ipc::{Server, request};
 use construct_agent::records::FileSink;
@@ -38,6 +40,7 @@ use common::fake_host::{STORED, TOKEN};
 use common::scripted::Turn;
 use common::setup_rig::{REPORT, Rig, SECRET, dashboard, findings, run_of, write};
 use common::stand::{set_collection, wait_for};
+use common::tools::{Under, recent_claude};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -1200,6 +1203,93 @@ fn a_period_without_sessions_fails_the_run() {
     let failed = stand.wait_for_state("failed");
     assert!(failed["error"].as_str().unwrap().contains("no session"));
     assert!(stand.rig.bodies().is_empty());
+}
+
+/// The tools whose sessions a run reads.
+const COLLECTED: [&str; 4] = ["claude-code", "codex", "chatgpt", "claude-app"];
+
+/// A stand with no session stored yet, as on a new install.
+fn without_sessions(turns: Vec<Turn>) -> Stand {
+    Stand::with(turns, |data| {
+        for tool in ["claude-code", "codex"] {
+            FileSink::new(data).delete_source(tool).unwrap();
+        }
+    })
+}
+
+#[test]
+fn a_run_that_starts_while_the_sessions_load_waits_for_them_and_reads_them() {
+    let stand = without_sessions(run_of(&dashboard(&["lab"], &json!({}))));
+    set_collection(
+        &stand.rig.settings,
+        r#"{"codex":false,"chatgpt":false,"claude_app":false}"#,
+    );
+    let stats = Stats::default();
+    let job = stand.rig.open_job(None).with_scan(stats.clone());
+    let started: Value = serde_json::from_str(&job.start("")).unwrap();
+    assert_eq!(started["state"], "writing_files", "{started}");
+    assert_eq!(started["loading"], true, "{started}");
+    // Well past the moment a run with no session would have failed.
+    std::thread::sleep(Duration::from_millis(600));
+    let waiting = job.status();
+    assert_eq!(waiting["state"], "writing_files", "{waiting}");
+    assert_eq!(waiting["loading"], true, "{waiting}");
+
+    // The first pass of the reader, over the files of Claude Code.
+    let home = stand.base.join("home");
+    let log = home.join(".claude/projects/project/sess-1.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &log,
+        format!("{}\n", recent_claude("sess-1", "fix the page", 2)),
+    )
+    .unwrap();
+    let tools = Registry::new(vec![Box::new(Under(ClaudeCode, ".claude/projects"))]);
+    let sink = FileSink::new(&stand.rig.data);
+    Follower::new(tools, &home, sink, stats)
+        .unwrap()
+        .with_gate(Gate::of(&stand.rig.settings))
+        .pass()
+        .unwrap();
+
+    let done = wait_for_job(&job, "done");
+    assert_eq!(done["sessions"], 1, "{done}");
+    assert!(done.get("loading").is_none(), "{done}");
+}
+
+#[test]
+fn a_run_fails_for_no_session_only_when_every_chosen_tool_is_loaded() {
+    let stand = without_sessions(Vec::new());
+    let stats = Stats::default();
+    let job = stand.rig.open_job(None).with_scan(stats.clone());
+    let _ = job.start("");
+    for tool in COLLECTED {
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(job.status()["loading"], true, "before {tool} is loaded");
+        // A tool that cannot be read holds nothing up.
+        stats.not_started(tool, "not started: made up");
+    }
+    let failed = wait_for_job(&job, "failed");
+    assert!(failed["error"].as_str().unwrap().contains("no session"));
+}
+
+#[test]
+fn a_run_that_waits_for_the_sessions_can_be_cancelled_and_goes_on_in_the_next_worker() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    let job = stand.rig.open_job(None).with_scan(Stats::default());
+    let _ = job.start("");
+    let _ = job.cancel();
+    wait_for_job(&job, "cancelled");
+    assert_untouched(&stand, &before);
+
+    let _ = job.start("");
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+    assert_eq!(saved(&stand)["interrupted"], true);
+    let next = stand.rig.open_job(None);
+    assert!(next.resume());
+    wait_for_job(&next, "done");
 }
 
 #[test]

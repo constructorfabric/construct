@@ -49,6 +49,15 @@ describe('a setup reply', () => {
     }
   });
 
+  it('says that the run waits for the sessions to load, and only when it does', () => {
+    const waiting = parseSetupReply(`{"state":"writing_files",${counts},"loading":true}`);
+    expect(waiting.ok && waiting.status.loading).toBe(true);
+    for (const extra of ['"loading":false', '"loading":"yes"', '"loading":1']) {
+      const result = parseSetupReply(`{"state":"writing_files",${counts},${extra}}`);
+      expect(result.ok && 'loading' in result.status).toBe(false);
+    }
+  });
+
   it('moves the bar with the sessions that are read', () => {
     expect(setupPercent('writing_files', undefined)).toBe(33);
     expect(setupPercent('reading_and_building', undefined)).toBe(66);

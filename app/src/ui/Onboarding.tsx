@@ -309,6 +309,8 @@ function ToolRow({
       badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
     } else if (connector.notInstalled) {
       badge = <ToolBadge state="other" word={t('Onboarding.Connect.NotInstalled')} />;
+    } else if (connector.state === 'scanning') {
+      badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Loading')} />;
     } else {
       reason = connector.state === 'failed' ? connector.reason : undefined;
       badge = (
@@ -374,8 +376,9 @@ function Connect({
 }
 
 /**
- * The first read. The person has agreed by now, so it starts by itself; the card shows how far it
- * is, and the end says it is ready and offers the pages it filled.
+ * The first read. The person has agreed by now, so it starts by itself; the agent waits in it until
+ * the sessions of the chosen tools are loaded. The card shows how far it is, and the end says it is
+ * ready and offers the pages it filled.
  */
 function Read({
   onOpenMemory,
@@ -397,6 +400,7 @@ function Read({
   const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
   const sessions = view.kind === 'ready' ? view.status.sessions : 0;
   const progress = view.kind === 'ready' ? view.status.progress : undefined;
+  const loading = view.kind === 'ready' && view.status.loading === true;
   return (
     <div id="onboarding-read" className={styles.onboardingStep}>
       <Say>{t('Onboarding.Read.Text')}</Say>
@@ -425,7 +429,9 @@ function Read({
             <CardDescription id="onboarding-read-running" role="status">
               {state === 'done'
                 ? t('Onboarding.Read.Sessions', { count: sessions })
-                : t(`Onboarding.Read.Phase.${state}`)}
+                : loading
+                  ? t('Onboarding.Read.Loading')
+                  : t(`Onboarding.Read.Phase.${state}`)}
             </CardDescription>
             <CardAction>
               {state === 'done' ? (

@@ -19,6 +19,7 @@ use connectors::{
     Author, ClaudeCode, Codex, FileState, Listing, MAX_LINE_BYTES, Parsed, Record, Registry, Role,
     Tool, Turn,
 };
+use construct_agent::erase::OwnStore;
 use construct_agent::follow::{self, Follower, Stats};
 use construct_agent::ipc::{Server, query_status};
 use construct_agent::records::{FileSink, Sink, nobody_typed};
@@ -1321,6 +1322,123 @@ fn before_the_person_answers_nothing_is_read_and_after_it_the_chosen_tools_are_r
     t.say_codex("x3");
     follower.pass().unwrap();
     assert_eq!(t.stored("codex", CODEX_SESSION), ["x3"]);
+}
+
+#[test]
+fn the_sessions_of_a_tool_are_loading_until_a_pass_has_read_them_with_the_tool_on() {
+    let t = Switched::unanswered("loading");
+    t.say_claude("c1");
+    t.say_codex("x1");
+    let stats = Stats::default();
+    // Nothing follows the tool yet, as in the first moments of the agent.
+    assert!(stats.loading("claude-code"));
+    let mut follower = t.follower(&stats);
+    assert!(stats.loading("claude-code"));
+    // A pass before the answer reads nothing.
+    follower.pass().unwrap();
+    assert!(stats.loading("claude-code"));
+
+    t.set(r#"{"answered":true,"collection":{"enabled":true,"claude_code":true,"codex":false}}"#);
+    assert!(stats.loading("claude-code"));
+    follower.pass().unwrap();
+    assert!(!stats.loading("claude-code"));
+    // Codex was gone through while it was off, so nothing of it is loaded.
+    assert!(stats.loading("codex"));
+
+    t.set(r#"{"collection":{"codex":true}}"#);
+    assert!(stats.loading("codex"));
+    follower.pass().unwrap();
+    assert!(!stats.loading("codex"));
+}
+
+#[test]
+fn an_erasure_makes_the_sessions_load_again() {
+    let t = Switched::new("loading-erased");
+    t.say_claude("c1");
+    let stats = Stats::default();
+    let erase = follow::Erase::new(&t.s.data, &["claude-code", "codex"]);
+    let mut follower = t.follower(&stats).with_erase(erase.clone());
+    follower.pass().unwrap();
+    assert!(!stats.loading("claude-code"));
+
+    t.set(r#"{"collection":{"claude_code":false}}"#);
+    erase.erase().unwrap();
+    follower.pass().unwrap();
+    assert!(stats.loading("claude-code"));
+    t.set(r#"{"collection":{"claude_code":true}}"#);
+    follower.pass().unwrap();
+    assert!(!stats.loading("claude-code"));
+}
+
+#[test]
+fn a_problem_with_one_directory_does_not_end_the_loading_before_the_files_are_read() {
+    /// Lists with a problem, and notes at the opening of a file whether it was still loading.
+    struct Watched(Fake, Stats, Arc<Mutex<Vec<bool>>>);
+    impl Tool for Watched {
+        fn name(&self) -> &'static str {
+            self.0.name()
+        }
+        fn root(&self, home: &Path) -> PathBuf {
+            self.0.root(home)
+        }
+        fn installed(&self, home: &Path) -> bool {
+            self.0.installed(home)
+        }
+        fn find_files(&self, root: &Path) -> io::Result<Listing> {
+            self.0.find_files(root)
+        }
+        fn open_file(&self, path: &Path) -> FileState {
+            self.2.lock().unwrap().push(self.1.loading("fake"));
+            self.0.open_file(path)
+        }
+        fn parse_line(&self, state: &mut FileState, line: &str) -> Parsed {
+            self.0.parse_line(state, line)
+        }
+    }
+    let s = Setup::new("loading-problem");
+    append(&s.log("a.log"), "one\n");
+    let stats = Stats::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let tool = Watched(
+        Fake::new(List::WithProblem),
+        stats.clone(),
+        Arc::clone(&seen),
+    );
+    s.follower_of(Registry::new(vec![Box::new(tool)]), &stats)
+        .pass()
+        .unwrap();
+    assert_eq!(*seen.lock().unwrap(), [true]);
+    assert!(!stats.loading("fake"));
+}
+
+#[test]
+fn a_tool_that_cannot_be_read_is_not_loading_for_ever() {
+    // Its files cannot be listed.
+    let s = Setup::new("loading-broken");
+    let stats = Stats::default();
+    s.follower_with(Fake::new(List::Fails), &stats)
+        .pass()
+        .unwrap();
+    assert!(!stats.loading("fake"));
+
+    // The follower did not start, or stopped.
+    let stats = Stats::default();
+    stats.not_started("fake", "not started: HOME is not set");
+    assert!(!stats.loading("fake"));
+
+    // The records cannot be written.
+    let s = Setup::new("loading-sink");
+    append(&s.log("a.log"), "one\n");
+    let stats = Stats::default();
+    let registry = Registry::new(vec![Box::new(Fake::new(List::Files))]);
+    let sink = Crashing {
+        inner: FileSink::new(&s.data),
+        appends: 0,
+        saves: 0,
+    };
+    let mut follower = Follower::new(registry, &s.home, sink, stats.clone()).unwrap();
+    follower.pass().unwrap_err();
+    assert!(!stats.loading("fake"));
 }
 
 #[test]
