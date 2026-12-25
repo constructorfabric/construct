@@ -39,6 +39,10 @@ interface Agent {
   failNext: string | null;
   /** The agent answers every setup command with an error, as one that cannot be reached would. */
   down: boolean;
+  /** The reason the next start is refused with: no run starts. */
+  refuseNext: string | null;
+  /** The sessions with activity the period holds. */
+  periodSessions: number;
   readonly lines: string[];
 }
 
@@ -54,6 +58,8 @@ function newAgent(overrides: Partial<Agent> = {}): Agent {
     report: '',
     failNext: null,
     down: false,
+    refuseNext: null,
+    periodSessions: 12,
     lines: [],
     ...overrides,
   };
@@ -107,6 +113,11 @@ function reply(agent: Agent, line: string): string {
     return JSON.stringify({ error: 'the agent is not available' });
   }
   if (line === 'dashboard-setup-start {"days":30}') {
+    if (agent.refuseNext !== null) {
+      const reason = agent.refuseNext;
+      agent.refuseNext = null;
+      return JSON.stringify({ error: reason });
+    }
     if (agent.failNext !== null) {
       const reason = agent.failNext;
       agent.failNext = null;
@@ -130,7 +141,7 @@ function reply(agent: Agent, line: string): string {
   if (line.startsWith('dashboard-numbers ')) {
     return JSON.stringify({
       total_minutes: 600,
-      session_count: 12,
+      session_count: agent.periodSessions,
       hidden_project_count: 0,
       groups: [],
       days: [{ label: '2026-11-18', minutes: 600 }],
@@ -365,6 +376,35 @@ test('a failure shows its reason, and Retry starts the run again', async ({ sess
     await expect(steps(page)).toBeVisible();
     await expect(page.locator('#setup-failed')).toHaveCount(0);
     expect(agent.lines.filter((line) => line === 'dashboard-setup-start')).toHaveLength(2);
+  });
+});
+
+test('a run started in the chat replaces the refusal on the page, with no Retry', async ({
+  session,
+}) => {
+  const agent = newAgent({
+    refuseNext: 'collection is off, so the setup does not run',
+    periodSessions: 0,
+  });
+  await withAgent(session, agent, async (page) => {
+    await start(page).click();
+    await expect(page.locator('#setup-failed')).toContainText(
+      'collection is off, so the setup does not run',
+    );
+    await expect(page.locator('#setup-hint')).toHaveText(
+      'The last 30 days hold 0 sessions with activity.',
+    );
+
+    // Collection is turned on, and the run starts from the chat: the page is not pressed again.
+    agent.periodSessions = 5;
+    await expect(page.locator('#setup-hint')).toHaveText(
+      'The last 30 days hold 5 sessions with activity.',
+    );
+    writing(agent);
+    await expect(steps(page)).toBeVisible();
+    await expect(page.locator('#setup-failed')).toHaveCount(0);
+    await expect(start(page)).toHaveCount(0);
+    expect(agent.lines.filter((line) => line === 'dashboard-setup-start')).toHaveLength(1);
   });
 });
 

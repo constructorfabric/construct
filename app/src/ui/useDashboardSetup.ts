@@ -7,6 +7,9 @@ import { dayBounds } from './dashboard-period';
 /** How often the page asks how far a run is. */
 const pollMs = 1000;
 
+/** How often the page asks again while no run goes: a run started in the chat shows here too. */
+const idlePollMs = 3000;
+
 /** What the Settings page knows of the dashboard setup. */
 export type SetupView =
   | { readonly kind: 'loading' }
@@ -39,8 +42,8 @@ function periodDays(today: Date): ReturnType<typeof dayBounds>[] {
 
 /**
  * The setup of the dashboard: the state of the run as the agent keeps it, asked again each second
- * while a run goes, so a window opened in the middle of a run shows it. Before a run the page
- * also counts the sessions of the period.
+ * while a run goes and every few seconds otherwise, so a run started elsewhere, in the chat or in
+ * another window, shows here. Before a run the page also counts the sessions of the period.
  */
 export function useDashboardSetup(): DashboardSetup {
   const [view, setView] = useState<SetupView>({ kind: 'loading' });
@@ -49,7 +52,12 @@ export function useDashboardSetup(): DashboardSetup {
   const apply = useCallback((status: SetupStatus): void => {
     setView((current) =>
       current.kind === 'ready'
-        ? { ...current, status, pending: null }
+        ? {
+            ...current,
+            status,
+            pending: null,
+            refused: isRunning(status.state) ? null : current.refused,
+          }
         : {
             kind: 'ready',
             status,
@@ -60,6 +68,8 @@ export function useDashboardSetup(): DashboardSetup {
           },
     );
   }, []);
+
+  const ready = view.kind === 'ready';
 
   useEffect(() => {
     let cancelled = false;
@@ -72,56 +82,78 @@ export function useDashboardSetup(): DashboardSetup {
         return;
       }
       apply(result.status);
-      void window.constructAgent
-        .getDashboardNumbers({ days: periodDays(new Date()), sessions: 'all' })
-        .then((numbers) => {
-          if (!cancelled && numbers.ok) {
-            setView((current) =>
-              current.kind === 'ready'
-                ? { ...current, sessionsInPeriod: numbers.sessionCount }
-                : current,
-            );
-          }
-        });
     });
     return () => {
       cancelled = true;
     };
   }, [apply]);
 
+  // The sessions of the period change while no run goes, for example once collection is turned on.
   useEffect(() => {
-    if (!running) {
+    if (!ready || running) {
       return undefined;
     }
     let cancelled = false;
-    const timer = setInterval(() => {
-      void window.constructAgent.getDashboardSetup().then((result) => {
-        if (cancelled) {
-          return;
-        }
-        setView((current) => {
-          if (current.kind !== 'ready') {
-            return current;
+    const count = (): void => {
+      void window.constructAgent
+        .getDashboardNumbers({ days: periodDays(new Date()), sessions: 'all' })
+        .then((numbers) => {
+          if (!cancelled && numbers.ok) {
+            setView((current) =>
+              current.kind === 'ready' && current.sessionsInPeriod !== numbers.sessionCount
+                ? { ...current, sessionsInPeriod: numbers.sessionCount }
+                : current,
+            );
           }
-          // The run goes on in the agent: the page keeps showing it and says it cannot be asked.
-          if (!result.ok) {
-            return { ...current, unreachable: result.error };
-          }
-          return {
-            ...current,
-            status: result.status,
-            unreachable: null,
-            // A cancel is over once the run is.
-            pending: isRunning(result.status.state) ? current.pending : null,
-          };
         });
-      });
-    }, pollMs);
+    };
+    count();
+    const timer = setInterval(count, idlePollMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [running]);
+  }, [ready, running]);
+
+  useEffect(() => {
+    if (!ready) {
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setInterval(
+      () => {
+        void window.constructAgent.getDashboardSetup().then((result) => {
+          if (cancelled) {
+            return;
+          }
+          setView((current) => {
+            if (current.kind !== 'ready') {
+              return current;
+            }
+            // The run goes on in the agent: the page keeps showing it and says it cannot be asked.
+            if (!result.ok) {
+              return running ? { ...current, unreachable: result.error } : current;
+            }
+            const goes = isRunning(result.status.state);
+            return {
+              ...current,
+              status: result.status,
+              unreachable: null,
+              // A run that started, here or in the chat, answers the refusal before it.
+              refused: goes ? null : current.refused,
+              // A cancel is over once the run is.
+              pending: goes ? current.pending : null,
+            };
+          });
+        });
+      },
+      running ? pollMs : idlePollMs,
+    );
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [ready, running]);
 
   const start = useCallback((): void => {
     setView((current) =>
