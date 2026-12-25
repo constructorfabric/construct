@@ -1922,8 +1922,6 @@
   gap: var(--space-6);
   margin-top: var(--space-4);
   min-width: 0;
-  /* The bar that floats over the foot of the page does not cover the last row. */
-  padding-bottom: calc(var(--space-8) * 2);
 }
 
 .suggestionEmpty {
@@ -2476,8 +2474,6 @@
   gap: var(--space-3);
   max-width: 38rem;
   min-width: 0;
-  /* The bar that floats over the foot of the page does not cover the reply and its buttons. */
-  padding-bottom: calc(var(--space-8) * 2);
 }
 
 .suggestionQuote {

@@ -1,6 +1,6 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
-import { closeChat, expect, test, windowText } from './fixtures';
+import { closeChat, expect, roomOverAskBar, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
 import {
   ago,
@@ -384,6 +384,15 @@ test('Forget is at the end of the row of the title, under the way back, however 
     await closeChat(page);
     await inPlace();
     await screenshotBothThemes(page, 'memory-project-wide');
+    // The bar the closed chat leaves does not cover the last card.
+    expect(await roomOverAskBar(page)).toBeGreaterThanOrEqual(16);
+    await page.locator('#memory-thing').evaluate((el) => {
+      el.scrollIntoView({ block: 'end' });
+    });
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await screenshotBothThemes(page, 'memory-project-end');
   });
 });
 

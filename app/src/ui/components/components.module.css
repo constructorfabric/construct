@@ -57,6 +57,11 @@
   padding: var(--page-padding);
 }
 
+/* Room for the bar of the closed chat, so it never covers the last row of a page. */
+.frameUnderBar {
+  padding-block-end: calc(var(--space-8) * 1.5 + 4.5rem);
+}
+
 .frameChat {
   display: flex;
   flex-direction: column;
