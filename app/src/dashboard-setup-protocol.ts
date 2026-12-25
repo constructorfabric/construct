@@ -27,6 +27,8 @@ export interface SetupStatus {
   /** The bytes sent to the model and received from it so far. */
   readonly sent: number;
   readonly received: number;
+  /** The run waits, before its first step, until the sessions of the chosen tools are collected. */
+  readonly loading?: true;
   /** A plain reason, when the run failed. */
   readonly error?: string;
   /** What the run found, in Markdown, when it is done. */
@@ -101,6 +103,7 @@ export function parseSetupReply(line: string): SetupResult {
     ok: true,
     status: {
       ...status,
+      ...(reply.loading === true ? { loading: true } : {}),
       ...(typeof reply.error === 'string' ? { error: reply.error } : {}),
       ...(typeof reply.report === 'string' ? { report: reply.report } : {}),
       ...(progress === undefined ? {} : { progress }),

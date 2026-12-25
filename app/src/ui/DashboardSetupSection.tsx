@@ -34,9 +34,12 @@ function goToModel(): void {
 /** One step: an icon and a word, so the colour is never the only sign. */
 function StepRow({
   step,
+  loading,
   tone,
 }: {
   readonly step: (typeof steps)[number];
+  /** The step waits for the sessions to be collected. */
+  readonly loading: boolean;
   readonly tone: 'done' | 'running' | 'waiting';
 }): ReactNode {
   return (
@@ -48,7 +51,9 @@ function StepRow({
         {tone === 'waiting' && <Circle className={styles.checkSkipped} />}
       </span>
       <span className={styles.checkText}>
-        <span className={styles.checkName}>{t(`DashboardSetup.Step.${step}`)}</span>
+        <span className={styles.checkName}>
+          {loading ? t('DashboardSetup.StepLoading') : t(`DashboardSetup.Step.${step}`)}
+        </span>
         {t('DashboardSetup.Separator')}
         <span className={tone === 'waiting' ? styles.checkSkipped : undefined}>
           {tone === 'done'
@@ -86,6 +91,7 @@ function Progress({
           <StepRow
             key={step}
             step={step}
+            loading={index === current && status.loading === true}
             tone={index < current ? 'done' : index === current ? 'running' : 'waiting'}
           />
         ))}

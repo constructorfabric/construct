@@ -264,3 +264,64 @@ fn a_setup_that_goes_when_the_agent_is_stopped_goes_on_at_its_next_start() {
     drop(agent);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_setup_started_right_after_the_first_answer_waits_for_the_sessions() {
+    let dir = std::env::temp_dir().join(format!("agent-first-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("home/.claude/projects/p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("s-1.jsonl"),
+        concat!(
+            r#"{"type":"user","timestamp":"2026-11-11T10:15:30.123Z","cwd":"/w","#,
+            r#""sessionId":"s-1","message":{"role":"user","content":"hello"}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let agent = Agent(
+        service::command(&dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let socket = dir.join("run/construct/agent.sock");
+    let ask = |line: &str| -> serde_json::Value {
+        let reply = construct_agent::ipc::request(&socket, line, Duration::from_secs(5)).unwrap();
+        serde_json::from_str(&reply).unwrap()
+    };
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        for _ in 0..400 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("timed out waiting for {what}");
+    };
+    // The reader has looked once, and read nothing: the person has not answered.
+    wait_for("the first look", &|| {
+        query_status(&socket).is_ok_and(|reply| {
+            let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            status["connectors"]["claude-code"]["off"] == true
+        })
+    });
+
+    // The answer, and the setup at once, as the window does. Nothing listens at the model.
+    let set = ask(concat!(
+        r#"settings-set {"answered":true,"collection":{"enabled":true,"claude_code":true},"#,
+        r#""model":{"base_url":"http://127.0.0.1:1/v1","model":"m","api_key":"k"}}"#
+    ));
+    assert!(set.get("error").is_none(), "{set}");
+    let started = ask(r#"dashboard-setup-start {"days":3000}"#);
+    assert_eq!(started["state"], "writing_files", "{started}");
+    wait_for("the session in the run", &|| {
+        let status = ask("dashboard-setup-status");
+        assert_ne!(status["state"], "failed", "{status}");
+        status["sessions"] == 1
+    });
+    drop(agent);
+    let _ = std::fs::remove_dir_all(&dir);
+}

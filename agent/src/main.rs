@@ -403,6 +403,7 @@ fn run() -> std::io::Result<()> {
         os_tools,
         &access,
         &model_state,
+        &connectors,
     );
     if let (Some(phones), Some(chat)) = (&phones, &chat) {
         let live = construct_agent::phone::live::Live {
@@ -872,6 +873,7 @@ fn with_chat(
     os_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
     access: &construct_agent::ipc::ToolAccess,
     model_state: &construct_agent::model::ModelState,
+    scan: &construct_agent::follow::Stats,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::chat::Chat>,
@@ -948,6 +950,7 @@ fn with_chat(
                 manage,
                 activity,
                 model_state,
+                scan,
             );
             (server, Some(chat), setup)
         }
@@ -961,6 +964,8 @@ fn with_chat(
 /// Serve the setup of the dashboard as a background job that runs on `chat`. Without the
 /// workspace folder it answers an error.
 #[cfg(unix)]
+// One argument for each part the job is built over; a struct would only move the list.
+#[allow(clippy::too_many_arguments)]
 fn with_setup_job(
     server: construct_agent::ipc::Server,
     chat: &construct_agent::chat::Chat,
@@ -969,6 +974,7 @@ fn with_setup_job(
     manage: Option<&construct_agent::manage::Manager>,
     activity: &construct_agent::activity::Feed,
     model_state: &construct_agent::model::ModelState,
+    scan: &construct_agent::follow::Stats,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::dashboard_setup::SetupJob>,
@@ -983,6 +989,8 @@ fn with_setup_job(
     };
     let job =
         SetupJob::open(settings.clone(), chat.clone(), workspace, dir).with_feed(activity.clone());
+    // The first read of the session files may still go on when the person starts the setup.
+    let job = job.with_scan(scan.clone());
     let job = match manage {
         Some(manage) => job.with_facts(manage.clone()),
         None => job,
