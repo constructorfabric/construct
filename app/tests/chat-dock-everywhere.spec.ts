@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test';
-import { expect, openApp } from './fixtures';
+import { closeChat, expect, openApp, roomOverAskBar } from './fixtures';
 import { ask, assistant, configure, input, test } from './chat-helpers';
 import { screenshotBothThemes } from './screenshots';
 
@@ -231,6 +231,31 @@ test('a chat opened as the page and then given back as the column is remembered 
   } finally {
     await second.app.close();
   }
+});
+test('the end of a page is above the bar of the closed chat, and an open chat leaves no empty room', async ({
+  app,
+  page,
+}) => {
+  const footOf = () =>
+    page.evaluate(() => {
+      const frame = document.querySelector('main > div > div');
+      return frame === null ? '' : window.getComputedStyle(frame).paddingBottom;
+    });
+  await openPage(page, 'Settings');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  expect(await footOf()).toBe('24px');
+  await closeChat(page);
+  await resizeWindow(app, 1100, 560);
+  await page.waitForFunction(() => window.innerHeight <= 560);
+  for (const name of ['My tracker', 'Memory', 'Suggestions', 'Status', 'Settings']) {
+    await openPage(page, name);
+    await expect(page.locator('#ask-bar')).toBeVisible();
+    await expect.poll(() => roomOverAskBar(page), { message: name }).toBeGreaterThanOrEqual(16);
+  }
+  // A page that draws a web page fills the window; it has no bar and so no room for one.
+  await openPage(page, 'Browser');
+  await expect(page.locator('#ask-bar')).toHaveCount(0);
+  expect(await footOf()).toBe('0px');
 });
 
 const storedWidth = async (page: Page): Promise<number | null> => {

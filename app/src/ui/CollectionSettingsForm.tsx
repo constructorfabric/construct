@@ -40,6 +40,8 @@ import { OutcomeMessage } from './ModelSettingsForm';
 import { sampleDataOn } from './sample-data';
 import { ScreenGrants } from './ScreenGrants';
 import { ScreenReads } from './ScreenReads';
+import { toolBrand } from './tool-brand';
+import type { ToolKey } from './tool-brand';
 
 function notInstalled(status: AgentStatus | null, source: string): boolean {
   return (
@@ -47,8 +49,6 @@ function notInstalled(status: AgentStatus | null, source: string): boolean {
     (status.connectors ?? []).some((c) => c.name === source && c.notInstalled)
   );
 }
-
-type ToolKey = 'claude-code' | 'codex' | 'chatgpt' | 'claude-app' | 'screen';
 
 /** The tools in the design's groups; the agent's own are the only ones listed. */
 type GroupKey = 'coding' | 'assistants' | 'computer';
@@ -66,15 +66,6 @@ const groups: readonly {
   { key: 'assistants', tools: ['chatgpt', 'claude-app'], icon: Sparkles, tone: 'purple' },
   { key: 'computer', tools: ['screen'], icon: Monitor, tone: 'teal' },
 ];
-
-/** The tool's own colour and mark, as the design draws its tile. */
-const brand: Record<ToolKey, { readonly color: string; readonly mark: string }> = {
-  'claude-code': { color: '#d97757', mark: 'CC' },
-  codex: { color: '#111827', mark: 'Cx' },
-  chatgpt: { color: '#10a37f', mark: 'GPT' },
-  'claude-app': { color: '#d97757', mark: 'C' },
-  screen: { color: '#1a73e8', mark: 'Aw' },
-};
 
 /** Whether a tool matches the search, by its name, its group or what it reads. */
 function matches(tool: ToolKey, group: GroupKey, query: string): boolean {
@@ -261,10 +252,10 @@ export function CollectionSettingsForm({
           <ItemMedia className={styles.toolTile}>
             <span
               className={styles.toolMark}
-              style={{ background: brand[tool].color }}
+              style={{ background: toolBrand[tool].color }}
               aria-hidden="true"
             >
-              {brand[tool].mark}
+              {toolBrand[tool].mark}
             </span>
           </ItemMedia>
           <ItemContent>

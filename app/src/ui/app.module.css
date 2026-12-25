@@ -1090,17 +1090,44 @@
   color: var(--muted-foreground);
 }
 
-.thingMeta {
-  align-items: center;
+.thingHeader {
+  align-items: flex-start;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The arrow, not the button's edge, lines up with the title. */
+.thingBack {
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
+.thingTitleRow {
+  align-items: flex-start;
+  align-self: stretch;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.thingTitleRow > :not(.thingTitle) {
+  flex: none;
+}
+
+.thingTitle {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .thingCounts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+
+.trackedNote {
   margin: 0 0 var(--space-4);
 }
 
@@ -1122,8 +1149,12 @@
 }
 
 .thingSummary {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   overflow-wrap: anywhere;
+}
+
+.thingSeparator {
+  margin-block: var(--space-3);
 }
 
 .thingFields {
@@ -1147,9 +1178,9 @@
   overflow-wrap: anywhere;
 }
 
-.thingRows {
+.thingRows,
+.learnedRows {
   display: grid;
-  gap: var(--space-3);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1159,12 +1190,85 @@
   display: grid;
   gap: var(--space-1);
   overflow-wrap: anywhere;
+  padding-block: var(--space-3);
+}
+
+.thingRow:first-child {
+  padding-block-start: 0;
+}
+
+.thingRow:last-child {
+  padding-block-end: 0;
+}
+
+.thingRow + .thingRow {
+  border-block-start: var(--border-width) solid var(--border);
+}
+
+/* The chevron, not the button's edge, lines up with the rows. */
+.showMore {
+  margin-block-start: var(--space-3);
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
+.relatedName {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-weight: var(--text-label-weight);
+}
+
+.textLink {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 0;
+  text-align: start;
+}
+
+.learnedRows {
+  gap: var(--space-3);
 }
 
 .learnedRow {
+  align-items: center;
   display: flex;
-  gap: var(--space-3);
-  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.learnedRow > :last-child {
+  flex: none;
+}
+
+.learnedName {
+  flex: 1;
+  font-weight: var(--text-label-weight);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.learnedNote {
+  margin: var(--space-3) 0 0;
+}
+
+.sourceMark {
+  background: var(--muted);
+  border-radius: var(--radius-full);
+  color: var(--muted-foreground);
+  display: grid;
+  flex: none;
+  font-size: var(--text-micro-size);
+  font-weight: 600;
+  height: 1.75rem;
+  place-items: center;
+  width: 1.75rem;
+}
+
+.sourceMark svg {
+  height: 0.875rem;
+  width: 0.875rem;
 }
 
 .metric {
@@ -1818,8 +1922,6 @@
   gap: var(--space-6);
   margin-top: var(--space-4);
   min-width: 0;
-  /* The bar that floats over the foot of the page does not cover the last row. */
-  padding-bottom: calc(var(--space-8) * 2);
 }
 
 .suggestionEmpty {
@@ -2372,8 +2474,6 @@
   gap: var(--space-3);
   max-width: 38rem;
   min-width: 0;
-  /* The bar that floats over the foot of the page does not cover the reply and its buttons. */
-  padding-bottom: calc(var(--space-8) * 2);
 }
 
 .suggestionQuote {

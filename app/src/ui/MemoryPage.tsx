@@ -39,8 +39,8 @@ import {
   isTrackedId,
   tabsOf,
   thingsOf,
+  relatedOf,
   trackedPageOf,
-  trackedPartOf,
 } from './memory-model';
 import type { Book, Card as CardData, Space, Thing } from './memory-model';
 import { tabLabel } from './memory-text';
@@ -466,8 +466,11 @@ export function MemoryPage({
   const setupMemory = useSetupMemory(starting);
   const [space, setSpace] = useState<Space>('work');
   const [kind, setKind] = useState('');
-  /** The pages opened one from another; the last one shows. */
-  const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
+  /** The thing whose page shows; `null` for the list. */
+  const [open, setOpen] = useState(thing);
+  const toList = (): void => {
+    setOpen(null);
+  };
   const book = useMemo(
     () =>
       state.kind === 'ready' ? buildBook(state.categories, state.tracked, state.matches) : null,
@@ -484,9 +487,6 @@ export function MemoryPage({
     }
   }, [book]);
   const list: ListState = { space, setSpace, kind, setKind };
-  const open = stack.at(-1);
-  const nameOf = (id: string | undefined): string =>
-    book?.things.find((thing) => thing.id === id)?.name ?? '';
   const banner =
     state.kind === 'ready' ? (
       <>
@@ -525,7 +525,7 @@ export function MemoryPage({
       >
         {state.kind === 'ready' && book !== null && (
           <>
-            {open === undefined ? (
+            {open === null ? (
               book.things.length === 0 ? (
                 <>
                   <Heading typography="display" render={<h1 />}>
@@ -553,42 +553,32 @@ export function MemoryPage({
                   now={new Date()}
                   readNode={readNode}
                   list={list}
-                  onOpen={(id) => {
-                    setStack([id]);
-                  }}
+                  onOpen={setOpen}
                 />
               )
             ) : isTrackedId(open) ? (
               <MemoryTracked
                 key={open}
                 page={trackedPageOf(book, open)}
-                onBack={() => {
-                  setStack(stack.slice(0, -1));
-                }}
-                onOpen={(id) => {
-                  setStack([...stack, id]);
-                }}
+                related={relatedOf(book, open, [])}
+                onBack={toList}
+                onOpen={setOpen}
               />
             ) : (
               <MemoryThing
                 key={open}
                 id={open}
-                name={nameOf(open)}
-                tracked={trackedPartOf(book, open)}
+                book={book}
                 profile={state}
                 notice={notice}
                 deleting={deleting}
                 readNode={readNode}
-                onBack={() => {
-                  setStack(stack.slice(0, -1));
-                }}
-                onOpen={(id) => {
-                  setStack([...stack, id]);
-                }}
+                onBack={toList}
+                onOpen={setOpen}
                 onForget={(id, name, activity) => {
                   void remove(id, name, activity).then((gone) => {
                     if (gone) {
-                      setStack([]);
+                      toList();
                     }
                   });
                 }}

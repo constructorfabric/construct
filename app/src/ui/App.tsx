@@ -356,6 +356,8 @@ function Workspace({
     linkPanel.openAddress(address, true);
   };
   const ticketOpen = ticketOnPage && page === 'dashboard' && linkPanel.open && !chatIsPage;
+  // A closed chat leaves its bar over the foot of the page, or its tab beside a web page.
+  const chatClosed = chatMode === 'closed' && !ticketOpen;
   const closeTicket = (): void => {
     setTicketOnPage(false);
     linkPanel.close();
@@ -599,7 +601,8 @@ function Workspace({
         {chatIsPage ? null : (
           <div className={styles.pageArea}>
             <PageFrame
-              layout={page === 'glasshouse' || page === 'browser' ? 'chat' : 'page'}
+              layout={ofWeb ? 'chat' : 'page'}
+              underBar={chatClosed}
               spacing="normal"
               width={
                 page === 'dashboard' ||
@@ -721,8 +724,8 @@ function Workspace({
           </div>
         </ChatDock>
         {/* A web page is drawn over the window, so the bar would be under it: a strip beside the page opens the chat there. */}
-        {chatMode === 'closed' && !ticketOpen ? (
-          page === 'glasshouse' || page === 'browser' ? (
+        {chatClosed ? (
+          ofWeb ? (
             <ChatTab onOpen={() => showChat('side')} />
           ) : (
             <AskBar onOpen={() => showChat('side')} />
