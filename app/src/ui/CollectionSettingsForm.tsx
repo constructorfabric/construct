@@ -155,6 +155,8 @@ export function CollectionSettingsForm({
   status,
   notice,
   resumeRefused,
+  answered,
+  onAsk,
   onSettings,
 }: {
   readonly settings: CollectionSettings;
@@ -166,6 +168,10 @@ export function CollectionSettingsForm({
   readonly notice: string | null;
   /** Why a timed pause did not end when it was due, when the agent says so. */
   readonly resumeRefused: string | null;
+  /** Whether the person has answered the first-start question; until then nothing is read. */
+  readonly answered: boolean;
+  /** Asks the first-start question: before it is answered, switching collection on asks it. */
+  readonly onAsk: () => void;
   readonly onSettings: (reply: {
     readonly collection: CollectionSettings;
     readonly reads: AllowedReads;
@@ -196,7 +202,9 @@ export function CollectionSettingsForm({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<readonly string[]>([]);
   const sample = sampleDataOn();
-  const off = !settings.enabled;
+  // Nothing is read before the first-start question is answered, whatever the switches say.
+  const collecting = answered && settings.enabled;
+  const off = !collecting;
 
   // A tool's name, the note under it, and its own switch. Under a master switch that is off a tool
   // shows off and cannot be changed; its own saved value stays.
@@ -212,13 +220,13 @@ export function CollectionSettingsForm({
       case 'claude-code':
         return {
           label: t('CollectionSettingsForm.ClaudeCode'),
-          checked: settings.enabled && settings.claudeCode,
+          checked: collecting && settings.claudeCode,
           onChange: (claudeCode) => void save({ claudeCode }),
         };
       case 'codex':
         return {
           label: t('CollectionSettingsForm.Codex'),
-          checked: settings.enabled && settings.codex,
+          checked: collecting && settings.codex,
           onChange: (codex) => void save({ codex }),
         };
       case 'chatgpt':
@@ -227,7 +235,7 @@ export function CollectionSettingsForm({
           note: notInstalled(status, 'chatgpt')
             ? t('CollectionSettingsForm.NotInstalled')
             : undefined,
-          checked: settings.enabled && settings.chatgpt,
+          checked: collecting && settings.chatgpt,
           onChange: (chatgpt) => void save({ chatgpt }),
         };
       case 'claude-app':
@@ -236,14 +244,14 @@ export function CollectionSettingsForm({
           note: notInstalled(status, 'claude-app')
             ? t('CollectionSettingsForm.NotInstalled')
             : t('CollectionSettingsForm.ClaudeAppHint'),
-          checked: settings.enabled && settings.claudeApp,
+          checked: collecting && settings.claudeApp,
           onChange: (claudeApp) => void save({ claudeApp }),
         };
       case 'screen':
         return {
           label: t('CollectionSettingsForm.Screen'),
           note: t('CollectionSettingsForm.ScreenHint'),
-          checked: settings.enabled && settings.screen,
+          checked: collecting && settings.screen,
           onChange: (screen) => void save({ screen }),
         };
     }
@@ -313,7 +321,7 @@ export function CollectionSettingsForm({
         </Item>
         {tool === 'screen' && (
           <ScreenDetails
-            settings={settings}
+            settings={{ ...settings, enabled: collecting }}
             status={status}
             reads={reads}
             drafts={drafts}
@@ -366,9 +374,20 @@ export function CollectionSettingsForm({
             id="collection-enabled"
             label={t('CollectionSettingsForm.All')}
             description={t('CollectionSettingsForm.AllHint')}
-            checked={settings.enabled}
-            onChange={(enabled) => void save({ enabled })}
+            checked={collecting}
+            onChange={(enabled) => {
+              if (answered) {
+                void save({ enabled });
+              } else {
+                onAsk();
+              }
+            }}
           />
+          {!answered && (
+            <Text id="collection-unanswered" tone="muted" render={<p />}>
+              {t('CollectionSettingsForm.Unanswered')}
+            </Text>
+          )}
           {resume !== null && (
             <Text id="collection-resume" tone="muted" render={<p />}>
               {resume}

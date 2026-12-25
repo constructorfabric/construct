@@ -34,6 +34,7 @@ export function SettingsPage({
   status,
   onOpenDashboard,
   onPairingClosed,
+  onAskConsent,
 }: {
   readonly chat: Chat;
   readonly erasing: Erasing;
@@ -41,6 +42,8 @@ export function SettingsPage({
   readonly status: AgentStatus | null;
   readonly onOpenDashboard: () => void;
   readonly onPairingClosed: (failed: boolean) => void;
+  /** Asks the first-start question about `sources`; `switchOn` is the saved collection switch. */
+  readonly onAskConsent: (sources: readonly string[], switchOn: boolean) => void;
 }): ReactNode {
   const [loaded, setLoaded] = useState<SettingsResult | null>(null);
   const [pairing, setPairing] = useState(false);
@@ -103,6 +106,8 @@ export function SettingsPage({
               status={status}
               notice={loaded.notice}
               resumeRefused={loaded.resumeRefused}
+              answered={loaded.answered}
+              onAsk={() => onAskConsent(loaded.sources, loaded.collection.enabled)}
               onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
             />
           ),
@@ -138,7 +143,7 @@ export function SettingsPage({
                 loaded.model.apiKeySet && loaded.model.baseUrl !== '' && loaded.model.model !== ''
               }
               claudeCode={loaded.harness === 'claude-code'}
-              collecting={loaded.collection.enabled}
+              collecting={loaded.answered && loaded.collection.enabled}
               onOpenDashboard={onOpenDashboard}
             />
           ),

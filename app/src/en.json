@@ -265,6 +265,7 @@
   "CollectionSettingsForm.Title": "Connection",
   "CollectionSettingsForm.All": "Collect from my coding tools",
   "CollectionSettingsForm.AllHint": "When this is off the agent stores nothing. What is written meanwhile is never collected.",
+  "CollectionSettingsForm.Unanswered": "Nothing is read yet. Turn this on to choose in the chat what Construct may read.",
   "CollectionSettingsForm.ClaudeCode": "Claude Code",
   "CollectionSettingsForm.Codex": "Codex",
   "CollectionSettingsForm.ChatGpt": "ChatGPT",

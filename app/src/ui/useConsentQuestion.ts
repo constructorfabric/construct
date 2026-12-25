@@ -13,7 +13,7 @@ const retries = 10;
  * An agent that started with collection off for a reason of its own (an unreadable settings
  * file) is not on its first start: Settings shows that reason, and its master switch answers
  * it. `switchOn` is the saved collection switch as that read found it. `done` puts the question
- * away once it is answered.
+ * away once it is answered; `ask` puts it up again, as Settings does before it is answered.
  *
  * The page's `data-consent-question` says where this stands: `pending` until the settings are
  * read, `asking` while the question is up, `none` once there is nothing to ask.
@@ -23,6 +23,7 @@ export function useConsentQuestion(agentPid: number | null): {
   readonly sources: readonly string[] | null;
   readonly switchOn: boolean;
   readonly done: () => void;
+  readonly ask: (sources: readonly string[], switchOn: boolean) => void;
 } {
   const [sources, setSources] = useState<readonly string[] | null>(null);
   const [switchOn, setSwitchOn] = useState(true);
@@ -70,5 +71,15 @@ export function useConsentQuestion(agentPid: number | null): {
         ? 'none'
         : 'asking';
   }, [looked, sources]);
-  return { pending, sources, switchOn, done: () => setSources(null) };
+  return {
+    pending,
+    sources,
+    switchOn,
+    done: () => setSources(null),
+    ask: (asked, on) => {
+      setLooked(true);
+      setSwitchOn(on);
+      setSources(asked);
+    },
+  };
 }
