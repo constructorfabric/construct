@@ -9,6 +9,7 @@ import { useErasing } from '../src/ui/useErasing';
 import { useMemory } from '../src/ui/useMemory';
 import { DashboardVisible, useRecommendations } from '../src/ui/useRecommendations';
 import { useSessions, type SessionsSource } from '../src/ui/useSessions';
+import { useSetupMemory } from '../src/ui/useSetupMemory';
 import { mountTree } from './renderer-hook';
 
 /** What a page does while nothing changes, and what an answer that comes late may still do. */
@@ -91,7 +92,7 @@ it('keeps an open thing on show when the agent fails while nothing changed', asy
   let error = 'gone';
   const page = mountTree(
     { ...memory(['p1']), getMemoryNode: async () => ({ ok: false, error }) },
-    <MemoryPage onOpenSettings={() => {}} thing="p1" />,
+    <MemoryPage onOpenSettings={() => {}} onOpenSetup={() => {}} thing="p1" />,
   );
   await tick(1000);
   expect(page.element.textContent).toContain('gone');
@@ -269,4 +270,34 @@ it('stops asking for the history while the dashboard is covered', async () => {
   getDashboardNumbers.mockResolvedValue({ ok: true, totalMinutes: 0, groups: [] });
   await tick(2100);
   expect(kind).toBe('ready');
+});
+
+it('asks one at a time what a setup did to Memory, and keeps the answer when the agent fails', async () => {
+  const waiting: ((result: object) => void)[] = [];
+  const getDashboardSetup = vi.fn(() => new Promise((resolve) => waiting.push(resolve)));
+  const answer = async (result: object) => {
+    waiting.shift()?.(result);
+    await tick(1);
+  };
+  const page = mount({ getDashboardSetup }, () => useSetupMemory(false));
+  await tick(20_000);
+  expect(getDashboardSetup).toHaveBeenCalledTimes(1);
+  await answer({ ok: true, status: { state: 'failed', memory: 'incomplete' } });
+  expect(page.current()).toBe('incomplete');
+  await tick(5000);
+  await answer({ ok: false, error: 'offline' });
+  expect(page.current()).toBe('incomplete');
+  await tick(5000);
+  await answer({ ok: true, status: { state: 'done' } });
+  expect(page.current()).toBeUndefined();
+  page.unmount();
+  await tick(20_000);
+  expect(getDashboardSetup).toHaveBeenCalledTimes(3);
+});
+
+it('does not ask what a setup did to Memory while the profile starts', async () => {
+  const getDashboardSetup = vi.fn(async () => ({ ok: true, status: { state: 'done' } }));
+  mount({ getDashboardSetup }, () => useSetupMemory(true));
+  await tick(20_000);
+  expect(getDashboardSetup).not.toHaveBeenCalled();
 });
