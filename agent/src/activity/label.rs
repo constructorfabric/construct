@@ -11,7 +11,9 @@
 //! activity the list no longer holds; the new answer replaces the old label. A list that changes only
 //! the labels of a folder that names no project ([`SAME_FOR_A_REPOSITORY`]) leaves the answers for
 //! a repository or a chat app as they are, and one that changes only how a long part is cut
-//! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are.
+//! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are; one that changes
+//! only what is taken for the ticket of a task ([`TICKETS_FROM`]) leaves the answers for a session
+//! whose assistant names no ticket.
 //!
 //! The time follows the labels only as far as they say when: a task of a whole session takes
 //! every minute of it, and the tasks of one part share the minutes of the part equally. So a
@@ -25,8 +27,9 @@
 //! ([`super::findings::Findings::with_labels`]).
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
-//! person's own turns ([`crate::session_files::excerpt`]), with the projects and the products the
-//! person's profile holds ([`Profile`]) and the products earlier labels named: the model gives each
+//! person's own turns, and of the assistant's only what it said of tickets, since the number of a
+//! ticket made in the session is nowhere else ([`crate::session_files::excerpt`]), with the projects
+//! and the products the person's profile holds ([`Profile`]) and the products earlier labels named: the model gives each
 //! task the profile's project it is for, so the Time tracker counts the work under it rather than
 //! the working folder, which work in a chat app does not have, and writes a product the way it was
 //! written before. A session labelled while the profile could not be read is asked again once it
@@ -64,7 +67,7 @@ pub const LABELS_FILE: &str = "labels.json";
 /// The most sessions one pass asks about, so a first run over a week does not hold the model.
 pub const PER_PASS: usize = 40;
 /// The most characters of a session sent to the model.
-pub const MAX_SESSION: usize = 12_000;
+pub const MAX_SESSION: usize = 15_000;
 /// Refusals in a row that end a pass without charging any session.
 const MAX_REFUSED_IN_A_ROW: usize = 3;
 /// Unreadable answers a session gets before it is left alone until the agent starts again.
@@ -75,10 +78,10 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 6;
+pub const LIST_VERSION: u64 = 7;
 /// The earliest list whose answers still stand for a session in a repository or a chat app: the
-/// lists after it changed only the labels of a folder that names no project, and how a long part
-/// is cut ([`WINDOWS_FROM`]).
+/// lists after it changed only the labels of a folder that names no project, how a long part is cut
+/// ([`WINDOWS_FROM`]), and what is taken for the ticket of a task ([`TICKETS_FROM`]).
 const SAME_FOR_A_REPOSITORY: u64 = 4;
 /// The earliest list whose answers still stand for a session in a folder that names no project:
 /// the one that began to label such a folder's work by a project of its own.
@@ -88,6 +91,10 @@ const NO_PROJECT_FROM: u64 = 5;
 /// part is the same as before when it is not cut, and the time of a part that is has to be asked
 /// again.
 const WINDOWS_FROM: u64 = 6;
+/// The list that began to take the tickets a session created or updated, also when only the
+/// assistant names them, and several for one task. An answer under an earlier one stands only for a
+/// session whose assistant names no ticket: the model was not told of any.
+const TICKETS_FROM: u64 = 7;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
@@ -580,13 +587,21 @@ fn earlier_stands(
     key: &Key,
     place: Place,
     profile_read: bool,
-    windowed: bool,
+    parts: &[Part],
 ) -> bool {
+    let windowed = parts.iter().any(|part| part.window);
     state.answered.get(key).is_some_and(|a| {
         !a.current(profile_read)
-            && a.stands_in(profile_read, place)
+            && a.stands_in(profile_read, place, ticketed(parts))
             && (!windowed || a.list >= WINDOWS_FROM)
     })
+}
+
+/// Whether the assistant names a ticket in a session of these parts.
+fn ticketed(parts: &[Part]) -> bool {
+    parts
+        .iter()
+        .any(|part| crate::session_files::assistant_names_a_ticket(&part.records))
 }
 
 /// Where a session ran, as far as its folder names its project.
@@ -789,11 +804,17 @@ fn spanned(parts: &[Part]) -> bool {
 /// The tasks of the parts of a session in `place` that had ended when it was labelled last, under
 /// a list that stands for it. A part is told by its minutes, so one that is cut otherwise now
 /// (into windows) is not among them and is asked again.
-fn ended_tasks(state: &State, key: &Key, profile_read: bool, place: Place) -> Vec<Task> {
+fn ended_tasks(
+    state: &State,
+    key: &Key,
+    profile_read: bool,
+    place: Place,
+    parts: &[Part],
+) -> Vec<Task> {
     let Some(last) = state
         .answered
         .get(key)
-        .filter(|a| a.stands_in(profile_read, place))
+        .filter(|a| a.stands_in(profile_read, place, ticketed(parts)))
         .and_then(|a| super::rules::minute_number(&a.last))
     else {
         return Vec::new();
@@ -849,9 +870,11 @@ impl Answered {
     }
 
     /// Whether the answer stands for a session in `place`, where an answer under an earlier list
-    /// can stand too.
-    fn stands_in(&self, profile_read: bool, place: Place) -> bool {
-        let earliest = if names_project(place) {
+    /// can stand too; `ticketed` when the assistant names a ticket in it.
+    fn stands_in(&self, profile_read: bool, place: Place, ticketed: bool) -> bool {
+        let earliest = if ticketed {
+            TICKETS_FROM
+        } else if names_project(place) {
             NO_PROJECT_FROM
         } else {
             SAME_FOR_A_REPOSITORY
@@ -947,7 +970,7 @@ impl State {
                     list.iter().map(move |t| {
                         let mut entry = json!({ "tool": tool, "session": session, "name": t.name,
                                 "product": t.product, "activity": t.activity,
-                                "ticket": t.ticket, "epic": t.epic, "story": t.story,
+                                "ticket": t.tickets_json(), "epic": t.epic, "story": t.story,
                                 "unclear": t.unclear });
                         if !t.project.is_empty() {
                             entry["project"] = json!(t.project);
@@ -1331,12 +1354,11 @@ impl Labeller {
                     self.history.keep(key, Some(info.last_time));
                     continue;
                 }
-                let windowed = parts.iter().any(|part| part.window);
-                if !grew && earlier_stands(&state, &key, place, profile_read, windowed) {
+                if !grew && earlier_stands(&state, &key, place, profile_read, &parts) {
                     self.history.keep(key, None);
                     continue;
                 }
-                let earlier = ended_tasks(&state, &key, profile_read, place);
+                let earlier = ended_tasks(&state, &key, profile_read, place, &parts);
                 // A session of several days or parts is labelled part by part, each part's tasks with its time.
                 let found = match self
                     .ask_parts(
@@ -1785,18 +1807,18 @@ mod tests {
                 { "tool": "t", "session": "s", "name": "k", "activity": "Review",
                   "ticket": "owner/repo#148" },
                 { "tool": "t", "session": "s", "name": "j", "activity": "Review",
-                  "ticket": "#7" }
+                  "ticket": ["#7", "ABC-1"] }
             ] })
             .to_string(),
         );
         let written = State::parse(&state.text(usize::MAX, None));
         let list = &written.tasks[&("t".to_owned(), "s".to_owned())];
-        assert_eq!(list[0].ticket, "ABC-12");
+        assert_eq!(list[0].tickets_json(), "ABC-12");
         assert_eq!(list[0].epic, "Growth");
         assert_eq!(list[0].story, "Sign-up");
-        assert_eq!(list[1].ticket, "");
-        assert_eq!(list[2].ticket, "owner/repo#148");
-        assert_eq!(list[3].ticket, "#7");
+        assert_eq!(list[1].tickets_json(), "");
+        assert_eq!(list[2].tickets_json(), "owner/repo#148");
+        assert_eq!(list[3].tickets_json(), json!(["#7", "ABC-1"]));
         assert_eq!(written.tasks, state.tasks);
     }
 }
