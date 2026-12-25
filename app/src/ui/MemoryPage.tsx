@@ -381,9 +381,7 @@ function List({
               {t('MemoryPage.NothingInSpace', { space: t(`MemoryPage.Space.${space}`) })}
             </EmptyTitle>
             <EmptyDescription>
-              {t('MemoryPage.NothingInSpaceText', {
-                space: t(`MemoryPage.Space.${space}`).toLocaleLowerCase(),
-              })}
+              {t('MemoryPage.NothingInSpaceText', { space: t(`MemoryPage.Space.${space}`) })}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { ClaudeCodeResultName } from '../src/claude-code-protocol';
 import type { ClaudeModelName, Harness } from '../src/agent-settings';
 import { settingsReply } from './dashboard-shared';
@@ -305,6 +305,26 @@ test('with Claude Code the model of each task is under Advanced, with its defaul
       'Haiku (default)',
     ]);
     await expect(page.locator('#flow-models-advanced select')).toHaveCount(6);
+    const top = async (locator: Locator): Promise<number> =>
+      (await locator.boundingBox())?.y ?? Number.NaN;
+    const bottom = async (locator: Locator): Promise<number> => {
+      const box = await locator.boundingBox();
+      return box === null ? Number.NaN : box.y + box.height;
+    };
+    const fieldIds = await page
+      .locator('#flow-models-advanced label')
+      .evaluateAll((labels) => labels.map((label) => label.getAttribute('for') ?? ''));
+    expect(fieldIds).toHaveLength(7);
+    for (const [index, id] of fieldIds.entries()) {
+      if (index === 0) {
+        continue;
+      }
+      const label = page.locator(`label[for="${id}"]`);
+      const fromFieldAbove =
+        (await top(label)) - (await bottom(page.locator(`#${fieldIds[index - 1]}`)));
+      const toOwnField = (await top(page.locator(`#${id}`))) - (await bottom(label));
+      expect(fromFieldAbove, id).toBeGreaterThan(toOwnField);
+    }
 
     await labellerModel(page).selectOption('opus');
     await expect(labellerModel(page)).toHaveValue('opus');
@@ -313,6 +333,8 @@ test('with Claude Code the model of each task is under Advanced, with its defaul
       'settings-set {"chat":{"models":{"labeller":"opus"}}}',
     ]);
     await screenshotBothThemes(page, 'harness-flow-models');
+    await page.locator('#flow-spend-cap').scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'harness-flow-models-spend-cap');
 
     // My model has no Claude Code models.
     await modelRadio(page).click();

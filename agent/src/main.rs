@@ -985,6 +985,10 @@ fn with_setup_job(
         Some(roots) => job.with_rules(roots),
         None => job,
     };
+    // A lock of the memory replaces this worker: the run that went in the old one starts again.
+    if job.resume() {
+        eprintln!("the dashboard setup was started again after the agent stopped");
+    }
     (server.with_setup(job.clone()), Some(job))
 }
 

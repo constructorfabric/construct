@@ -16,7 +16,7 @@ use construct_agent::host::Connection;
 use construct_agent::manage::{CONTEXT_TURNS, Correction, Manager, Timing};
 use construct_agent::records::{FileSink, Progress, Sink};
 use construct_agent::settings::{Settings, Update};
-use construct_agent::spend::{Spend, WINDOW};
+use construct_agent::spend::{Spend, Used, WINDOW};
 use serde_json::{Value, json};
 
 mod common;
@@ -1991,4 +1991,206 @@ fn with_no_cap_a_prompt_is_sent_however_high_the_spend() {
 
     wait_for("the call", || host.count() == 1);
     assert_eq!(host.messages(), ["typed with no cap"]);
+}
+
+/// A host whose planner uses `calls` calls of 1000 tokens in, 10 out and a cent for each prompt:
+/// each call the host gets is added to `spend` the way the model does.
+fn scripted_model(host: &FakeHost, spend: &Spend, calls: u64) {
+    let spend = spend.clone();
+    *host.on_call.lock().unwrap() = Some(Box::new(move |_| {
+        for _ in 0..calls {
+            spend.add_planner(Used {
+                calls: 1,
+                prompt: 1000,
+                answer: 10,
+                usd: 0.01,
+                unpriced: 0,
+            });
+        }
+    }));
+}
+
+#[test]
+fn the_totals_of_a_backfill_are_the_sum_of_its_calls_and_status_estimates_before_and_counts_after()
+{
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 5, 0);
+    let manage = stand.manager();
+    let spend = Spend::default();
+    manage.set_spend(spend.clone());
+    // What the planner used before the backfill is not the backfill's.
+    spend.add_planner(Used {
+        calls: 7,
+        prompt: 70_000,
+        answer: 700,
+        usd: 1.0,
+        unpriced: 0,
+    });
+    scripted_model(&host, &spend, 2);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    // Before the run, `status` gives the estimate; the dry-run reply gives the same as an extra.
+    let idle = manage.status()["backfill"].clone();
+    assert_eq!(idle["state"], "idle");
+    assert_eq!(idle["estimate"]["estimate"], true, "{idle}");
+    assert_eq!(idle["estimate"]["basis"], "default");
+    assert_eq!(idle["estimate"]["prompts"], 5);
+    assert_eq!(idle["estimate"]["in"], 5 * 24_000);
+    assert_eq!(idle["estimate"]["usd"], 0.3);
+    let dry: Value = serde_json::from_str(&manage.backfill(r#"{"dry_run":true}"#)).unwrap();
+    assert_eq!(dry["estimate"], idle["estimate"]);
+    assert_eq!(dry["estimate"]["estimate"], true, "{dry}");
+    assert_eq!(dry["estimate"]["basis"], "default");
+    assert_eq!(dry["estimate"]["prompts"], 5);
+    assert_eq!(dry["estimate"]["in"], 5 * 24_000);
+    assert_eq!(dry["estimate"]["usd"], 0.3);
+    assert_eq!(host.count(), 0);
+
+    let _ = manage.backfill("{}");
+    wait_for("the backfill", || backfill_state(&manage) == "done");
+    let backfill = manage.status()["backfill"].clone();
+    assert_eq!(backfill["sent"], 5);
+    assert_eq!(backfill["used"]["calls"], 10, "{backfill}");
+    assert_eq!(backfill["used"]["in"], 10_000);
+    assert_eq!(backfill["used"]["out"], 100);
+    assert_eq!(backfill["used"]["usd"], 0.1);
+    assert!(
+        backfill.get("estimate").is_none(),
+        "no history prompt waits, so there is nothing to estimate"
+    );
+    // The next run is estimated from what this one used for each prompt.
+    let next: Value =
+        serde_json::from_str(&manage.backfill(r#"{"dry_run":true,"days":30}"#)).unwrap();
+    assert_eq!(next["estimate"]["basis"], "measured");
+    assert_eq!(next["estimate"]["in"], 0, "no prompt is left: {next}");
+}
+
+#[test]
+fn status_estimates_the_prompts_that_are_left_while_a_backfill_runs() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 4, 0);
+    *host.delay.lock().unwrap() = Duration::from_millis(300);
+    let manage = stand.manager();
+    let spend = Spend::default();
+    manage.set_spend(spend.clone());
+    scripted_model(&host, &spend, 1);
+    stand.link.set(host.connection());
+    manage.spawn();
+    let _ = manage.backfill("{}");
+    let backfill = manage.status()["backfill"].clone();
+    assert_eq!(backfill["state"], "running");
+    assert_eq!(backfill["estimate"]["estimate"], true, "{backfill}");
+    assert_eq!(backfill["estimate"]["prompts"], backfill["left"]);
+    wait_for("the backfill", || backfill_state(&manage) == "done");
+    assert_eq!(manage.status()["backfill"]["used"]["calls"], 4);
+}
+
+#[test]
+fn an_idle_status_estimates_the_backfill_before_it_starts() {
+    let stand = Stand::new();
+    history(stand.data(), 5, 0);
+    let manage = stand.manager();
+    let status = manage.status()["backfill"].clone();
+    assert_eq!(status["state"], "idle");
+    assert_eq!(status["left"], 0);
+    assert_eq!(status["estimate"]["estimate"], true, "{status}");
+    assert_eq!(status["estimate"]["basis"], "default");
+    assert_eq!(status["estimate"]["prompts"], 5);
+    assert_eq!(status["estimate"]["in"], 5 * 24_000);
+}
+
+#[test]
+fn status_counts_the_waiting_prompts_once_for_the_polls_that_follow() {
+    let stand = Stand::new();
+    history(stand.data(), 5, 0);
+    let manage = stand.manager();
+    let first = manage.status()["backfill"]["estimate"]["prompts"].clone();
+    assert_eq!(first, 5);
+    // A prompt that comes in between two polls is not read again by the second one.
+    store(
+        stand.data(),
+        &[
+            turn(
+                "claude-code",
+                "later",
+                &ago(2, 0),
+                Role::User,
+                "a later prompt",
+            ),
+            turn("claude-code", "later", &ago(2, 1), Role::Assistant, "ok"),
+        ],
+    );
+    assert_eq!(manage.status()["backfill"]["estimate"]["prompts"], 5);
+    // The files do hold it: only the count is kept for the polls.
+    let dry: Value = serde_json::from_str(&manage.backfill(r#"{"dry_run":true}"#)).unwrap();
+    assert_eq!(dry["would_send"], 6, "the files hold the new prompt");
+}
+
+#[test]
+fn status_does_not_read_the_history_while_a_backfill_runs() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 4, 0);
+    *host.delay.lock().unwrap() = Duration::from_millis(300);
+    let manage = stand.manager();
+    let spend = Spend::default();
+    manage.set_spend(spend.clone());
+    scripted_model(&host, &spend, 1);
+    stand.link.set(host.connection());
+    manage.spawn();
+    let _ = manage.backfill("{}");
+    // A prompt that arrives now would change a fresh count; the estimate is for what is left.
+    store(
+        stand.data(),
+        &[
+            turn(
+                "claude-code",
+                "later",
+                &ago(2, 0),
+                Role::User,
+                "a later prompt",
+            ),
+            turn("claude-code", "later", &ago(2, 1), Role::Assistant, "ok"),
+        ],
+    );
+    let running = manage.status()["backfill"].clone();
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["estimate"]["prompts"], running["left"]);
+    wait_for("the backfill", || backfill_state(&manage) == "done");
+    // The backfill is over, so what waits is counted again, the later prompt included.
+    assert_eq!(manage.status()["backfill"]["estimate"]["prompts"], 1);
+}
+
+#[test]
+fn an_idle_status_has_no_estimate_when_no_history_prompt_waits() {
+    let stand = Stand::new();
+    let manage = stand.manager();
+    let status = manage.status()["backfill"].clone();
+    assert_eq!(status["state"], "idle");
+    assert!(status.get("estimate").is_none(), "{status}");
+}
+
+#[test]
+fn a_backfill_that_stops_after_failed_prompts_still_reports_what_it_spent() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 10, 0);
+    for _ in 0..9 {
+        host.answer(503, "{}");
+    }
+    let manage = stand.manager();
+    let spend = Spend::default();
+    manage.set_spend(spend.clone());
+    scripted_model(&host, &spend, 1);
+    stand.link.set(host.connection());
+    manage.spawn();
+    let _ = manage.backfill("{}");
+    wait_for("the stop", || backfill_state(&manage) == "stopped");
+    let backfill = manage.status()["backfill"].clone();
+    assert_eq!(backfill["failed"], 3);
+    assert_eq!(backfill["used"]["calls"], 9, "{backfill}");
+    assert_eq!(backfill["used"]["in"], 9_000);
 }

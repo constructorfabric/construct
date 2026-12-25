@@ -17,6 +17,9 @@ pub const STORED: &str = r#"{"outcome":"stored","reason":null,"added":1,"replace
 pub const NO_CHANGE: &str =
     r#"{"outcome":"nothing_changed","reason":"no_change","added":0,"replaced":0,"removed":0}"#;
 
+/// What a test runs for each call the host gets.
+pub type Model = Box<dyn Fn(&Call) + Send>;
+
 pub struct Call {
     pub method: String,
     pub path: String,
@@ -33,6 +36,8 @@ pub struct FakeHost {
     /// Whether the routes of the profile (settings, erasure, schema) answer as a host with an
     /// empty, ready profile, outside the script and the record of calls.
     pub profile_routes: Arc<AtomicBool>,
+    /// Run for every recorded call before it is answered: the model the host would have called.
+    pub on_call: Arc<Mutex<Option<Model>>>,
 }
 
 /// The answer of a host with an empty profile to a call of the routes of the profile.
@@ -66,6 +71,8 @@ impl FakeHost {
         let profile_routes = Arc::new(AtomicBool::new(false));
         let (c, s, d) = (Arc::clone(&calls), Arc::clone(&script), Arc::clone(&delay));
         let routes = Arc::clone(&profile_routes);
+        let on_call: Arc<Mutex<Option<Model>>> = Arc::default();
+        let hook = Arc::clone(&on_call);
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -75,6 +82,9 @@ impl FakeHost {
                 {
                     super::status(&mut stream, code, &body);
                     continue;
+                }
+                if let Some(model) = hook.lock().unwrap().as_ref() {
+                    model(&call);
                 }
                 c.lock().unwrap().push(call);
                 thread::sleep(*d.lock().unwrap());
@@ -92,6 +102,7 @@ impl FakeHost {
             script,
             delay,
             profile_routes,
+            on_call,
         }
     }
 

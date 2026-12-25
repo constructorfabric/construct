@@ -48,7 +48,7 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::memory_check::real::{
-    add_facts, apply_claude_sign_in, claude_sign_in, links_text, sweep_old_scratch,
+    add_facts, apply_claude_sign_in, claude_sign_in, held_of_profile, links_text, sweep_old_scratch,
 };
 use construct_agent::memory_check::{Case, log};
 use construct_agent::model::{ClaudeModelName, Flow};
@@ -1054,21 +1054,7 @@ impl Stand {
         assert_eq!(response.status().as_u16(), 200);
         let profile: Value =
             serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-        let mut held = Vec::new();
-        for category in profile["categories"].as_array().into_iter().flatten() {
-            for fact in category["facts"].as_array().into_iter().flatten() {
-                let value = &fact["value"];
-                let links = links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
-                held.push(Held {
-                    kind: fact["property"].as_str().unwrap_or_default().to_owned(),
-                    value: value["name"]
-                        .as_str()
-                        .map_or_else(|| value.to_string(), str::to_owned),
-                    text: format!("{value} {links}").trim_end().to_owned(),
-                });
-            }
-        }
-        held
+        held_of_profile(&profile, |fact_id| links_text(&self.root, fact_id))
     }
 
     /// What the memory holds back: the candidates the gear keeps in the root of the profile until a
@@ -1107,6 +1093,7 @@ impl Stand {
                     .as_str()
                     .map_or_else(|| value.to_string(), str::to_owned),
                 text: value.to_string(),
+                owner: String::new(),
             });
         }
         held
@@ -1253,7 +1240,7 @@ fn run_case(
             .unwrap();
         }
         for h in stand.memory().iter().filter(|h| scored.contains(&h.kind)) {
-            writeln!(report, "SHOWN {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+            writeln!(report, "SHOWN {}: {} {}", case.name, h.kind, h.shown()).unwrap();
         }
     }
     for step in &case.steps {
@@ -1302,7 +1289,7 @@ fn run_case(
     no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
     for h in &held {
-        writeln!(report, "HELD {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+        writeln!(report, "HELD {}: {} {}", case.name, h.kind, h.shown()).unwrap();
     }
     for (label, notes) in [("MISSING", &outcome.missing), ("EXTRA", &outcome.extra)] {
         for note in notes {

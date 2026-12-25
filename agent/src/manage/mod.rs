@@ -10,7 +10,7 @@
 //! `backfill`, because every prompt costs a model call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
 //! after a failed or refused prompt for the pause that follows (`Timing`).
 //!
-//! A group of prompts that are all short (see [`Timing::short`]), such as "yes" or "do it", is not
+//! A group of prompts that are all short (see [`is_short`]), such as "yes" or "do it", is not
 //! sent: it holds nothing for the profile. The journal marks its prompts, and `status` counts them
 //! as `short`. Like any turn, they go in the context of the next prompt of their session while
 //! they are among its last turns.
@@ -40,6 +40,7 @@
 //! marks every live prompt stored so far as refused, so none of them goes out later.
 
 mod call;
+mod cost;
 mod gate;
 mod input;
 mod journal;
@@ -63,9 +64,10 @@ use crate::ipc::{create_private_dir, error_response};
 use crate::model::Target;
 use crate::records::{FileSink, Sink, fnv};
 use crate::settings::{Harness, Settings, Update};
-use crate::spend::Spend;
+use crate::spend::{Spend, Used};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
+use cost::{Average, used_json};
 use gate::Gate;
 use input::{MESSAGE_LIMIT, input};
 use journal::{Journal, days_ago, first_start};
@@ -73,6 +75,9 @@ use journal::{Journal, days_ago, first_start};
 pub const CONTEXT_TURNS: usize = 10;
 /// Days of history `backfill` looks at when none is given.
 const DEFAULT_DAYS: u32 = 30;
+/// How long `status` keeps the count of the prompts that wait, which it reads from every record
+/// file: the Settings window asks every few seconds.
+const WAITING_FRESH: Duration = Duration::from_secs(30);
 /// Calls on one prompt before it is given up for now.
 const ATTEMPTS: usize = 3;
 /// Calls on one message of a request the person waits for: the second is for a call whose model
@@ -122,8 +127,19 @@ pub struct Timing {
     /// [`SETTLE_ROUNDS`] times this.
     pub settle: Duration,
     /// The longest text, in characters without the spaces around it, of a prompt that is not
-    /// sent when every prompt of its group is as short.
+    /// sent when every prompt of its group is as short, if it is also at most [`SHORT_WORDS`] words.
     pub short: usize,
+}
+
+/// The most words of a short prompt. "yes", "do it" and "go ahead" say nothing about the person;
+/// "I have a dog" is one of the facts the profile is for, and has more words than that.
+const SHORT_WORDS: usize = 2;
+
+/// Whether a prompt is too short to hold anything for the profile: at most `limit` characters
+/// without the spaces around it, and at most [`SHORT_WORDS`] words.
+fn is_short(text: &str, limit: usize) -> bool {
+    let text = text.trim();
+    text.chars().count() <= limit && text.split_whitespace().count() <= SHORT_WORDS
 }
 
 /// How many [`Timing::settle`] pauses a burst of live prompts waits at most, so prompts that never
@@ -249,6 +265,8 @@ struct BackfillCounts {
     sent: u64,
     stored: u64,
     failed: u64,
+    /// What the planner's calls for this run used, failed prompts included.
+    used: Used,
     error: Option<String>,
 }
 
@@ -285,6 +303,11 @@ struct Inner {
     /// Whose turn it is at the route: the queue's, or a request of the person's.
     gate: Gate,
     counts: Mutex<Counts>,
+    /// What the backfills that ran here used for each prompt, for the estimate of the next.
+    average: Mutex<Average>,
+    /// How many history prompts a default backfill would send, and when that was counted: `status`
+    /// is polled every few seconds and counting reads and parses every record file.
+    waiting: Mutex<Option<(Instant, usize)>>,
     /// Held while the agent reads or changes the person's settings in the host, so an erasure
     /// and a switch-on never overlap.
     person: Mutex<()>,
@@ -498,6 +521,8 @@ impl Manager {
                 link,
                 timing,
                 journal: Arc::new(Mutex::new(Journal::open(data_dir)?)),
+                average: Mutex::new(Average::load(data_dir)),
+                waiting: Mutex::new(None),
                 queue: Mutex::new(Queue::default()),
                 wake: Condvar::new(),
                 gate: Gate::default(),
@@ -1351,24 +1376,28 @@ impl Inner {
             || Target::from_settings(&self.settings.model()).is_some()
     }
 
-    fn backfill(&self, request: &BackfillRequest) -> Result<Value, String> {
-        let since = days_ago(request.days).map_err(|e| e.to_string())?;
+    /// The prompts of the last `days` days that a backfill would send.
+    fn candidates(&self, days: u32) -> Result<Vec<Prompt>, String> {
+        let since = days_ago(days).map_err(|e| e.to_string())?;
         // The files are read before the journal is locked: the readers and `status` use it.
         let all = self
             .prompts()
             .map_err(|e| format!("cannot read the records: {e}"))?;
         let first_start = self.since();
-        let candidates: Vec<Prompt> = {
-            let journal = lock(&self.journal);
-            all.into_iter()
-                .filter(|p| {
-                    self.settings.collects(&p.tool)
-                        && compare_times(&p.time, &since).is_ge()
-                        && compare_times(&p.time, &first_start).is_lt()
-                        && !journal.is_done(p.key())
-                })
-                .collect()
-        };
+        let journal = lock(&self.journal);
+        Ok(all
+            .into_iter()
+            .filter(|p| {
+                self.settings.collects(&p.tool)
+                    && compare_times(&p.time, &since).is_ge()
+                    && compare_times(&p.time, &first_start).is_lt()
+                    && !journal.is_done(p.key())
+            })
+            .collect())
+    }
+
+    fn backfill(&self, request: &BackfillRequest) -> Result<Value, String> {
+        let candidates = self.candidates(request.days)?;
         let mut per_tool: BTreeMap<&str, usize> =
             self.tools.iter().map(|tool| (*tool, 0)).collect();
         for p in &candidates {
@@ -1385,6 +1414,7 @@ impl Inner {
                 "prompts": per_tool,
                 "total": total,
                 "would_send": chosen,
+                "estimate": lock(&self.average).estimate(chosen as u64),
             }));
         }
         if self.link.get().is_none() {
@@ -1407,6 +1437,7 @@ impl Inner {
             total: chosen as u64,
             ..BackfillCounts::default()
         };
+        self.forget_waiting();
         self.wake.notify_all();
         Ok(json!({
             "started": chosen > 0,
@@ -1423,6 +1454,13 @@ impl Inner {
                 queue.live.len(),
                 queue.backfill.as_ref().map_or(0, VecDeque::len),
             )
+        };
+        // Read before any lock of `counts` is taken, as `backfill` does, and only when no run
+        // goes: a run's estimate is for what is left.
+        let would_send = if backfill_left > 0 {
+            None
+        } else {
+            self.waiting_prompts()
         };
         let (sent, refused, short) = {
             let journal = lock(&self.journal);
@@ -1441,7 +1479,18 @@ impl Inner {
             "stored": b.stored,
             "failed": b.failed,
             "left": backfill_left,
+            "used": used_json(b.used),
         });
+        // While a run goes the estimate is for what is left; otherwise it is for the history
+        // prompts that wait, the ones a `backfill` without arguments would send.
+        let ahead = if backfill_left > 0 {
+            Some(backfill_left)
+        } else {
+            would_send.filter(|waiting| *waiting > 0)
+        };
+        if let Some(prompts) = ahead {
+            backfill["estimate"] = lock(&self.average).estimate(prompts as u64);
+        }
         if let Some(error) = &b.error {
             backfill["error"] = error.clone().into();
         }
@@ -1604,7 +1653,15 @@ impl Inner {
                 self.wait_for_work();
                 continue;
             }
-            match self.send(&connection, &group) {
+            let before = self.planner_used();
+            let result = self.send(&connection, &group);
+            if source == Source::Backfill {
+                // Before the run is settled, so a `done` in `status` has the last call in it.
+                let used = self.planner_used().since(before);
+                let mut counts = lock(&self.counts);
+                counts.backfill.used = counts.backfill.used.plus(used);
+            }
+            match result {
                 Ok((done, sent)) => {
                     strikes.remove(&key);
                     failed_in_a_row = 0;
@@ -1672,10 +1729,48 @@ impl Inner {
         }
     }
 
+    /// How many history prompts a default backfill would send, counted again when the last count
+    /// is older than [`WAITING_FRESH`] or a backfill has started, stopped or finished since.
+    fn waiting_prompts(&self) -> Option<usize> {
+        let mut waiting = lock(&self.waiting);
+        if let Some((counted, n)) = *waiting
+            && counted.elapsed() < WAITING_FRESH
+        {
+            return Some(n);
+        }
+        let n = self.candidates(DEFAULT_DAYS).ok()?.len();
+        *waiting = Some((Instant::now(), n));
+        Some(n)
+    }
+
+    /// Drops the last count of the waiting prompts: a backfill changed what waits.
+    fn forget_waiting(&self) {
+        *lock(&self.waiting) = None;
+    }
+
+    /// What the planner's calls used so far; nothing without a record of the spend.
+    fn planner_used(&self) -> Used {
+        self.spend.get().map(Spend::planner).unwrap_or_default()
+    }
+
+    /// Keeps what a finished or stopped run used per prompt tried (sent or failed: both spend), for
+    /// the estimate of the next one.
+    fn learn_from(&self, backfill: &BackfillCounts) {
+        lock(&self.average).record(
+            &self.data_dir,
+            backfill.sent + backfill.failed,
+            backfill.used,
+        );
+    }
+
     fn stop_backfill(&self, reason: &str) {
         lock(&self.queue).backfill = None;
         let mut counts = lock(&self.counts);
+        if counts.backfill.state == "running" {
+            self.learn_from(&counts.backfill);
+        }
         counts.backfill.state = "stopped";
+        self.forget_waiting();
         counts.backfill.error = Some(reason.to_owned());
     }
 
@@ -1720,7 +1815,9 @@ impl Inner {
             .as_ref()
             .is_none_or(VecDeque::is_empty);
         if finished && counts.backfill.state == "running" {
+            self.learn_from(&counts.backfill);
             counts.backfill.state = "done";
+            self.forget_waiting();
         }
     }
 
@@ -1756,10 +1853,7 @@ impl Inner {
         let Some(first) = fresh.first() else {
             return Ok((Done::Skipped, 0));
         };
-        if fresh
-            .iter()
-            .all(|p| p.text.trim().chars().count() <= self.timing.short)
-        {
+        if fresh.iter().all(|p| is_short(&p.text, self.timing.short)) {
             let mut journal = lock(&self.journal);
             for prompt in &fresh {
                 journal
@@ -2006,6 +2100,17 @@ impl Inner {
 #[allow(clippy::unwrap_used)] // a failed `unwrap` in a test is a failed test
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_prompt_is_a_few_characters_in_at_most_two_words() {
+        for text in ["yes", " do it ", "go ahead", "continue", "looks good"] {
+            assert!(is_short(text, 20), "{text}");
+        }
+        for text in ["I have a dog", "I live in Berlin", "I am vegan"] {
+            assert!(!is_short(text, 20), "{text}");
+        }
+        assert!(!is_short("implementation", 10));
+    }
 
     fn manager(name: &str) -> Manager {
         let dir = std::env::temp_dir().join(format!("cb-manage-{name}-{}", std::process::id()));

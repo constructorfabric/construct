@@ -320,8 +320,13 @@ impl Live {
             .env("HOME", root.join("home"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("TMPDIR", root.join("run"))
+            // The agent that runs the check may be a worker of the encrypted volume, and a
+            // worker's variables point at the person's runtime folder and at its own socket.
+            .env_remove("CONSTRUCT_RUNTIME")
+            .env_remove("CONSTRUCT_WORKER_SOCKET")
             .env_remove("CODEX_HOME")
             .stdout(Stdio::null())
             .stderr(log)
@@ -487,6 +492,59 @@ pub fn links_text(root: &Path, fact_id: &str) -> String {
     read().unwrap_or_default()
 }
 
+/// The owner of a fact as the judge reads it: the name of the fact that owns it, and its summary
+/// when it has one. Empty when the fact has no owner, or the owner is not in the profile.
+fn owner_text(profile: &Value, owner_id: &str) -> String {
+    for category in profile["categories"].as_array().into_iter().flatten() {
+        for fact in category["facts"].as_array().into_iter().flatten() {
+            if fact["fact_id"].as_str() != Some(owner_id) {
+                continue;
+            }
+            let value = &fact["value"];
+            let parts: Vec<&str> = ["name", "summary"]
+                .iter()
+                .filter_map(|field| value[*field].as_str())
+                .collect();
+            return if parts.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "belongs to {} {}",
+                    fact["property"].as_str().unwrap_or("fact"),
+                    parts.join(": ")
+                )
+            };
+        }
+    }
+    String::new()
+}
+
+/// The facts of a profile as the judge holds them: kind, value, and the whole fact as text with
+/// its links (`links_of` reads them by fact id) and the activity or fact that owns it.
+#[must_use]
+pub fn held_of_profile(profile: &Value, links_of: impl Fn(&str) -> String) -> Vec<Held> {
+    let mut held = Vec::new();
+    for category in profile["categories"].as_array().into_iter().flatten() {
+        for fact in category["facts"].as_array().into_iter().flatten() {
+            let value = &fact["value"];
+            let links = links_of(fact["fact_id"].as_str().unwrap_or_default());
+            let owner = fact["owner"]
+                .as_str()
+                .map(|id| owner_text(profile, id))
+                .unwrap_or_default();
+            held.push(Held {
+                kind: fact["property"].as_str().unwrap_or_default().to_owned(),
+                value: value["name"]
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+                text: format!("{value} {links} {owner}").trim_end().to_owned(),
+                owner,
+            });
+        }
+    }
+    held
+}
+
 /// Adds the facts of a starting profile to the memory of the scratch agent whose files are
 /// under `root`, in order; a link of a fact points to one added before it, and a fact with an
 /// `owner` goes under the earlier fact of that name.
@@ -632,22 +690,9 @@ impl Session for Live {
             }
             let profile: Value =
                 serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
-            let mut held = Vec::new();
-            for category in profile["categories"].as_array().into_iter().flatten() {
-                for fact in category["facts"].as_array().into_iter().flatten() {
-                    let value = &fact["value"];
-                    let links =
-                        links_text(&self.root, fact["fact_id"].as_str().unwrap_or_default());
-                    held.push(Held {
-                        kind: fact["property"].as_str().unwrap_or_default().to_owned(),
-                        value: value["name"]
-                            .as_str()
-                            .map_or_else(|| value.to_string(), str::to_owned),
-                        text: format!("{value} {links}").trim_end().to_owned(),
-                    });
-                }
-            }
-            Some(held)
+            Some(held_of_profile(&profile, |fact_id| {
+                links_text(&self.root, fact_id)
+            }))
         };
         read().ok_or_else(|| "the memory of the scratch agent could not be read".into())
     }
@@ -801,6 +846,38 @@ mod tests {
         assert_eq!(linked["owner"], "owner-id");
         assert_eq!(linked["links"][0]["to"], "t");
         assert!(fact_body(&facts[0], &[], None).get("owner").is_none());
+    }
+
+    #[test]
+    fn the_held_view_of_an_owned_fact_shows_its_owner() {
+        let profile = json!({ "categories": [
+            { "entity_kind": "activity", "facts": [
+                { "fact_id": "a1", "property": "activity", "owner": null,
+                  "value": { "name": "Plan", "summary": "Biology course" } } ] },
+            { "entity_kind": "commitment", "facts": [
+                { "fact_id": "c1", "property": "commitment", "owner": "a1",
+                  "value": { "text": "hand in the essay" } },
+                { "fact_id": "c2", "property": "commitment", "owner": "gone",
+                  "value": { "text": "call" } } ] } ] });
+        let held = held_of_profile(&profile, |id| {
+            if id == "c1" {
+                "it follows X".into()
+            } else {
+                String::new()
+            }
+        });
+        let owned = held.iter().find(|h| h.kind == "commitment").unwrap();
+        assert!(owned.text.contains("hand in the essay"), "{}", owned.text);
+        assert!(owned.text.contains("it follows X"), "{}", owned.text);
+        assert!(
+            owned
+                .text
+                .ends_with("belongs to activity Plan: Biology course"),
+            "{}",
+            owned.text
+        );
+        assert!(!held[0].text.contains("belongs to"));
+        assert!(!held[2].text.contains("belongs to"));
     }
 
     #[test]

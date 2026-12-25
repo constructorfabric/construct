@@ -27,6 +27,20 @@ pub struct Held {
     pub value: String,
     /// The whole value of the fact as text: the details and the links the memory keeps.
     pub text: String,
+    /// The fact that owns this one (its name and summary), empty when it has no owner.
+    pub owner: String,
+}
+
+impl Held {
+    /// The value for a report line: the owner follows it when the fact has one.
+    #[must_use]
+    pub fn shown(&self) -> String {
+        if self.owner.is_empty() {
+            format!("{:?}", self.value)
+        } else {
+            format!("{:?} ({})", self.value, self.owner)
+        }
+    }
 }
 
 /// What a case says about one entity.
@@ -141,7 +155,7 @@ pub fn judge(model: &mut dyn Model, held: &[Held], wanted: &[Wanted]) -> Outcome
             wanted_of.retain(|w| !paired.contains(w));
         }
         for (h, w, reason) in pairs {
-            let what = format!("{kind} {:?} ~ {:?}", h.value, w.value);
+            let what = format!("{kind} {} ~ {:?}", h.shown(), w.value);
             if w.forbidden {
                 out.forbidden_hits += 1;
                 out.extra.push(Note {
@@ -169,7 +183,7 @@ pub fn judge(model: &mut dyn Model, held: &[Held], wanted: &[Wanted]) -> Outcome
         }
         for h in held_of {
             out.extra.push(Note {
-                what: format!("{kind} {:?}", h.value),
+                what: format!("{kind} {}", h.shown()),
                 reason: "no expected entity explains it".into(),
             });
         }
@@ -335,6 +349,7 @@ mod tests {
             kind: kind.into(),
             value: value.into(),
             text: format!("{{\"name\":\"{value}\"}}"),
+            owner: String::new(),
         }
     }
 
@@ -446,6 +461,7 @@ mod tests {
         };
         let memory = Held {
             text: r#"{"name":"Atlas","summary":"Moves invoices by March"}"#.into(),
+            owner: String::new(),
             ..held("project", "Atlas")
         };
         let mut model = Scripted::new(&[]);
