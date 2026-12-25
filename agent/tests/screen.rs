@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 use construct_agent::erase::{OwnStore, OwnStores};
 use construct_agent::ipc::{Server, query_status, request};
 use construct_agent::screen::{
-    App, Clock, Failure, Grant, GrantState, Reading, Screen, Signals, Tab,
+    App, BrowserGrant, Clock, Failure, Grant, GrantState, Reading, Screen, Signals, Tab,
 };
 use construct_agent::settings::{Settings, Update};
 use serde_json::{Value, json};
@@ -162,7 +162,7 @@ impl FakeSignals {
             grants: Mutex::new(vec![Grant {
                 name: "accessibility",
                 state: GrantState::Granted,
-                browser: None,
+                browsers: Vec::new(),
             }]),
             hangs: Mutex::new(Vec::new()),
             last: Mutex::new(first),
@@ -514,25 +514,41 @@ fn the_erase_removes_the_records() {
 }
 
 #[test]
-fn the_row_names_the_browser_a_grant_is_about() {
+fn the_row_gives_the_state_of_each_browser_of_a_grant() {
     let rig = rig(Err(Failure::NeedsPermission));
     *rig.signals.grants.lock().unwrap() = vec![
         Grant {
             name: "automation",
-            state: GrantState::Denied,
-            browser: Some("Chrome, Safari".into()),
+            state: GrantState::Granted,
+            browsers: vec![
+                BrowserGrant {
+                    name: "Chrome",
+                    state: GrantState::Granted,
+                },
+                BrowserGrant {
+                    name: "Safari",
+                    state: GrantState::Denied,
+                },
+            ],
         },
         Grant {
             name: "other",
             state: GrantState::BrowserNotRunning,
-            browser: None,
+            browsers: Vec::new(),
         },
     ];
     rig.screen.tick();
     assert_eq!(
         rig.screen.status()["grants"],
         json!([
-            { "name": "automation", "state": "denied", "browser": "Chrome, Safari" },
+            {
+                "name": "automation",
+                "state": "granted",
+                "browsers": [
+                    { "name": "Chrome", "state": "granted" },
+                    { "name": "Safari", "state": "denied" },
+                ],
+            },
             { "name": "other", "state": "browser_not_running" },
         ])
     );
@@ -545,17 +561,17 @@ fn the_row_carries_the_grants_of_the_fake() {
         Grant {
             name: "accessibility",
             state: GrantState::Granted,
-            browser: None,
+            browsers: Vec::new(),
         },
         Grant {
             name: "screen_recording",
             state: GrantState::Denied,
-            browser: None,
+            browsers: Vec::new(),
         },
         Grant {
             name: "automation",
             state: GrantState::NotAsked,
-            browser: None,
+            browsers: Vec::new(),
         },
     ];
     // Off, the row still says what the person can grant.
@@ -810,7 +826,7 @@ fn the_grants_are_looked_at_when_off_only_now_and_then() {
     *rig.signals.grants.lock().unwrap() = vec![Grant {
         name: "accessibility",
         state: GrantState::Denied,
-        browser: None,
+        browsers: Vec::new(),
     }];
     rig.screen.tick();
     assert_eq!(rig.screen.status()["grants"][0]["state"], "granted");
@@ -1079,7 +1095,7 @@ fn the_grants_are_looked_at_again_on_the_twelfth_step_while_off() {
     *rig.signals.grants.lock().unwrap() = vec![Grant {
         name: "accessibility",
         state: GrantState::Denied,
-        browser: None,
+        browsers: Vec::new(),
     }];
     for _ in 1..12 {
         rig.screen.tick();
