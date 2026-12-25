@@ -65,23 +65,29 @@ async function top(page: Page, id: string): Promise<number> {
   return box.y;
 }
 
-/** What the model got back from its last `count` calls, in order, as its newest request has them. */
-function results(provider: Provider, count: number): string[] {
-  const messages = provider.conversations[provider.conversations.length - 1];
-  if (!Array.isArray(messages)) {
-    throw new Error('the request carried no messages');
-  }
-  return messages
-    .filter((message) => Object(message).role === 'tool')
-    .map((message) => String(Object(message).content))
-    .slice(-count);
-}
-
-/** Lets the model say `text` once its calls are done, and sends `message`. */
-async function say(page: Page, provider: Provider, message: string, text: string): Promise<void> {
+// The fake provider also receives background model requests. Capture only this turn's
+// tool results before a screenshot or another prompt can change the latest request.
+async function say(
+  page: Page,
+  provider: Provider,
+  message: string,
+  text: string,
+): Promise<string[]> {
+  const first = provider.conversations.length;
+  const count = provider.calls.length;
   provider.script = { chunks: [text], pauseMs: 0 };
   await ask(page, message);
   await expect(assistant(page).last()).toHaveText(text);
+  const requests = provider.conversations.slice(first);
+  const messages = requests
+    .reverse()
+    .find((request) => Array.isArray(request) && request.at(-1)?.role === 'tool');
+  if (!Array.isArray(messages)) throw new Error('No tool response for this turn');
+  const results = messages
+    .filter((item) => item.role === 'tool')
+    .map((item) => String(item.content));
+  expect(results).toHaveLength(count);
+  return results;
 }
 
 // One test, not five: the first start of the agent costs minutes, so the scenarios share one
@@ -132,11 +138,11 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
     },
     { name: 'render_dashboard', arguments: {} },
   ];
-  await say(page, provider, 'add a table by ticket', 'I added a table by ticket.');
+  const added = await say(page, provider, 'add a table by ticket', 'I added a table by ticket.');
   await toolRuns(page).getByRole('button').click();
   await expect(toolLines(page)).toHaveCount(2);
   await screenshotBothThemes(page, 'dashboard-chat-lines');
-  expect(results(provider, 2)[1]).toContain('By ticket');
+  expect(added[1]).toContain('By ticket');
   await openDashboard(page);
   await expect(page.locator('#table-by-ticket')).toBeVisible({ timeout: followMs });
   await page.locator('#table-by-ticket').scrollIntoViewIfNeeded();
@@ -173,9 +179,14 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
     },
     { name: 'render_dashboard', arguments: {} },
   ];
-  await say(page, provider, 'make the project table a pie', 'The page did not take that.');
+  const invalid = await say(
+    page,
+    provider,
+    'make the project table a pie',
+    'The page did not take that.',
+  );
   // The model saw the errors and the note that the page keeps the last good version.
-  expect(results(provider, 2)[1]).toContain('last good');
+  expect(invalid[1]).toContain('last good');
   await openDashboard(page);
   await expect(page.locator('#dashboard-problem')).toBeVisible({ timeout: followMs });
   // The page is still the last good dashboard: the table and the bars at the top are there.
@@ -193,9 +204,9 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
     },
     { name: 'render_dashboard', arguments: {} },
   ];
-  await say(page, provider, 'fix it', 'I fixed the file.');
-  expect(results(provider, 3)[0]).toContain('last good');
-  expect(results(provider, 3)[2]).not.toContain('last good');
+  const fixed = await say(page, provider, 'fix it', 'I fixed the file.');
+  expect(fixed[0]).toContain('last good');
+  expect(fixed[2]).not.toContain('last good');
   await openDashboard(page);
   await expect(page.locator('#dashboard-problem')).toHaveCount(0, { timeout: followMs });
   await expect(page.locator('#table-by-project')).toBeVisible();
@@ -205,8 +216,13 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
   // the chat, so the page is read after it.
   await openChat(page);
   provider.calls = [{ name: 'render_dashboard', arguments: {} }];
-  await say(page, provider, 'Where did my time go this week?', 'Here is where it went.');
-  const total = /Total: (.+?) \(/.exec(results(provider, 1)[0] ?? '')?.[1];
+  const rendered = await say(
+    page,
+    provider,
+    'Where did my time go this week?',
+    'Here is where it went.',
+  );
+  const total = /Total: (.+?) \(/.exec(rendered[0] ?? '')?.[1];
   expect(total).toBeDefined();
   await openDashboard(page);
   await expect(page.locator('#value-total')).toHaveText(total ?? '', { timeout: followMs });

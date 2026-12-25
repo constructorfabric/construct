@@ -4,7 +4,7 @@ import { useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { withCollectionReply } from '../agent-settings';
-import type { SettingsResult } from '../agent-settings';
+import { useSettings } from './queries/settings';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { CollectionSettingsForm } from './CollectionSettingsForm';
@@ -18,7 +18,7 @@ import { Section } from './components/Section';
 import { PrivacySection } from './PrivacySection';
 import { ActiveVault } from './VaultSettings';
 import { YourDataSection } from './YourDataSection';
-import type { Chat } from './useChat';
+import type { ChatNavigation } from './ChatProvider';
 import { useDashboardSetup } from './useDashboardSetup';
 import type { Erasing } from './useErasing';
 
@@ -40,14 +40,14 @@ export function SettingsPage({
   onOpenDashboard,
   onPairingClosed,
 }: {
-  readonly chat: Chat;
+  readonly chat: ChatNavigation;
   readonly erasing: Erasing;
   /** The agent's latest status, which the app polls; the permissions are read from it. */
   readonly status: AgentStatus | null;
   readonly onOpenDashboard: () => void;
   readonly onPairingClosed: (failed: boolean) => void;
 }): ReactNode {
-  const [loaded, setLoaded] = useState<SettingsResult | null>(null);
+  const { loaded, setLoaded } = useSettings();
   const [pairing, setPairing] = useState(false);
   const vault = useContext(ActiveVault);
   const available = tabs.filter((name) => name !== 'privacy' || vault !== null);
@@ -72,30 +72,6 @@ export function SettingsPage({
 
   // Each visit looks at the gear: an erasure may be running that the app has not seen.
   useEffect(look, [look]);
-
-  // The menu bar icon pauses and resumes collection: the settings are read again after it does.
-  const [trayChanges, setTrayChanges] = useState(0);
-  useEffect(
-    () =>
-      window.constructAgent.onCollectionChanged(() => {
-        setTrayChanges((count) => count + 1);
-      }),
-    [],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.getSettings().then((result) => {
-      if (!cancelled) {
-        // A read that fails after the first one leaves the page as it was.
-        setLoaded((current) => (current === null || result.ok ? result : current));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // An erasure switches collection off: the settings are read again after each answer of the agent.
-  }, [erasing.answers, trayChanges]);
 
   const panels: Partial<Record<SettingsTab, ReactNode>> =
     loaded?.ok === true

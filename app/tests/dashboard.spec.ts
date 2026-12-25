@@ -919,7 +919,12 @@ async function sizeWindow(
     const win = BrowserWindow.getAllWindows()[0];
     const display = screen.getPrimaryDisplay().bounds;
     const target = width === 0 ? display : { x: 0, y: 0, width, height };
-    win?.setContentBounds(target);
+    if (width === 0 && process.platform === 'darwin') {
+      // macOS clamps a normal window to the space between the menu bar and Dock.
+      win?.setSimpleFullScreen(true);
+    } else {
+      win?.setContentBounds(target);
+    }
     return { width: target.width, height: target.height };
   }, size);
   await expect

@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import {
   Accordion,
   AccordionContent,
@@ -173,6 +174,7 @@ export function CollectionSettingsForm({
     readonly resumeRefused: string | null;
   }) => void;
 }): ReactNode {
+  const commands = useCommands();
   const [error, setError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [opened, setOpened] = useState<readonly string[]>([]);
@@ -187,10 +189,10 @@ export function CollectionSettingsForm({
     }
   };
   const save = async (input: CollectionInput): Promise<void> => {
-    settle(await window.constructAgent.saveCollection(input));
+    settle(await commands.saveCollection(input));
   };
   const saveReads = async (input: ReadsInput): Promise<void> => {
-    settle(await window.constructAgent.saveReads(input));
+    settle(await commands.saveReads(input));
   };
 
   const [query, setQuery] = useState('');

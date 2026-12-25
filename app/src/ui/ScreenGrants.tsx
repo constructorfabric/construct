@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import { Badge, Button, Text } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -20,6 +21,7 @@ function GrantRow({
   readonly grant: Grant;
   readonly onFailed: (failed: boolean) => void;
 }): ReactNode {
+  const commands = useCommands();
   const name = t(`ScreenGrants.Name.${grant.name}`);
   return (
     <li className={styles.grant} id={`screen-grant-${grant.name}`} data-state={grant.state}>
@@ -43,7 +45,7 @@ function GrantRow({
         size="sm"
         aria-label={t('ScreenGrants.OpenFor', { name })}
         onClick={() => {
-          window.constructAgent.openPane(grant.name).then(
+          commands.openPane(grant.name).then(
             (opened) => {
               onFailed(!opened);
             },

@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import {
   Alert,
   Button,
@@ -30,10 +31,6 @@ export function clockText(time: string): string {
   return format(at, 'yyyy-MM-dd HH:mm');
 }
 
-const openOutside = (address: string): void => {
-  void window.constructAgent.openLink(address);
-};
-
 /**
  * The sessions behind one row of a table or one bar of a chart, a page at a time; for the time on
  * screen (`screen`), the blocks of time behind it, which hold no title and no address.
@@ -43,7 +40,7 @@ export function SessionsDialog({
   label,
   screen,
   onClose,
-  onOpenLink = openOutside,
+  onOpenLink,
 }: {
   readonly source: SessionsSource;
   /** What the title names, when the group's own key is not fit to read. */
@@ -53,6 +50,7 @@ export function SessionsDialog({
   /** Opens the address of a ticket; the system browser unless the page says where. */
   readonly onOpenLink?: (address: string) => void;
 }): ReactNode {
+  const commands = useCommands();
   const list = useSessions(source);
   return (
     <Dialog
@@ -150,7 +148,7 @@ export function SessionsDialog({
                         className={styles.ticketLink}
                         aria-label={t('TimeTracker.Ticket.OpenInTracker', { name: row.ticket })}
                         onClick={() => {
-                          onOpenLink(row.ticketUrl);
+                          void (onOpenLink ?? commands.openLink)(row.ticketUrl);
                         }}
                       >
                         {row.ticket}

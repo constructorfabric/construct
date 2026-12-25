@@ -4,6 +4,8 @@ import '@gears-frontx/ui-kit/utilities.css';
 // Not `react-resizable/css/styles.css`: its handle is a `data:` image, which the policy refuses.
 import 'react-grid-layout/css/styles.css';
 import { CSPProvider } from '@base-ui/react/csp-provider';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createRendererClient } from './ui/queries/client';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FEEDBACK_HASH } from './feedback-protocol';
@@ -20,7 +22,9 @@ if (root === null) {
 createRoot(root).render(
   <StrictMode>
     <CSPProvider disableStyleElements>
-      {window.location.hash === `#${FEEDBACK_HASH}` ? <FeedbackWindow /> : <VaultGate />}
+      <QueryClientProvider client={createRendererClient()}>
+        {window.location.hash === `#${FEEDBACK_HASH}` ? <FeedbackWindow /> : <VaultGate />}
+      </QueryClientProvider>
     </CSPProvider>
   </StrictMode>,
 );

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { SetupStatus } from '../dashboard-setup-protocol';
+import { reads } from './queries/bridge';
 
 /** How often an open Memory page asks whether a setup has left it whole. */
 const pollMs = 5000;
@@ -9,26 +10,18 @@ const pollMs = 5000;
  * An agent that does not answer says nothing new: what is shown stays.
  */
 export function useSetupMemory(starting: boolean): SetupStatus['memory'] {
-  const [memory, setMemory] = useState<SetupStatus['memory']>(undefined);
-  useEffect(() => {
-    if (starting) {
-      return undefined;
-    }
-    let cancelled = false;
-    const look = async (): Promise<void> => {
-      const result = await window.constructAgent.getDashboardSetup().catch(() => null);
-      if (!cancelled && result?.ok === true) {
-        setMemory(result.status.memory);
-      }
-    };
-    void look();
-    const timer = setInterval(() => {
-      void look();
-    }, pollMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [starting]);
-  return memory;
+  const { data } = useQuery({
+    queryKey: ['memory', 'setup'],
+    enabled: !starting,
+    gcTime: 0,
+    refetchInterval: pollMs,
+    refetchOnWindowFocus: true,
+    queryFn: async () => {
+      const result = await reads().getDashboardSetup();
+      if (!result.ok) throw new Error(result.error);
+      // A query must not answer `undefined`.
+      return result.status.memory ?? null;
+    },
+  });
+  return data ?? undefined;
 }

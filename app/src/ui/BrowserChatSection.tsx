@@ -1,5 +1,9 @@
+import { reads } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentClient } from './queries/client';
+import { useCommands } from './queries/commands';
 import { Alert } from '@gears-frontx/ui-kit';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
@@ -16,37 +20,28 @@ export const browserChatAvailable = (): boolean => !navigator.platform.includes(
  * not find it, the section says the chat has no Browser access until Node is installed.
  */
 export function BrowserChatSection(): ReactNode {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const commands = useCommands();
+  const client = useQueryClient();
   const [changed, setChanged] = useState(false);
-  // `null` until the app has looked for `npx`.
-  const [npx, setNpx] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.getBrowserChat().then((saved) => {
-      if (!cancelled) {
-        setEnabled(saved);
-      }
-    });
-    void window.constructAgent.hasNpx().then((found) => {
-      if (!cancelled) {
-        setNpx(found);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // The switch shows what the app kept: one that could not be saved goes back, and changes nothing.
-  const change = (next: boolean): void => {
-    setEnabled(next);
-    void window.constructAgent.setBrowserChat(next).then((saved) => {
-      setEnabled(saved);
+  const [saving, setSaving] = useState(false);
+  const key = ['browserChat', 'enabled'];
+  const { data: enabled = null } = useQuery({
+    queryKey: key,
+    queryFn: () => reads().getBrowserChat(),
+  });
+  const { data: npx } = useQuery({
+    queryKey: ['browserChat', 'npx'],
+    queryFn: () => reads().hasNpx(),
+  });
+  const change = (next: boolean) => {
+    setSaving(true);
+    void commands.setBrowserChat(next).then((saved) => {
+      if (!currentClient(client)) return;
+      client.setQueryData(key, saved);
       setChanged((was) => was || saved === next);
+      setSaving(false);
     });
   };
-
   return (
     <Section
       titleId="browser-chat-title"
@@ -69,7 +64,7 @@ export function BrowserChatSection(): ReactNode {
         label={t('BrowserChat.Switch')}
         description={t('BrowserChat.SwitchHint')}
         checked={enabled ?? true}
-        disabled={enabled === null}
+        disabled={saving || enabled === null}
         onChange={change}
       />
     </Section>

@@ -133,6 +133,9 @@ test('Back, Forward and Reload move the page, and Close gives the chat back its 
   provider.script = { chunks: [`[home](${site.url}/)`], pauseMs: 0 };
   await configure(page, { address: provider.url });
   await ask(page, 'where');
+  // Compare the same composer layout. The Stop button takes space while an answer streams.
+  await expect(assistant(page).getByRole('link', { name: 'home' })).toBeVisible();
+  await expect(page.locator('#chat-stop-button')).toBeHidden();
   const before = await chatWidth(page)();
   await assistant(page).getByRole('link', { name: 'home' }).click();
   await inPage(app, site.url, "document.getElementById('blank').click()");

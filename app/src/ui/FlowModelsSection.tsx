@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import {
   Accordion,
   AccordionContent,
@@ -56,6 +57,7 @@ export function FlowModelsSection({
   readonly onFlowModels: (flowModels: readonly FlowModel[]) => void;
   readonly onSpendCap: (dollars: number) => void;
 }): ReactNode {
+  const commands = useCommands();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typedCap, setTypedCap] = useState(capText(spendCap));
@@ -71,7 +73,7 @@ export function FlowModelsSection({
       return;
     }
     setSaving(true);
-    const result = await window.constructAgent.saveFlowModel({ flow, model });
+    const result = await commands.saveFlowModel({ flow, model });
     setSaving(false);
     if (result.ok) {
       setError(null);
@@ -93,7 +95,7 @@ export function FlowModelsSection({
       return;
     }
     setSaving(true);
-    const result = await window.constructAgent.saveSpendCap(dollars);
+    const result = await commands.saveSpendCap(dollars);
     setSaving(false);
     if (result.ok) {
       setError(null);
