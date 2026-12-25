@@ -194,3 +194,23 @@ fn a_panic_is_told_by_its_place_alone() {
         );
     }
 }
+
+#[test]
+fn a_pass_says_why_it_kept_nothing_of_what_was_found() {
+    let line = |too_old, not_theirs| {
+        Event::Suggestions(crate::suggest::Outcome {
+            asked: 1,
+            too_old,
+            not_theirs,
+            ..Default::default()
+        })
+        .line()
+    };
+    assert!(line(1, 0).ends_with(", 1 of an earlier day left out"));
+    assert!(line(0, 2).ends_with(", 2 not for the person left out"));
+    assert!(
+        line(1, 2).ends_with(", 1 of an earlier day left out, 2 not for the person left out"),
+        "{}",
+        line(1, 2)
+    );
+}

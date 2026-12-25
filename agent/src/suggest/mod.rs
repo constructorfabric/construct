@@ -16,7 +16,8 @@
 //! with a line of what it does; Dismiss is always one of them.
 //!
 //! A request is for the person only when it asks them: the answerer is told the person's names
-//! (their own node in the profile, and the computer's user) and says whom each request asks. The
+//! (their own node in the profile, and the computer's user, by the full name of the account on a
+//! Mac and by the login) and says whom each request asks. The
 //! host keeps a request that asks the person (by name, a mention, a direct message or an
 //! assignment) and drops one that asks someone else or no one by name ("we need to do X"). An
 //! idea is kept only when it is the person's own.
@@ -188,6 +189,10 @@ pub struct Outcome {
     pub unavailable: bool,
     /// Suggestions found and not kept: the file is full or could not be written.
     pub dropped: usize,
+    /// Suggestions the answerer found and dated before the person's day: not kept.
+    pub too_old: usize,
+    /// Requests that ask someone else, or no one by name, and ideas of someone else: not kept.
+    pub not_theirs: usize,
     /// Window reads that left the queue because a newer read of the same place came.
     pub superseded: usize,
     /// Fields of the answer that had a wrong type (a record number that is no number, say) and
@@ -196,6 +201,13 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// Whether the pass did something the log tells: a pass that found nothing is not told.
+    fn is_told(&self) -> bool {
+        self.added + self.known + self.closed + self.released + self.dropped > 0
+            || self.too_old + self.not_theirs + self.unreadable > 0
+            || self.unavailable
+    }
+
     /// Adds what another call of the same pass did.
     fn add(&mut self, other: Self) {
         self.asked += other.asked;
@@ -210,6 +222,8 @@ impl Outcome {
         self.given_up += other.given_up;
         self.unavailable |= other.unavailable;
         self.dropped += other.dropped;
+        self.too_old += other.too_old;
+        self.not_theirs += other.not_theirs;
         self.superseded += other.superseded;
         self.bad_fields += other.bad_fields;
     }
@@ -312,6 +326,8 @@ struct Totals {
     given_up: usize,
     unavailable: usize,
     dropped: usize,
+    too_old: usize,
+    not_theirs: usize,
     superseded: usize,
     bad_fields: usize,
 }
@@ -330,6 +346,8 @@ fn outcome_json(o: &Outcome) -> Value {
         "given_up": o.given_up,
         "missing": usize::from(o.unavailable),
         "dropped": o.dropped,
+        "too_old": o.too_old,
+        "not_theirs": o.not_theirs,
         "superseded": o.superseded,
         "bad_fields": o.bad_fields,
     })
@@ -793,6 +811,8 @@ impl Suggester {
         t.given_up += outcome.given_up;
         t.unavailable += usize::from(outcome.unavailable);
         t.dropped += outcome.dropped;
+        t.too_old += outcome.too_old;
+        t.not_theirs += outcome.not_theirs;
         t.superseded += outcome.superseded;
         t.bad_fields += outcome.bad_fields;
     }
@@ -805,7 +825,8 @@ impl Suggester {
     /// records that wait for the next pass because the answers about them could not be read, and
     /// `given_up` the records left out because they could not be read in two passes. `held` is
     /// the requests the pass kept back and did not show, `released` the held ones it showed
-    /// because the person moved on, and `closed_held` the held ones it closed unseen (a part of
+    /// because the person moved on, `too_old` and `not_theirs` what it left out because it was
+    /// dated before the person's day or was for someone else, and `closed_held` the held ones it closed unseen (a part of
     /// `closed`); `held_now` is how many are held when the pass ended, and the status itself has
     /// `held_now` for this moment. No record text is in it.
     #[must_use]
@@ -836,6 +857,8 @@ impl Suggester {
                 "given_up": t.given_up,
                 "missing": t.unavailable,
                 "dropped": t.dropped,
+                "too_old": t.too_old,
+                "not_theirs": t.not_theirs,
                 "superseded": t.superseded,
                 "bad_fields": t.bad_fields,
             },
@@ -948,17 +971,21 @@ impl Suggester {
         // A message the answerer reads as dated before the person's day is not new; one that
         // shows no date is in front of the person now.
         let today = now.date_naive();
+        let all = found.suggestions.len();
         found.suggestions.retain(|item| {
             item.date
                 .as_deref()
                 .and_then(date_of)
                 .is_none_or(|d| d >= today)
         });
+        let of_the_day = found.suggestions.len();
         // A request is the person's only when it asks them, and an idea only when it is their
         // own. What is dropped here does not count against the most an answer may add.
         found
             .suggestions
             .retain(|item| is_the_persons(item, &names));
+        outcome.too_old = all - of_the_day;
+        outcome.not_theirs = of_the_day - found.suggestions.len();
         let Some(batch) = lock(&inner.queue).finish(batch) else {
             return outcome;
         };
@@ -1332,10 +1359,7 @@ impl Suggester {
                 continue;
             }
             let o = self.pass().await;
-            if o.added + o.known + o.closed + o.released + o.dropped > 0
-                || o.unreadable > 0
-                || o.unavailable
-            {
+            if o.is_told() {
                 crate::diagnostics::Event::Suggestions(o).emit();
             }
         }
@@ -3383,5 +3407,28 @@ mod tests {
         );
         assert_eq!(place_of(&read("Notes", "", None, false)), "Notes");
         assert_eq!(place_of(&read("", "", None, false)), "a window");
+    }
+
+    #[test]
+    fn a_pass_that_only_left_something_out_is_told_and_a_quiet_one_is_not() {
+        let quiet = Outcome {
+            asked: 3,
+            ..Outcome::default()
+        };
+        assert!(!quiet.is_told());
+        assert!(
+            Outcome {
+                too_old: 1,
+                ..quiet
+            }
+            .is_told()
+        );
+        assert!(
+            Outcome {
+                not_theirs: 1,
+                ..quiet
+            }
+            .is_told()
+        );
     }
 }

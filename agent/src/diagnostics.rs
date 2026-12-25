@@ -305,7 +305,7 @@ impl Event<'_> {
 /// What became of the turns of one round of suggestions, in counts.
 fn suggestions_line(o: &crate::suggest::Outcome) -> String {
     format!(
-        "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}",
+        "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}{}{}",
         o.asked,
         o.added,
         o.held,
@@ -314,6 +314,8 @@ fn suggestions_line(o: &crate::suggest::Outcome) -> String {
         o.closed_held,
         o.released,
         o.dropped,
+        left_out(o.too_old, "of an earlier day"),
+        left_out(o.not_theirs, "not for the person"),
         if o.unreadable > 0 {
             format!(
                 ", {} answers unreadable, {} put back, {} given up",
@@ -324,6 +326,15 @@ fn suggestions_line(o: &crate::suggest::Outcome) -> String {
         },
         if o.unavailable { ", no answer" } else { "" }
     )
+}
+
+/// How many found suggestions a pass left out, and why; nothing when there are none.
+fn left_out(count: usize, why: &str) -> String {
+    if count > 0 {
+        format!(", {count} {why} left out")
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
