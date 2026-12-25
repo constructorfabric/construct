@@ -20,7 +20,7 @@ use construct_agent::chat::setup::CLAUDE_INSTRUCTION;
 use construct_agent::chat::tool::ChatTool;
 use construct_agent::claude_code::Search;
 use construct_agent::claude_setup::{ClaudeSetup, FIXES};
-use construct_agent::dashboard::ACTIVITY_FILE;
+use construct_agent::dashboard::{ACTIVITY_FILE, default_activity, default_activity_with_screen};
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::Edit;
 use construct_agent::dashboard_setup::{STATE_FILE, Step};
@@ -1743,6 +1743,72 @@ fn a_run_that_is_cancelled_while_the_facts_are_sent_leaves_the_baseline_of_the_l
     let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
     assert_eq!(page["payload"]["hidden_projects"], json!(["blog"]));
     assert_eq!(page["payload"]["project_names"]["shop"], "Shop three");
+}
+
+/// A page as a setup session wrote it once: the time spent in two cards side by side, a table by
+/// epic, and a period of its own.
+fn page_of_two_time_cards() -> Value {
+    let mut document = dashboard(&["lab"], &json!({ "shop": "PLAT" }));
+    document["title"] = json!("My work");
+    document["payload"]["period"] = json!("last_7_days");
+    document["payload"]["widgets"] = json!([
+        { "id": "time-spent", "kind": "time_spent", "group_by": "project",
+            "position": { "column": 0, "row": 0, "width": 6, "height": 6 } },
+        { "id": "time-by-activity", "kind": "time_spent", "group_by": "activity",
+            "position": { "column": 6, "row": 0, "width": 6, "height": 6 } },
+        { "id": "by-epic", "kind": "table", "group_by": "epic",
+            "position": { "column": 0, "row": 6, "width": 12, "height": 5 } },
+        { "id": "tasks", "kind": "task_list",
+            "position": { "column": 0, "row": 11, "width": 12, "height": 11 } },
+    ]);
+    document
+}
+
+/// `document` with the hidden projects and the names of [`page_of_two_time_cards`].
+fn with_its_marks(mut document: Value) -> Value {
+    document["payload"]["hidden_projects"] = json!(["lab"]);
+    document["payload"]["project_names"] = json!({ "shop": "PLAT" });
+    document
+}
+
+#[test]
+fn a_setup_hides_and_names_projects_and_leaves_the_layout_as_it_was() {
+    let stand = Stand::new(run_of(&page_of_two_time_cards()));
+    let before: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(before, default_activity());
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+    let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(page, with_its_marks(default_activity()));
+}
+
+#[test]
+fn a_setup_leaves_the_time_on_screen_on_the_page() {
+    let stand = Stand::new(run_of(&page_of_two_time_cards()));
+    stand
+        .rig
+        .workspace
+        .write(ACTIVITY_FILE, &default_activity_with_screen().to_string())
+        .unwrap();
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+    let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(page, with_its_marks(default_activity_with_screen()));
+}
+
+#[test]
+fn a_setup_with_no_page_to_start_from_leaves_the_default_layout() {
+    for before in [None, Some("not a page")] {
+        let stand = Stand::new(run_of(&page_of_two_time_cards()));
+        match before {
+            Some(text) => stand.rig.workspace.write(ACTIVITY_FILE, text).unwrap(),
+            None => stand.rig.workspace.remove_all(ACTIVITY_FILE).unwrap(),
+        }
+        stand.ask("dashboard-setup-start");
+        stand.wait_for_state("done");
+        let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+        assert_eq!(page, with_its_marks(default_activity()), "{before:?}");
+    }
 }
 
 #[test]

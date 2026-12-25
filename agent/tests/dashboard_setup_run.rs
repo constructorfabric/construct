@@ -222,18 +222,17 @@ async fn the_whole_setup_through_the_socket_commands_groups_the_work_and_finds_e
         "{seen}"
     );
 
-    // The dashboard that came out groups the work: the table of the groupings is on the page.
+    // The page has the name the session gave, and the layout is as it was before the setup: the
+    // table the session added is not there.
     let page = until(&socket, "dashboard-get", "the page", |p| {
-        p["document"]["payload"]["widgets"]
-            .as_array()
-            .is_some_and(|w| w.len() > 5)
+        p["document"]["payload"]["project_names"]
+            .as_object()
+            .is_some_and(|names| names.values().any(|name| name == "PLAT"))
     })
     .await;
-    let widgets = page["document"]["payload"]["widgets"].as_array().unwrap();
-    assert!(
-        widgets
-            .iter()
-            .any(|w| w["kind"] == "table" && w["group_by"] == "collection"),
+    assert_eq!(
+        page["document"]["payload"]["widgets"],
+        default_activity()["payload"]["widgets"],
         "{page}"
     );
 

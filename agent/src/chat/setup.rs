@@ -111,8 +111,9 @@ address, and two repositories are two records. \
 ",
             labelling!(),
             "`setup-report.md` is a short plain text: what you found, and what you were unsure of. \
-Then build the page. Its file is `dashboards/activity.json`, which already shows the shape the page \
-needs: set its widgets, `hidden_projects` and `project_names` to suit this user's work. "
+Then set up the page. Its file is `dashboards/activity.json`: set its `hidden_projects` and `project_names` to \
+suit this user's work, and change nothing else in it. The widgets and their places are the app's: do not add, \
+remove, move or change one, for the app puts back whatever you change there. "
         )
     };
 }
@@ -169,8 +170,8 @@ const START: &str = "Set up my dashboard.";
 /// workspace already, and the person may have changed the dashboard since.
 const START_AGAIN: &str = "Set up my dashboard again. `findings.json` and `dashboards/activity.json` \
 are already in the workspace folder: read them first and start from them. The person may have hidden \
-or renamed projects and changed widgets, in the page or through the chat: keep every such change, \
-and add only what the sessions of `history` show that is new.";
+or renamed projects, in the page or through the chat: keep every such change, and add only \
+what the sessions of `history` show that is new.";
 
 /// The files of a setup run, as a setup on Claude Code sees them: it cannot note what it writes
 /// through the workspace, as the session's own tools do, and the app checks them after its turn.

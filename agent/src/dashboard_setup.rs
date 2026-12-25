@@ -15,11 +15,12 @@
 //! were before it. They are kept aside in the data directory while the run goes, so that a run the
 //! agent did not live to end is undone the same way at the next start, which also removes the
 //! session files. When the files cannot all be put back, the run is `failed` with that reason and
-//! the copy stays aside for the next start. A run that is `done` keeps what the person changed in
-//! the dashboard before it (see [`merge`]); the dashboard it leaves, kept in the data directory
-//! only when the run is `done`, is what the next run measures those changes from. The session writes the dashboard in place while it goes, so the page shows
-//! what is built so far, and a change the person makes meanwhile is not kept: the run rebuilds
-//! the page from the state at its start.
+//! the copy stays aside for the next start. A run that is `done` changes only the hidden projects and
+//! the names of the projects in the dashboard: the layout is as it was before the run, and what the
+//! person hid or named stays (see [`merge`]). The dashboard it leaves, kept in the data directory
+//! only when the run is `done`, is what the next run measures the person's changes from. The session
+//! writes the dashboard in place while it goes, so the page shows what is there so far, and a change
+//! the person makes meanwhile is not kept: the run rebuilds the page from the state at its start.
 //!
 //! The sessions are read for the patterns of the person (see [`crate::pattern_calls`]). A full read
 //! wipes the profile and reads every session of the period; a read after it takes only the sessions
@@ -1257,43 +1258,34 @@ impl Inner {
         Ok((text, document))
     }
 
-    /// Checks what the session wrote, and puts the person's changes of the dashboard into it.
-    /// Answers the text of the dashboard that is left.
+    /// Checks what the session wrote, and leaves the layout of the dashboard as it was before the
+    /// run (see [`merge::page`]). Answers the text of the dashboard that is left.
     fn check_and_keep(&self, before: &Before) -> Result<String, &'static str> {
         let (dashboard, document) = self.check_files().map_err(|(first, _)| first.reason())?;
         let baseline = fs::read_to_string(self.data_dir.join(BASELINE_FILE)).ok();
-        let kept = before.dashboard.as_deref().and_then(|now| {
-            // The widgets the person changed may not fit the page the session built: then they
-            // are the session's, and the hidden projects and the names are put back alone.
-            [true, false].into_iter().find_map(|with_widgets| {
-                merge::keep_changes(now, baseline.as_deref(), &document, with_widgets)
-                    .filter(|kept| validate_activity(kept).is_ok())
-            })
-        });
-        let text = if let Some(kept) = kept {
-            let mut text = serde_json::to_string_pretty(&kept)
-                .map_err(|_| "the dashboard could not be written")?;
-            text.push('\n');
-            if text.len() as u64 > MAX_BYTES {
-                return Err("the dashboard would be too long with the person's changes");
-            }
-            self.workspace
-                .write(ACTIVITY_FILE, &text)
-                .map_err(|_| "the dashboard could not be written")?;
-            // The run wrote this too: a later failure puts the old page back over it.
-            self.workspace.note_left(ACTIVITY_FILE);
-            text
-        } else {
-            dashboard
-        };
+        let page = merge::page(before.dashboard.as_deref(), baseline.as_deref(), &document);
+        if page == document {
+            return Ok(dashboard);
+        }
+        let mut text = serde_json::to_string_pretty(&page)
+            .map_err(|_| "the dashboard could not be written")?;
+        text.push('\n');
+        if text.len() as u64 > MAX_BYTES {
+            return Err("the dashboard would be too long with the person's changes");
+        }
+        self.workspace
+            .write(ACTIVITY_FILE, &text)
+            .map_err(|_| "the dashboard could not be written")?;
+        // The run wrote this too: a later failure puts the old page back over it.
+        self.workspace.note_left(ACTIVITY_FILE);
         Ok(text)
     }
 
     /// What a run that is done leaves is what the next run measures the person's changes from.
     /// A baseline that cannot be written is removed: an old one would tell the next run that what
-    /// the person changed is what the session wrote since. With none, the default dashboard is the
-    /// baseline, and the whole page of the last run counts as the person's, which keeps their
-    /// changes and freezes the session's earlier ones: the price of a missing baseline.
+    /// the person changed is what the session wrote since. With none, every project that is hidden
+    /// or named on the page of the last run counts as the person's, which keeps their changes and
+    /// freezes the session's earlier ones: the price of a missing baseline.
     fn keep_baseline(&self, dashboard: &str) {
         let file = self.data_dir.join(BASELINE_FILE);
         if let Err(e) = write_private(&file, dashboard.as_bytes()) {
