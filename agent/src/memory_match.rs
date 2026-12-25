@@ -22,14 +22,17 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::activity::label::{Answer, Ask};
 use crate::erase::OwnStore;
 use crate::settings::Settings;
+use crate::sync::lock;
+use crate::vault::checkpoint::Slot;
 
 /// The kinds whose names the Time tracker gives, in the order a request lists them.
 pub const KINDS: [&str; 3] = ["project", "activity", "product"];
@@ -76,7 +79,7 @@ pub struct Request {
 }
 
 /// One name the model matched to one entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Match {
     pub kind: String,
     pub name: String,
@@ -244,23 +247,46 @@ fn reply(state: &str, matches: &[Match]) -> String {
     .to_string()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct State {
     /// The answers kept, by the key of their request, the newest last.
     answers: VecDeque<(u64, Vec<Match>)>,
     /// The request whose call runs.
+    #[serde(skip)]
     running: Option<u64>,
-    /// The last request whose call failed, when, and how many times in a row.
-    failed: Option<(u64, Instant, u32)>,
+    /// Wall time counts the time spent locked toward the retry interval.
+    failed: Option<(u64, SystemTime, u32)>,
     /// Counts the erasures, so that a call that began before one keeps nothing.
+    #[serde(skip)]
     erasures: u64,
+}
+
+impl State {
+    fn open(slot: Slot) -> Arc<Mutex<Self>> {
+        let state = Arc::new(Mutex::new(slot.take::<Self>().unwrap_or_default()));
+        let erased = state.clone();
+        slot.on_erase(move || lock(&erased).reset());
+        let saved = state.clone();
+        slot.on_lock(move || {
+            let state = lock(&saved);
+            (!state.answers.is_empty() || state.failed.is_some()).then(|| state.clone())
+        });
+        state
+    }
+
+    fn reset(&mut self) {
+        self.erasures += 1;
+        self.answers.clear();
+        self.running = None;
+        self.failed = None;
+    }
 }
 
 struct Inner {
     ask: Arc<dyn Ask>,
     settings: Settings,
     runtime: tokio::runtime::Handle,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 /// Answers `memory-match`. Cheap to clone.
@@ -277,22 +303,20 @@ impl Matcher {
                 ask,
                 settings,
                 runtime,
-                state: Mutex::new(State::default()),
+                state: State::open(Slot::for_model("memory-match")),
             }),
         }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock(&self.inner.state)
     }
 
     /// The JSON line for `memory-match`: `{"ok": true, "state": "done" | "working" |
     /// "unavailable" | "off", "matches": [{"kind", "name", "id"}]}`, or an error.
     #[must_use]
     pub fn answer(&self, argument: &str) -> String {
+        let erasures = self.state().erasures;
         let request = match parse_request(argument) {
             Ok(request) => request,
             Err(reason) => return json!({ "ok": false, "error": reason }).to_string(),
@@ -305,6 +329,9 @@ impl Matcher {
         }
         let key = key_of(&request);
         let mut state = self.state();
+        if state.erasures != erasures {
+            return reply("unavailable", &[]);
+        }
         if let Some((_, matches)) = state.answers.iter().find(|(one, _)| *one == key) {
             return reply("done", matches);
         }
@@ -313,12 +340,11 @@ impl Matcher {
         }
         if let Some((failed, at, failures)) = state.failed
             && failed == key
-            && at.elapsed() < retry_after(failures)
+            && at.elapsed().is_ok_and(|age| age < retry_after(failures))
         {
             return reply("unavailable", &[]);
         }
         state.running = Some(key);
-        let erasures = state.erasures;
         drop(state);
         let matcher = self.clone();
         std::thread::spawn(move || matcher.run(key, &request, erasures));
@@ -331,10 +357,10 @@ impl Matcher {
             .runtime
             .block_on(self.inner.ask.ask(SYSTEM, &user_text(request)));
         let mut state = self.state();
-        state.running = None;
         if state.erasures != erasures {
             return;
         }
+        state.running = None;
         let read = match answer {
             Answer::Text(text) => read_answer(&text, request).ok_or("an unreadable answer"),
             Answer::Refused => Err("a refusal"),
@@ -350,10 +376,10 @@ impl Matcher {
             }
             Err(what) => {
                 let failures = match state.failed {
-                    Some((failed, _, failures)) if failed == key => failures + 1,
+                    Some((failed, _, failures)) if failed == key => failures.saturating_add(1),
                     _ => 1,
                 };
-                state.failed = Some((key, Instant::now(), failures));
+                state.failed = Some((key, SystemTime::now(), failures));
                 // Counts only: the names are the person's.
                 crate::diagnostics::Event::MemoryMatch {
                     reason: what,
@@ -372,10 +398,7 @@ impl OwnStore for Matcher {
     }
 
     fn erase(&self) -> Result<(), String> {
-        let mut state = self.state();
-        state.erasures += 1;
-        state.answers.clear();
-        state.failed = None;
+        self.state().reset();
         Ok(())
     }
 }
@@ -493,6 +516,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the call never ended");
+    }
+
+    #[test]
+    fn lock_keeps_answers_and_original_retry_time_but_never_an_unfinished_call() {
+        use crate::vault::checkpoint::{erase_for_test, flush_for_test};
+
+        let root = std::env::temp_dir().join(format!("match-lock-{}", uuid::Uuid::new_v4()));
+        let open = || State::open(Slot::test(&root, "memory-match"));
+        let initial = open();
+        let request = parse_request(REQUEST).unwrap();
+        let other = REQUEST.replace("\"construct\",", "\"construct\", \"other\",");
+        let key = key_of(&request);
+        let failed_at = SystemTime::now() - Duration::from_secs(31);
+        {
+            let mut state = lock(&initial);
+            state.running = Some(key);
+            state.failed = Some((key, failed_at, 2));
+            let entries = vec![Match {
+                kind: "project".into(),
+                name: "construct".into(),
+                id: "p1".into(),
+            }];
+            state
+                .answers
+                .push_back((key_of(&parse_request(&other).unwrap()), entries));
+        }
+        flush_for_test(&root);
+        let (mut resumed, model, _runtime) = matcher("resume", Answer::Unavailable, true);
+        Arc::get_mut(&mut resumed.inner).unwrap().state = open();
+        assert_eq!(resumed.state().failed, Some((key, failed_at, 2)));
+        assert!(resumed.state().running.is_none());
+        assert_eq!(settled(&resumed)["state"], "unavailable");
+        let answer: Value = serde_json::from_str(&resumed.answer(&other)).unwrap();
+        assert_eq!(answer["state"], "done");
+        assert_eq!(answer["matches"][0]["id"], "p1");
+        assert_eq!(model.asked.load(Ordering::SeqCst), 0);
+        erase_for_test(&root);
+        // A response from before the erasure may still arrive.
+        resumed.run(key, &request, 0);
+        assert!(resumed.state().answers.is_empty());
+        assert!(resumed.state().failed.is_none());
+        flush_for_test(&root);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

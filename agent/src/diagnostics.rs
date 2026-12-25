@@ -125,6 +125,7 @@ pub(crate) fn connect() -> io::Result<(UnixStream, Spend)> {
 /// Keep dynamic text out of this interface. Reasons are static diagnostic categories.
 /// The only externally supplied names are model IDs, validated by `Spent::line`.
 pub(crate) enum Event<'a> {
+    CheckpointFailed,
     SpendCap(Cap),
     Usage(Flow, &'a Spent, Duration),
     Tokens {
@@ -191,6 +192,7 @@ impl Event<'_> {
 
     pub(crate) fn line(&self) -> String {
         match self {
+            Self::CheckpointFailed => "memory: could not save all pending worker state".into(),
             Self::SpendCap(cap) => cap.line(),
             Self::Usage(flow, spent, elapsed) => spent.line(*flow, *elapsed),
             Self::Tokens { input, output } => format!("model: tokens in={input} out={output}"),

@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use connectors::{SCREEN_TEXT, ScreenText};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -38,6 +38,9 @@ use crate::settings::Settings;
 use crate::spend::Spend;
 use crate::suggest::OWN_APPLICATION;
 use crate::sync::lock;
+use crate::vault::checkpoint::Slot;
+
+mod checkpoint;
 
 /// How often the batches are looked at, to send the ones that are due.
 pub const CHECK_EVERY: Duration = Duration::from_secs(20);
@@ -219,6 +222,7 @@ fn clean_address(address: &str) -> Option<String> {
 }
 
 /// The last text of a window, kept to find what is new in the next read.
+#[derive(Serialize, Deserialize)]
 struct Remembered {
     window: String,
     place: ScreenText,
@@ -226,11 +230,13 @@ struct Remembered {
 }
 
 /// The new lines of a window, waiting to be sent as one record.
+#[derive(Serialize, Deserialize)]
 struct Batch {
     window: String,
     /// The window's application, title and address, with no text.
     place: ScreenText,
     lines: Vec<String>,
+    #[serde(skip)]
     have: HashSet<String>,
     bytes: usize,
     first: SystemTime,
@@ -329,6 +335,11 @@ impl Batch {
 struct State {
     remembered: VecDeque<Remembered>,
     batches: Vec<Batch>,
+    // A checkpoint must see all three while a call is outside the mutex.
+    due: VecDeque<Batch>,
+    posting: Option<Batch>,
+    retries: Vec<Batch>,
+    stopped: bool,
     /// The window the person is in, by [`window_part`].
     current: Option<String>,
     /// The wipes of the store when this state was made: after another, it is let go.
@@ -344,9 +355,45 @@ struct State {
 }
 
 impl State {
+    fn select_due(&mut self, now: SystemTime, over_cap: bool) {
+        let checked_before = if over_cap {
+            self.capped_at.replace(now)
+        } else {
+            self.capped_at.take()
+        };
+        if over_cap {
+            // The time since the last check is no try and does not age a batch.
+            let held = checked_before.map_or(Duration::ZERO, |at| {
+                now.duration_since(at).unwrap_or_default()
+            });
+            for batch in &mut self.batches {
+                batch.held_up += held;
+            }
+            return;
+        }
+        let current = self.current.clone();
+        let mut retrying = HashSet::new();
+        let mut waiting = Vec::new();
+        for mut batch in std::mem::take(&mut self.batches) {
+            if !retrying.contains(&batch.window) && batch.due(now, current.as_deref()) {
+                batch.sealed = true;
+                self.due.push_back(batch);
+            } else {
+                if batch.sealed {
+                    retrying.insert(batch.window.clone());
+                }
+                waiting.push(batch);
+            }
+        }
+        self.batches = waiting;
+    }
+
     fn clear(&mut self) {
         self.remembered.clear();
         self.batches.clear();
+        self.due.clear();
+        self.posting = None;
+        self.retries.clear();
         self.current = None;
         self.capped_at = None;
     }
@@ -360,6 +407,12 @@ struct Inner {
     intake: Arc<dyn Intake>,
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
+    // Only one sender may claim a response, even when erasure has already
+    // cleared the batch it was sending. Checkpoints never take this lock.
+    delivering: Mutex<()>,
+    // Keep reads reachable even when the sender is busy. The observer takes
+    // only this short queue lock, never the ledger or sender lock.
+    reads: Mutex<VecDeque<(u64, ScreenText)>>,
     /// What the calls on Claude Code cost, when the host keeps the record: over the cap on it, no
     /// record is sent.
     spend: OnceLock<Spend>,
@@ -490,6 +543,9 @@ impl Inner {
     /// anything may be gathered. A forget of some windows is not an erasure: it reaches the
     /// gatherer through [`ScreenRecords::forget_unallowed_places`].
     fn sync(&self, state: &mut State) -> bool {
+        if state.stopped {
+            return false;
+        }
         let wipes = self.texts.wipes();
         if state.wipes != wipes {
             state.wipes = wipes;
@@ -516,31 +572,23 @@ impl Inner {
         self.collecting() && self.texts.wipes() == wipes && self.settings.permits_text(&batch.place)
     }
 
-    /// Notes the record of `batch` in the ledger, then sends it. `None` when it is not sent: the
-    /// person switched its window off or erased the texts, which the check after the note sees.
-    /// A window switched off after the check finds the record in the ledger.
-    fn send(&self, batch: &mut Batch, now: SystemTime, wipes: u64) -> Option<Sent> {
-        let Some(connection) = self.link.get() else {
-            return Some(Sent::NoHost);
-        };
+    /// Note a record before exposing it as in flight. A window switched off
+    /// after the last permission check finds the record in the ledger.
+    fn prepare(&self, batch: &mut Batch, now: SystemTime) -> Result<Connection, Sent> {
+        let connection = self.link.get().ok_or(Sent::NoHost)?;
         if batch.noted.is_none() {
             let Some(sent_at) = rfc3339(now) else {
                 eprintln!("screen records: could not time the record for the ledger");
-                return Some(Sent::Later);
+                return Err(Sent::Later);
             };
             let line = batch.line(sent_at);
             if self.sent.note(&line).is_err() {
                 eprintln!("screen records: could not note the record in the ledger");
-                return Some(Sent::Later);
+                return Err(Sent::Later);
             }
             batch.noted = Some(line);
         }
-        if !self.may_send(batch, wipes) {
-            return None;
-        }
-        Some(sorted(
-            &self.intake.post(&connection, &batch.record().to_string()),
-        ))
+        Ok(connection)
     }
 
     /// Calls the host to forget `groups`, `MAX_FORGOTTEN` at a time, and notes in `pass` and in
@@ -674,7 +722,7 @@ impl Inner {
 
 /// What the observer hands to the thread.
 enum Event {
-    Read(Box<ScreenText>),
+    Read,
     Stop,
 }
 
@@ -726,7 +774,7 @@ impl ScreenRecords {
             forgetting,
             ..State::default()
         };
-        Self(Arc::new(Inner {
+        let records = Self(Arc::new(Inner {
             settings,
             texts,
             sent,
@@ -734,8 +782,12 @@ impl ScreenRecords {
             intake,
             clock,
             state: Mutex::new(state),
+            delivering: Mutex::default(),
+            reads: Mutex::default(),
             spend: OnceLock::new(),
-        }))
+        }));
+        records.checkpoint(Slot::new("screen-records"));
+        records
     }
 
     /// Holds the records back while the calls on Claude Code cost the cap the person set on them
@@ -752,7 +804,12 @@ impl ScreenRecords {
     pub fn accept(&self, read: &ScreenText) {
         let inner = &self.0;
         let mut state = lock(&inner.state);
-        if !inner.sync(&mut state) {
+        self.gather(&mut state, read);
+    }
+
+    fn gather(&self, state: &mut State, read: &ScreenText) {
+        let inner = &self.0;
+        if !inner.sync(state) {
             return;
         }
         let window = window_part(read);
@@ -820,6 +877,9 @@ impl ScreenRecords {
     /// Then tells the host to forget the records marked in the ledger, see
     /// [`ScreenRecords::forget_unallowed_places`].
     pub fn deliver(&self) {
+        let Ok(_sender) = self.0.delivering.try_lock() else {
+            return;
+        };
         self.deliver_records();
         self.deliver_forgets();
     }
@@ -827,50 +887,17 @@ impl ScreenRecords {
     fn deliver_records(&self) {
         let inner = &self.0;
         let over_cap = inner.over_cap();
-        let (due, wipes, now) = {
-            let mut state = lock(&inner.state);
-            if !inner.sync(&mut state) {
-                return;
-            }
-            let now = inner.clock.now();
-            let checked_before = if over_cap {
-                state.capped_at.replace(now)
-            } else {
-                state.capped_at.take()
-            };
-            if over_cap {
-                // The time since the last check is no try and does not age a batch.
-                let held = checked_before.map_or(Duration::ZERO, |at| {
-                    now.duration_since(at).unwrap_or_default()
-                });
-                for batch in &mut state.batches {
-                    batch.held_up += held;
-                }
-                return;
-            }
-            let current = state.current.clone();
-            let mut retrying = HashSet::new();
-            let mut due = Vec::new();
-            let mut waiting = Vec::new();
-            for batch in std::mem::take(&mut state.batches) {
-                if !retrying.contains(&batch.window) && batch.due(now, current.as_deref()) {
-                    due.push(batch);
-                } else {
-                    if batch.sealed {
-                        retrying.insert(batch.window.clone());
-                    }
-                    waiting.push(batch);
-                }
-            }
-            state.batches = waiting;
-            (due, state.wipes, now)
-        };
-        let mut kept = Vec::new();
+        let now = inner.clock.now();
+        let mut state = lock(&inner.state);
+        if !inner.sync(&mut state) {
+            return;
+        }
+        state.select_due(now, over_cap);
+        let wipes = state.wipes;
         let mut retrying = HashSet::new();
-        for mut batch in due {
-            batch.sealed = true;
+        while let Some(mut batch) = state.due.pop_front() {
             if retrying.contains(&batch.window) {
-                kept.push(batch);
+                state.retries.push(batch);
                 continue;
             }
             // The switches or the allowed windows may have changed, or the texts been erased,
@@ -879,9 +906,26 @@ impl ScreenRecords {
                 inner.let_go(&batch);
                 continue;
             }
-            let Some(sent) = inner.send(&mut batch, now, wipes) else {
-                inner.let_go(&batch);
-                continue;
+            let sent = match inner.prepare(&mut batch, now) {
+                Err(outcome) => outcome,
+                Ok(connection) => {
+                    if !inner.may_send(&batch, wipes) {
+                        inner.let_go(&batch);
+                        continue;
+                    }
+                    let body = batch.record().to_string();
+                    state.posting = Some(batch);
+                    drop(state);
+                    let outcome = sorted(&inner.intake.post(&connection, &body));
+                    state = lock(&inner.state);
+                    // Lock, erasure or a permission change can take this
+                    // batch while the host is busy. Never put it back.
+                    let Some(posted) = state.posting.take() else {
+                        continue;
+                    };
+                    batch = posted;
+                    outcome
+                }
             };
             if matches!(sent, Sent::Later | Sent::NoHost) {
                 retrying.insert(batch.window.clone());
@@ -899,7 +943,7 @@ impl ScreenRecords {
                         continue;
                     }
                     batch.not_before = Some(now + CHECK_EVERY);
-                    kept.push(batch);
+                    state.retries.push(batch);
                 }
                 Sent::NoHost => {
                     let waited = now.duration_since(batch.first).unwrap_or_default();
@@ -909,13 +953,12 @@ impl ScreenRecords {
                         continue;
                     }
                     batch.not_before = Some(now + CHECK_EVERY);
-                    kept.push(batch);
+                    state.retries.push(batch);
                 }
             }
         }
-        if !kept.is_empty() {
-            lock(&inner.state).batches.splice(0..0, kept);
-        }
+        let retries = std::mem::take(&mut state.retries);
+        state.batches.splice(0..0, retries);
     }
 
     /// Tells the host to forget the records of the windows the person no longer allows to be read:
@@ -929,12 +972,8 @@ impl ScreenRecords {
             .sent
             .mark_forgetting(|place| settings.permits_text(place));
         let mut state = lock(&inner.state);
-        state
-            .batches
-            .retain(|batch| settings.permits_text(&batch.place));
-        state
-            .remembered
-            .retain(|known| settings.permits_text(&known.place));
+        state.retain_allowed(settings);
+        lock(&inner.reads).retain(|(_, read)| settings.permits_text(read));
         match marked {
             Ok(marked) => state.forgetting.extend(marked),
             Err(_) => eprintln!("screen records: could not mark the sent records to forget"),
@@ -955,7 +994,7 @@ impl ScreenRecords {
         let (first, again, wipes, now) = {
             let state = lock(&inner.state);
             let now = inner.clock.now();
-            if state.forget_not_before.is_some_and(|at| now < at) {
+            if state.stopped || state.forget_not_before.is_some_and(|at| now < at) {
                 return;
             }
             let first: Vec<SentRecord> = state
@@ -1004,7 +1043,15 @@ impl ScreenRecords {
         thread::spawn(move || {
             loop {
                 match queue.recv_timeout(CHECK_EVERY) {
-                    Ok(Event::Read(read)) => records.accept(&read),
+                    Ok(Event::Read) => {
+                        let mut state = lock(&records.0.state);
+                        let next = lock(&records.0.reads).pop_front();
+                        if let Some((wipes, read)) = next
+                            && wipes == records.0.texts.wipes()
+                        {
+                            records.gather(&mut state, &read);
+                        }
+                    }
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
@@ -1012,9 +1059,17 @@ impl ScreenRecords {
             }
         });
         let reads = events.clone();
+        let inner = Arc::downgrade(&self.0);
         let observer: Observer = Arc::new(move |read: &ScreenText| {
-            let _ = reads.send(Event::Read(Box::new(read.clone())));
+            if let Some(inner) = inner.upgrade() {
+                let entry = (inner.texts.wipes(), read.clone());
+                lock(&inner.reads).push_back(entry);
+                let _ = reads.send(Event::Read);
+            }
         });
         (observer, Stopper(events))
     }
 }
+
+#[cfg(test)]
+mod tests;
