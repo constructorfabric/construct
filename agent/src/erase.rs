@@ -116,5 +116,8 @@ pub fn own_stores(
     stores.push(Arc::new(crate::activity::ActivityStore::new(
         activity, runtime,
     )));
+    if let Some(worker) = crate::vault::checkpoint::own_store() {
+        stores.push(worker);
+    }
     OwnStores::new(stores)
 }

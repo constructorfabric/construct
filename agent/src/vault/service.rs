@@ -62,6 +62,7 @@ impl Control {
 struct Service<S: Storage> {
     // One rolling hour per running agent, across all its unlocks.
     spend: crate::spend::Spend,
+    resume_worker: bool,
     worker: Option<Worker>,
     vault: Vault<S>,
     control: Arc<Control>,
@@ -138,12 +139,14 @@ impl<S: Storage> Service<S> {
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        super::checkpoint::prepare(&mount, self.resume_worker)?;
         self.worker = Some(Worker::start(&self.vault.root, self.spend.clone(), || {
             self.control.current(epoch)
         })?);
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        self.resume_worker = true;
         self.publish("unlocked", None);
         Ok(())
     }
@@ -359,6 +362,7 @@ pub fn run<S: Storage + 'static>(
     });
     let mut service = Service {
         spend: crate::spend::Spend::default(),
+        resume_worker: false,
         worker: None,
         vault: Vault::new(root, storage),
         control: control.clone(),

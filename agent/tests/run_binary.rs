@@ -181,19 +181,18 @@ fn the_agent_opens_no_phone_port_and_answers_the_phone_commands() {
     assert_eq!(listed, Some(serde_json::json!({"phones": []})));
 }
 
-/// Stops the agent as the supervisor of the memory does, and waits for it to end. The limit is
-/// long: a first start unpacks PostgreSQL, and the signal is seen only when that is done.
+/// Stops the agent as the supervisor of the memory does, and waits for it to end. The limit only
+/// ends a test that hangs: a first start unpacks PostgreSQL, which took over a minute on a busy
+/// disk, and the signal is seen only when that is done.
 #[allow(clippy::unwrap_used)]
 fn terminate(agent: &mut Agent) {
     let pid = rustix::process::Pid::from_child(&agent.0);
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
-    for _ in 0..1200 {
-        if agent.0.try_wait().unwrap().is_some() {
-            return;
-        }
+    let end = std::time::Instant::now() + Duration::from_secs(240);
+    while agent.0.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < end, "the agent did not end");
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("the agent did not end");
 }
 
 #[test]

@@ -200,15 +200,22 @@ fn run() -> std::io::Result<()> {
     if let Some(pm_store) = &pm_store {
         activity.set_urgent(pm_store.clone());
     }
-    let model_state = construct_agent::model::ModelState::default()
-        .with_spend(construct_agent::vault::worker::spend());
     let settings = open_settings();
+    let model_state = construct_agent::model::ModelState::for_agent(settings.as_ref());
     let dashboard = open_dashboard(settings.clone());
     // Built before the socket server: a chat answer runs on this runtime, driven by the
     // thread of its connection.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Before the setup goes on and the socket answers: a memory that is locked as soon as it opens
+    // stops the agent here, and a signal nobody listens for would end it with nothing put away.
+    let (mut term, mut int) = rt.block_on(async {
+        Ok::<_, std::io::Error>((
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+        ))
+    })?;
     let link = construct_agent::chat::Link::default();
     let manage = open_manage(settings.as_ref(), &link, &model_state);
     // A timed pause ends through the same guard as any other switch-on.
@@ -598,22 +605,14 @@ fn run() -> std::io::Result<()> {
     });
 
     // The log readers need no database: they scan on a thread of their own, so neither the
-    // first scan nor a slow disk holds up `status`. The thread stops when `follow_alive` is
-    // dropped, so it is kept until the agent stops (see the end of this function).
-    let follow_alive = spawn_follower(
+    // first scan nor a slow disk holds up `status`. Dropping the sender asks it to stop.
+    let mut follow_alive = Some(spawn_follower(
         &connectors,
         settings.as_ref(),
         observer,
         &activity,
         follow_erase,
-    );
-
-    let (mut term, mut int) = rt.block_on(async {
-        Ok::<_, std::io::Error>((
-            signal(SignalKind::terminate())?,
-            signal(SignalKind::interrupt())?,
-        ))
-    })?;
+    ));
 
     let result = rt.block_on(async {
         let stop_signal = async {
@@ -621,9 +620,16 @@ fn run() -> std::io::Result<()> {
                 _ = term.recv() => "SIGTERM",
                 _ = int.recv() => "SIGINT",
             };
-            // First of all: the run uses the host and the database that are stopped next.
+            // First of all: the run uses the host and the database that are stopped next, and it
+            // must not add to the queues once they are handed over.
             if let Some(setup) = &setup {
                 setup.interrupt();
+            }
+            if construct_agent::vault::worker_root().is_some() {
+                // Stop producing new inputs before handing the queues to the next worker.
+                drop(follow_alive.take());
+                drop(screen_reads_alive.take());
+                construct_agent::vault::worker::checkpoint();
             }
             signal
         };
@@ -739,7 +745,6 @@ fn run() -> std::io::Result<()> {
             eprintln!("the dashboard setup was still running when the agent stopped");
         }
     }
-    // Only now may the follower stop: it is the last thing running besides the exit.
     drop(follow_alive);
     drop(screen_alive);
     drop(looks_alive);

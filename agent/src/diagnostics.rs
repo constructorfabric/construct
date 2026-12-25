@@ -148,6 +148,7 @@ fn source_name(file: &str) -> &str {
 /// Keep dynamic text out of this interface. Reasons are static diagnostic categories.
 /// The only externally supplied names are model IDs, validated by `Spent::line`.
 pub(crate) enum Event<'a> {
+    CheckpointFailed,
     SpendCap(Cap),
     Usage(Flow, &'a Spent, Duration),
     Tokens {
@@ -217,6 +218,7 @@ impl Event<'_> {
 
     pub(crate) fn line(&self) -> String {
         match self {
+            Self::CheckpointFailed => "memory: could not save all pending worker state".into(),
             Self::SpendCap(cap) => cap.line(),
             Self::Usage(flow, spent, elapsed) => spent.line(*flow, *elapsed),
             Self::Tokens { input, output } => format!("model: tokens in={input} out={output}"),
@@ -265,26 +267,7 @@ impl Event<'_> {
                 "labels: {} labelled, {} without a task, {} unattended, {} unreadable, {} refused, {} unanswered",
                 o.labelled, o.empty, o.skipped, o.unreadable, o.refused, o.unanswered
             ),
-            Self::Suggestions(o) => format!(
-                "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}",
-                o.asked,
-                o.added,
-                o.held,
-                o.known,
-                o.closed,
-                o.closed_held,
-                o.released,
-                o.dropped,
-                if o.unreadable > 0 {
-                    format!(
-                        ", {} answers unreadable, {} put back, {} given up",
-                        o.unreadable, o.put_back, o.given_up
-                    )
-                } else {
-                    String::new()
-                },
-                if o.unavailable { ", no answer" } else { "" }
-            ),
+            Self::Suggestions(o) => suggestions_line(o),
             Self::Recommendations { right, total } => {
                 format!("recommendations: {right} of {total} cards worded by the model")
             }
@@ -317,6 +300,30 @@ impl Event<'_> {
             }
         }
     }
+}
+
+/// What became of the turns of one round of suggestions, in counts.
+fn suggestions_line(o: &crate::suggest::Outcome) -> String {
+    format!(
+        "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}",
+        o.asked,
+        o.added,
+        o.held,
+        o.known,
+        o.closed,
+        o.closed_held,
+        o.released,
+        o.dropped,
+        if o.unreadable > 0 {
+            format!(
+                ", {} answers unreadable, {} put back, {} given up",
+                o.unreadable, o.put_back, o.given_up
+            )
+        } else {
+            String::new()
+        },
+        if o.unavailable { ", no answer" } else { "" }
+    )
 }
 
 #[cfg(test)]
