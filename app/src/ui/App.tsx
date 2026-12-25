@@ -59,7 +59,7 @@ import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
-import { SettingsPage } from './SettingsPage';
+import { SettingsPage, openSettingsOn } from './SettingsPage';
 import { StartingConstruct } from './StartingConstruct';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
@@ -635,6 +635,10 @@ function Workspace({
                 <MemoryPage
                   starting={vault !== null && profileStarting}
                   onOpenSettings={() => openPage('settings')}
+                  onOpenSetup={() => {
+                    openSettingsOn('dashboard');
+                    openPage('settings');
+                  }}
                   thing={memoryThing}
                 />
               ) : (

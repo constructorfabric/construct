@@ -9,6 +9,7 @@ import styles from './app.module.css';
 import { ButtonRow } from './components/ButtonRow';
 import { Markdown } from './markdown';
 import { formatSize } from './setup-text';
+import { SetupLeft } from './SetupLeft';
 import type { DashboardSetup, SetupView } from './useDashboardSetup';
 
 type ReadyView = Extract<SetupView, { kind: 'ready' }>;
@@ -99,6 +100,7 @@ function Progress({
           received: formatSize(status.received),
         })}
       </p>
+      <SetupLeft id="setup-left" progress={status.progress} className={styles.setupText} />
       <ButtonRow>
         <Button
           id="setup-cancel"
@@ -306,7 +308,7 @@ function ReadyBody({
       {status.state === 'done' && <Report status={status} onOpenDashboard={onOpenDashboard} />}
       {status.state === 'failed' && view.refused === null && (
         <Alert id="setup-failed" variant="destructive" role="alert" className={styles.outcome}>
-          {t('DashboardSetup.Failed', { reason })}
+          {t('DashboardSetup.Failed', { reason })} {t('DashboardSetup.FailedHelp')}
         </Alert>
       )}
       {view.refused !== null && (

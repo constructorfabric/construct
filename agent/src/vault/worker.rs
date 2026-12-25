@@ -167,6 +167,7 @@ pub fn initialize() -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let (mut supervisor, spend) = diagnostics::connect()?;
+    diagnostics::note_panics();
     super::checkpoint::initialize(&mount)?;
     SPEND
         .set(spend)

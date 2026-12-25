@@ -122,6 +122,29 @@ pub(crate) fn connect() -> io::Result<(UnixStream, Spend)> {
     Ok((watch, spend))
 }
 
+/// Write where each panic of this process is to the log. A worker has no other output that is kept,
+/// so without it a panic leaves no trace.
+pub(crate) fn note_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(at) = info.location() {
+            Event::Panicked(at.file(), at.line()).emit();
+        }
+        usual(info);
+    }));
+}
+
+/// A source file without the folders of the computer that built it: from the name of the crate on.
+fn source_name(file: &str) -> &str {
+    if !file.starts_with('/') {
+        return file;
+    }
+    match file.split_once("/registry/src/") {
+        Some((_, rest)) => rest.split_once('/').map_or(rest, |(_, name)| name),
+        None => file.rsplit('/').next().unwrap_or_default(),
+    }
+}
+
 /// Keep dynamic text out of this interface. Reasons are static diagnostic categories.
 /// The only externally supplied names are model IDs, validated by `Spent::line`.
 pub(crate) enum Event<'a> {
@@ -166,7 +189,10 @@ pub(crate) enum Event<'a> {
         failures: u32,
         seconds: u64,
     },
-    Setup(crate::dashboard_setup::Step),
+    /// How a setup run ended, or that it is paused.
+    Setup(&'static str),
+    /// A panic: where in the source it is, and never what it says, which may quote the person.
+    Panicked(&'a str, u32),
     SignedOut,
     NoFolder,
     InvalidRequest,
@@ -241,26 +267,7 @@ impl Event<'_> {
                 "labels: {} labelled, {} without a task, {} unattended, {} unreadable, {} refused, {} unanswered",
                 o.labelled, o.empty, o.skipped, o.unreadable, o.refused, o.unanswered
             ),
-            Self::Suggestions(o) => format!(
-                "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}",
-                o.asked,
-                o.added,
-                o.held,
-                o.known,
-                o.closed,
-                o.closed_held,
-                o.released,
-                o.dropped,
-                if o.unreadable > 0 {
-                    format!(
-                        ", {} answers unreadable, {} put back, {} given up",
-                        o.unreadable, o.put_back, o.given_up
-                    )
-                } else {
-                    String::new()
-                },
-                if o.unavailable { ", no answer" } else { "" }
-            ),
+            Self::Suggestions(o) => suggestions_line(o),
             Self::Recommendations { right, total } => {
                 format!("recommendations: {right} of {total} cards worded by the model")
             }
@@ -271,7 +278,8 @@ impl Event<'_> {
             } => format!(
                 "memory match: {reason} from the model ({failures} in a row), asked again in {seconds}s"
             ),
-            Self::Setup(step) => format!("setup run: {}", step.as_str()),
+            Self::Setup(step) => format!("setup run: {step}"),
+            Self::Panicked(file, line) => format!("panic at {}:{line}", source_name(file)),
             Self::SignedOut => "model: Claude Code is not signed in".into(),
             Self::NoFolder => {
                 "model: Claude Code is the harness but the host has no folder for it".into()
@@ -292,6 +300,30 @@ impl Event<'_> {
             }
         }
     }
+}
+
+/// What became of the turns of one round of suggestions, in counts.
+fn suggestions_line(o: &crate::suggest::Outcome) -> String {
+    format!(
+        "suggestions: {} turns, {} new ({} held), {} seen before, {} closed ({} unseen), {} released, {} not kept{}{}",
+        o.asked,
+        o.added,
+        o.held,
+        o.known,
+        o.closed,
+        o.closed_held,
+        o.released,
+        o.dropped,
+        if o.unreadable > 0 {
+            format!(
+                ", {} answers unreadable, {} put back, {} given up",
+                o.unreadable, o.put_back, o.given_up
+            )
+        } else {
+            String::new()
+        },
+        if o.unavailable { ", no answer" } else { "" }
+    )
 }
 
 #[cfg(test)]

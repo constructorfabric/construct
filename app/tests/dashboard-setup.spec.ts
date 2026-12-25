@@ -356,7 +356,7 @@ test('a failure shows its reason, and Retry starts the run again', async ({ sess
   await withAgent(session, agent, async (page) => {
     await start(page).click();
     await expect(page.locator('#setup-failed')).toHaveText(
-      'The setup failed: there is no session to read in this period',
+      'The setup failed: there is no session to read in this period. Press Retry to start it again. It keeps its notes on the sessions it has read and goes on from there.',
     );
     await expect(start(page)).toHaveText('Retry');
     await shoot(page, 'setup-failed');

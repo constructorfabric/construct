@@ -28,6 +28,11 @@ type SettingsTab = (typeof tabs)[number];
 /** The tab last chosen, kept while the app runs: the page opens on it again. */
 let lastTab: SettingsTab = 'collection';
 
+/** The tab the page shows when it opens next. */
+export function openSettingsOn(tab: SettingsTab): void {
+  lastTab = tab;
+}
+
 export function SettingsPage({
   chat,
   erasing,

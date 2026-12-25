@@ -77,6 +77,16 @@ Snapshot sources, screen capture and model processing wait for an open profile. 
 shows the supervisor’s status while locked and hides collection details. Quitting the desktop app
 removes its icon. The login agent can continue running independently.
 
+A dashboard setup that is running when memory closes is paused, not failed. The worker stops it
+before it shuts down the host and the database. The next worker starts it again once the Construct
+host is up, and it keeps its notes on the sessions it has read. This holds for every cause of a
+lock, however often it happens. A run that ends because the worker died is started again up to
+three times. The first setup empties the profile before it reads, so Memory says when a setup has
+not finished filling it again.
+
+The app reads the lock status every second. A late answer while memory is open does not close it.
+Three late answers in a row do, and so does an agent that is gone.
+
 System links received while locked wait for the unlocked workspace. Private browser views and
 feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
 after a new unlock.
@@ -125,10 +135,18 @@ a bug report.
 - A Claude Code attempt with a result emits `model: usage` with the flow, input, cache writes,
   cache reads, output, cost in USD and elapsed milliseconds. Recognized Claude model IDs can have
   individual costs. An unknown model ID is omitted and its cost still counts toward the total.
+
 - A successful compatible API response that reports usage emits `model: tokens` with input and
   output counts. The memory check reads both formats, including cache tokens in the prompt count.
+
 - Other records cover prompt sizes, retry outcomes, API status, changes in cap state, setup progress and aggregate
   counts for labels, suggestions, recommendations and memory matching.
+
+- `memory closed:` says in fixed words why a session ended, such as `the app asked for it` or
+  `the screen is locked or off`.
+
+- `panic at` names the source file and line of a panic in the worker. The panic's message can quote
+  private data and stays out of the log.
 
 The worker sends selected events over a private connection to the supervisor. Ordinary worker
 output, tracing and tool output stay disconnected from the log. Diagnostics are best effort.
