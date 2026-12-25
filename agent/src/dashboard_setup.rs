@@ -2,7 +2,7 @@
 //! setup session over them, keeps what the session found as facts and tells the activity time to
 //! use it. The window starts it and looks at it with `dashboard-setup-start`,
 //! `dashboard-setup-status` and `dashboard-setup-cancel`; the job runs on a thread of the agent,
-//! so it goes on when the window closes and its state is there when the window opens again.
+//! and its state is there when the window opens again.
 //!
 //! One run at a time. The steps of a run are `writing_files` (the session files of the period),
 //! `reading_and_building` (the session reads them and writes the findings, the report and the
@@ -34,6 +34,12 @@
 //! [`outbox`]) and sent first by the next run, which sends only them when it reads no new session.
 //! A full read drops them with the state, as the profile it builds starts from nothing. The status
 //! says how many wait and why the last sending ended.
+//!
+//! The run lives as long as the worker that holds the memory. A lock of the memory (the window
+//! closes, the screen locks, the computer sleeps) ends the worker, which stops the run first (see
+//! [`SetupJob::interrupt`]): the files are put back, the notes of the sessions read so far stay, and
+//! the state says that the run was going. The next worker starts it again (see
+//! [`SetupJob::resume`]), and it reads only what has no notes yet.
 //!
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
@@ -88,9 +94,12 @@ const MAX_FINDINGS: u64 = 1024 * 1024;
 const MAX_REPORT: u64 = 64 * 1024;
 /// How long a run waits for a tool call that is still running when the session has ended.
 const TOOLS_SETTLE: Duration = Duration::from_secs(10);
-/// How many times a run that the agent did not live to end starts again by itself. A lock of the
-/// memory replaces the worker, and the run with it; without a bound a run that brings the agent
-/// down would start over for ever.
+/// How long a run waits for the Construct host: a worker that has just started has none yet, and
+/// a run that it starts again needs the person's profile at once.
+const HOST_WAIT: Duration = Duration::from_secs(180);
+/// How many times a run that the agent did not live to end starts again by itself. Without a bound
+/// a run that brings the agent down would start over for ever. A run that a lock of the memory
+/// stopped is not one: it starts again however often that happens.
 const MAX_RESUMES: u32 = 3;
 /// How often the collection switch is looked at while the session runs.
 const WATCH_EVERY: Duration = Duration::from_millis(200);
@@ -156,6 +165,13 @@ struct Run {
     request: Option<Started>,
     /// How many times the run has started again after the agent stopped under it.
     resumes: u32,
+    /// The worker ended while the run was going, and stopped it: the next one starts it again.
+    interrupted: bool,
+    /// The profile of the person was wiped for a run, and no run has built it again since.
+    wiped: bool,
+    /// How many sessions of the read are read, of how many; not kept when it changes.
+    #[serde(skip)]
+    progress: Option<(u64, u64)>,
 }
 
 /// The period and kind of read a run was started with.
@@ -324,6 +340,13 @@ struct Inner {
     /// The count of the run that goes.
     meter: Mutex<Counter>,
     cancel: AtomicBool,
+    /// The worker is ending: the run stops, for the next worker to start it again.
+    interrupted: AtomicBool,
+    /// Held while the state is changed and written, so that the file never goes back to an older
+    /// state than the one in `run`.
+    saving: Mutex<()>,
+    /// How long a run waits for the Construct host.
+    host_wait: Duration,
     /// Called as each step begins; the tests hold a run there.
     on_step: Option<Arc<dyn Fn(Step) + Send + Sync>>,
     /// How long a run waits for a tool call that is still running when the session has ended.
@@ -375,6 +398,9 @@ impl SetupJob {
                 run: Mutex::new(Run::default()),
                 meter: Mutex::new(Counter::default()),
                 cancel: AtomicBool::new(false),
+                interrupted: AtomicBool::new(false),
+                saving: Mutex::new(()),
+                host_wait: HOST_WAIT,
                 on_step: None,
                 tool_wait: TOOLS_SETTLE,
                 tools: ToolCount::default(),
@@ -397,11 +423,14 @@ impl SetupJob {
             }
             run.step = Step::Failed;
             run.error = Some("the agent stopped while the setup was running".into());
-            if let Some(request) = run.request
-                && run.resumes < MAX_RESUMES
-            {
-                *lock(&job.inner.resume) = Some((request, run.resumes));
+            if let Some(request) = run.request {
+                if run.interrupted {
+                    *lock(&job.inner.resume) = Some((request, run.resumes));
+                } else if run.resumes < MAX_RESUMES {
+                    *lock(&job.inner.resume) = Some((request, run.resumes + 1));
+                }
             }
+            run.interrupted = false;
             job.inner.save(&run);
         }
         *lock(&job.inner.run) = run;
@@ -411,19 +440,45 @@ impl SetupJob {
     /// Start again the run that the agent did not live to end, as the person started it: a lock of
     /// the memory replaces the agent's worker, and the run that went in the old one with it. Call
     /// it once the job has what its runs need (the feed, the facts, the notes). A run is started
-    /// again up to [`MAX_RESUMES`] times; after that, or when the start is refused (collection is
-    /// off), the run stays `failed` and the person starts it again. Answers whether a run started.
+    /// again whenever the old worker stopped it (see [`Self::interrupt`]), and up to
+    /// [`MAX_RESUMES`] times when the old worker died under it; after that, or when the start is
+    /// refused (collection is off), the run stays `failed` and the person starts it again. Answers
+    /// whether a run started.
     pub fn resume(&self) -> bool {
         let Some((request, resumes)) = lock(&self.inner.resume).take() else {
             return false;
         };
-        if let Err(reason) = self.inner.begin(request, resumes + 1) {
+        if let Err(reason) = self.inner.begin(request, resumes) {
             eprintln!("setup: the run was not started again: {reason}");
             return false;
         }
         let inner = Arc::clone(&self.inner);
         let days = request.days.and_then(NonZeroU32::new);
         std::thread::spawn(move || inner.execute(days, request.full));
+        true
+    }
+
+    /// The worker is ending: stop the run that goes, and keep it for the next worker to start again.
+    /// What the run needs (the runtime, the host, the database) goes with the worker, so call this
+    /// before any of them does, and [`Self::wait_ended`] after. No run starts from here on.
+    pub fn interrupt(&self) {
+        let inner = &self.inner;
+        inner.interrupted.store(true, Ordering::SeqCst);
+        // Kept at once: the worker may be killed before the run has ended.
+        inner.update(|run| run.interrupted = run.step.running());
+        let _ = inner.chat.stop(CONVERSATION);
+    }
+
+    /// Wait until no run is at work, at most `limit`. Answers whether none is.
+    #[must_use]
+    pub fn wait_ended(&self, limit: Duration) -> bool {
+        let end = std::time::Instant::now() + limit;
+        while self.inner.active.load(Ordering::SeqCst) {
+            if std::time::Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         true
     }
 
@@ -549,6 +604,9 @@ impl SetupJob {
 impl Inner {
     /// Why a run may not start now, or the start of one.
     fn begin(&self, request: Started, resumes: u32) -> Result<(), &'static str> {
+        if self.interrupted.load(Ordering::SeqCst) {
+            return Err("Construct is closing the memory; start the setup when it is open again");
+        }
         if !self.settings.collects(crate::chat::SOURCE) {
             return Err("collection is off, so the setup does not run");
         }
@@ -558,6 +616,7 @@ impl Inner {
         {
             return Err("no model is set: save its address, name and key in the settings");
         }
+        let _saving = lock(&self.saving);
         let started = {
             let mut run = lock(&self.run);
             if run.step.running() {
@@ -578,6 +637,7 @@ impl Inner {
                 facts_error: why,
                 request: Some(request),
                 resumes,
+                wiped: run.wiped,
                 ..Run::default()
             };
             self.cancel.store(false, Ordering::SeqCst);
@@ -615,6 +675,20 @@ impl Inner {
                 .unwrap_or_default()
                 .into();
         }
+        if let Some((read, total)) = run.progress
+            && run.step.running()
+        {
+            reply["progress"] = json!({ "read": read, "total": total });
+        }
+        if run.wiped {
+            // The profile is empty, or holds only what came in since: the window says so.
+            reply["memory"] = if run.step.running() {
+                "rebuilding"
+            } else {
+                "incomplete"
+            }
+            .into();
+        }
         if let Some(read) = &run.read {
             reply["read"] = json!({
                 "full": read.full,
@@ -645,6 +719,7 @@ impl Inner {
 
     /// Changes the state and keeps it in its file, outside the lock the answers wait for.
     fn update(&self, change: impl FnOnce(&mut Run)) {
+        let _saving = lock(&self.saving);
         let run = {
             let mut run = lock(&self.run);
             change(&mut run);
@@ -653,9 +728,39 @@ impl Inner {
         self.save(&run);
     }
 
-    /// Whether the run is to end: it was cancelled, or collection was switched off.
-    fn stopped(&self) -> bool {
+    /// Whether the person ended the run: it was cancelled, or collection was switched off.
+    fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst) || !self.settings.collects(crate::chat::SOURCE)
+    }
+
+    /// Whether the run is to end: the person ended it, or the worker is ending.
+    fn stopped(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst) || self.cancelled()
+    }
+
+    /// What `work` answers, or `None` once the run is to end.
+    fn unless_stopped<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let stopped = || self.stopped();
+        self.chat.handle().block_on(async {
+            tokio::select! {
+                biased;
+                () = session_notes::until_stopped(&stopped) => None,
+                out = work => Some(out),
+            }
+        })
+    }
+
+    /// Waits until the Construct host is up, for a run that a worker starts as it starts itself.
+    /// Without it the run would fail to wipe the profile, or lose what it reads for it. A host that
+    /// does not come up in time is told of where it is needed.
+    fn wait_for_host(&self) {
+        let Some(manager) = &self.facts else {
+            return;
+        };
+        let end = std::time::Instant::now() + self.host_wait;
+        while !manager.host_ready() && !self.stopped() && std::time::Instant::now() < end {
+            std::thread::sleep(WATCH_EVERY);
+        }
     }
 
     fn step(&self, step: Step) {
@@ -715,7 +820,7 @@ impl Inner {
                 // `work` did not get to wait for the tool calls of the session.
                 let _ = self.tools.wait(self.tool_wait);
             }
-            result.unwrap_or_else(|_| End::Failed("the run stopped unexpectedly".into()))
+            result.unwrap_or_else(|_| End::Failed("an error inside Construct stopped it".into()))
         };
         // A run that is done has nothing to put back.
         if matches!(end, End::Done) || before.restore_run(&self.workspace) {
@@ -740,9 +845,30 @@ impl Inner {
     /// Records how a run ended.
     fn finish(&self, end: &End) {
         let usage = lock(&self.meter).total();
+        // Whatever a run says of itself while its worker ends, a panic included, is the end of the
+        // worker: it is kept as a run that was going, for the next worker to start again.
+        if self.interrupted.load(Ordering::SeqCst) && !matches!(end, End::Done) && !self.cancelled()
+        {
+            self.update(|run| {
+                run.sent = usage.sent;
+                run.received = usage.received;
+                run.interrupted = true;
+            });
+            crate::diagnostics::Event::Setup("paused until the memory opens again").emit();
+            return;
+        }
+        // A read that was not kept, or whose facts wait, has not built the profile again.
+        let rebuilt = self
+            .workspace
+            .read_whole(pattern_calls::FILE, pattern_calls::MAX_FILE)
+            .is_ok();
         self.update(|run| {
             run.sent = usage.sent;
             run.received = usage.received;
+            run.interrupted = false;
+            if matches!(end, End::Done) && rebuilt && run.facts_waiting == 0 {
+                run.wiped = false;
+            }
             match end {
                 End::Done => run.step = Step::Done,
                 End::Cancelled => run.step = Step::Cancelled,
@@ -753,7 +879,7 @@ impl Inner {
             }
         });
         // The line says how it ended and nothing else.
-        crate::diagnostics::Event::Setup(lock(&self.run).step).emit();
+        crate::diagnostics::Event::Setup(lock(&self.run).step.as_str()).emit();
     }
 
     fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
@@ -801,6 +927,11 @@ impl Inner {
             }
         }
         if self.stopped() {
+            return End::Cancelled;
+        }
+        self.wait_for_host();
+        if self.stopped() {
+            let _ = files.close();
             return End::Cancelled;
         }
         if full && let Some(end) = self.wipe_for_full_read() {
@@ -892,7 +1023,8 @@ impl Inner {
             .map_err(|_| "the state of the last read could not be removed".to_owned())
             .and_then(|()| self.drop_waiting_facts())
             .and_then(|()| match &self.facts {
-                Some(manager) => manager.wipe_profile(&|| !self.stopped()),
+                Some(manager) => manager
+                    .wipe_profile(&|| self.update(|run| run.wiped = true), &|| !self.stopped()),
                 None => Ok(()),
             })
             .err()?;
@@ -911,16 +1043,19 @@ impl Inner {
     /// many sessions it read; `Err` is how the run ends instead of going on.
     fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>, full: bool) -> Result<u64, End> {
         let meter = lock(&self.meter).clone();
-        let read = self.chat.handle().block_on(pattern_calls::read_new(
+        let read = self.unless_stopped(pattern_calls::read_new(
             &self.workspace,
             files.listed(),
             ask,
             session_notes::Limits::default(),
-            &|| self.stopped(),
+            &Reading(self),
             &meter,
             // No profile is handed over yet: the rebuild of the profile supplies it.
             &crate::session_guesses::Guessing::default(),
         ));
+        let Some(read) = read else {
+            return Err(End::Cancelled);
+        };
         match read {
             Ok(report) if report.stopped => Err(End::Cancelled),
             Ok(report) => {
@@ -967,6 +1102,20 @@ impl Inner {
             self.chat
                 .setup_with(again, &meter, &self.tools, &|| self.stopped(), self)
         })
+    }
+}
+
+/// The read of the sessions of a run, which stops with it and tells it how far it is.
+struct Reading<'a>(&'a Inner);
+
+impl session_notes::Watch for Reading<'_> {
+    fn stop(&self) -> bool {
+        self.0.stopped()
+    }
+
+    fn progress(&self, read: usize, total: usize) {
+        // Not saved: the answers read it from here.
+        lock(&self.0.run).progress = Some((read as u64, total as u64));
     }
 }
 
@@ -1252,16 +1401,16 @@ impl Inner {
             .profile_kinds()
             .map_err(|reason| plain_reason(&reason))?;
         let meter = lock(&self.meter).clone();
-        self.chat
-            .handle()
-            .block_on(profile_build::build(
-                &self.workspace,
-                &guesses,
-                &existing,
-                ask.as_ref(),
-                &meter,
-            ))
-            .map_err(|_| "the profile could not be built from the notes".to_owned())
+        // A run that is stopped here is ended by the session, which does not start.
+        self.unless_stopped(profile_build::build(
+            &self.workspace,
+            &guesses,
+            &existing,
+            ask.as_ref(),
+            &meter,
+        ))
+        .ok_or_else(String::new)?
+        .map_err(|_| "the profile could not be built from the notes".to_owned())
     }
 }
 

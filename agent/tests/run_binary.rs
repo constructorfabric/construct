@@ -180,3 +180,88 @@ fn the_agent_opens_no_phone_port_and_answers_the_phone_commands() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(listed, Some(serde_json::json!({"phones": []})));
 }
+
+/// Stops the agent as the supervisor of the memory does, and waits for it to end. The limit is
+/// long: a first start unpacks PostgreSQL, and the signal is seen only when that is done.
+#[allow(clippy::unwrap_used)]
+fn terminate(agent: &mut Agent) {
+    let pid = rustix::process::Pid::from_child(&agent.0);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    for _ in 0..1200 {
+        if agent.0.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the agent did not end");
+}
+
+#[test]
+fn a_setup_that_goes_when_the_agent_is_stopped_goes_on_at_its_next_start() {
+    let dir = std::env::temp_dir().join(format!("agent-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("home/.claude/projects/p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("s-1.jsonl"),
+        concat!(
+            r#"{"type":"user","timestamp":"2026-11-11T10:15:30.123Z","cwd":"/w","#,
+            r#""sessionId":"s-1","message":{"role":"user","content":"hello"}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    answer(&dir);
+    let socket = dir.join("run/construct/agent.sock");
+    let ask = |line: &str| -> serde_json::Value {
+        let reply = construct_agent::ipc::request(&socket, line, Duration::from_secs(5)).unwrap();
+        serde_json::from_str(&reply).unwrap()
+    };
+    // Only the first agent reads the turn; those after it go on from where it was.
+    let start = |ready: &dyn Fn(&serde_json::Value) -> bool| {
+        let agent = Agent(
+            service::command(&dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        for _ in 0..400 {
+            if query_status(&socket)
+                .is_ok_and(|reply| ready(&serde_json::from_str(&reply).unwrap()))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        agent
+    };
+    let state = || -> serde_json::Value {
+        let file = dir
+            .join("data/construct")
+            .join(construct_agent::dashboard_setup::STATE_FILE);
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    };
+
+    // The database and the host of an agent that has just started are not up, and the setup waits
+    // for them: it is stopped there, twice, and is never `failed`. Nothing listens at the model.
+    let mut agent = start(&|status| status["connectors"]["claude-code"]["turns"] == 1);
+    let set = ask(
+        r#"settings-set {"model":{"base_url":"http://127.0.0.1:1/v1","model":"m","api_key":"k"}}"#,
+    );
+    assert!(set.get("error").is_none(), "{set}");
+    let started = ask(r#"dashboard-setup-start {"days":3000}"#);
+    assert_eq!(started["state"], "writing_files", "{started}");
+    for _ in 0..2 {
+        terminate(&mut agent);
+        let left = state();
+        assert_eq!(left["step"], "writing_files", "{left}");
+        assert_eq!(left["interrupted"], true, "{left}");
+        assert_eq!(left["resumes"], 0, "{left}");
+        agent = start(&|_| true);
+        let again = ask("dashboard-setup-status");
+        assert_eq!(again["state"], "writing_files", "{again}");
+    }
+    drop(agent);
+    let _ = std::fs::remove_dir_all(&dir);
+}

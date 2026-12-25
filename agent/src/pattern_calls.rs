@@ -29,7 +29,7 @@ use crate::session_files::Listed;
 use crate::session_guesses::{
     self, Guess, Guessing, Status, current, cut, json_object, quote_key, squeeze,
 };
-use crate::session_notes::{self, Error, Limits};
+use crate::session_notes::{self, Error, Limits, Watch};
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
 /// The state a read leaves, in the workspace.
@@ -315,7 +315,7 @@ pub async fn read_new(
     listed: &[Listed],
     ask: &dyn Ask,
     limits: Limits,
-    stop: &(dyn Fn() -> bool + Sync),
+    watch: &dyn Watch,
     meter: &Counter,
     guessing: &Guessing,
 ) -> Result<Report, Error> {
@@ -334,12 +334,14 @@ pub async fn read_new(
     }
     session_guesses::seed(workspace, &state.guesses)?;
     let read =
-        session_notes::read_in_rounds(workspace, &new, ask, limits, stop, meter, Some(guessing))
+        session_notes::read_in_rounds(workspace, &new, ask, limits, watch, meter, Some(guessing))
             .await?;
     if read.stopped {
         report.stopped = true;
         return Ok(report);
     }
+    // Also when an earlier read had read them all, and this one had no round.
+    watch.progress(new.len(), new.len());
     let guesses = session_guesses::merge(workspace)?;
     let touched: BTreeSet<String> = new
         .iter()
@@ -358,7 +360,7 @@ pub async fn read_new(
     }
     // At most `limits.round` calls run together, and a stop is read before each round.
     for round in again.chunks(limits.round.max(1)) {
-        if stop() {
+        if watch.stop() {
             report.stopped = true;
             return Ok(report);
         }

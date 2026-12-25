@@ -617,10 +617,15 @@ fn run() -> std::io::Result<()> {
 
     let result = rt.block_on(async {
         let stop_signal = async {
-            tokio::select! {
+            let signal = tokio::select! {
                 _ = term.recv() => "SIGTERM",
                 _ = int.recv() => "SIGINT",
+            };
+            // First of all: the run uses the host and the database that are stopped next.
+            if let Some(setup) = &setup {
+                setup.interrupt();
             }
+            signal
         };
         tokio::pin!(stop_signal);
         // The start future lives only inside this block, so a signal drops it before
@@ -725,6 +730,15 @@ fn run() -> std::io::Result<()> {
         stop_all(host, Some(&database)).await;
         result
     });
+    // The runtime goes when this function returns, and a setup run that is still on it would panic.
+    // The supervisor kills a worker that takes too long, so the wait is short; a run that outlasts
+    // it is kept for the next worker all the same.
+    if let Some(setup) = &setup {
+        setup.interrupt();
+        if !setup.wait_ended(std::time::Duration::from_secs(2)) {
+            eprintln!("the dashboard setup was still running when the agent stopped");
+        }
+    }
     // Only now may the follower stop: it is the last thing running besides the exit.
     drop(follow_alive);
     drop(screen_alive);

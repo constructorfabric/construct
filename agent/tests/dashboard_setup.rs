@@ -1257,6 +1257,134 @@ fn a_run_the_agent_did_not_live_to_end_starts_again_when_the_new_worker_resumes_
     open.store(true, Ordering::SeqCst);
 }
 
+/// Stops the runtime of the stand as the end of a worker does, with what runs on it.
+fn stop_runtime(stand: &mut Stand) {
+    let next = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    std::mem::replace(&mut stand.runtime, next).shutdown_background();
+}
+
+/// The state of the last run, as its file holds it.
+fn saved(stand: &Stand) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(stand.rig.data.join(STATE_FILE)).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn a_worker_that_stops_under_a_run_does_not_leave_it_failed() {
+    // The session waits for the model when the memory is locked: the worker stops the run, then
+    // its runtime goes.
+    let open = Arc::new(AtomicBool::new(false));
+    let turns = vec![Turn::Gated(Arc::clone(&open), Box::new(Turn::Text("done")))];
+    let mut stand = Stand::new(turns);
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    stand.ask("dashboard-setup-start");
+    wait_for("the first request", || !stand.rig.bodies().is_empty());
+
+    stand.rig.job.interrupt();
+    stop_runtime(&mut stand);
+    assert!(stand.rig.job.wait_ended(Duration::from_secs(5)));
+
+    let left = saved(&stand);
+    assert_eq!(left["step"], "reading_and_building", "{left}");
+    assert_eq!(left["interrupted"], true, "{left}");
+    assert_untouched(&stand, &before);
+    // The socket still answers for a moment: nothing starts on a worker that is ending.
+    assert!(stand.rig.job.start("").contains("closing the memory"));
+    open.store(true, Ordering::SeqCst);
+}
+
+/// A model that takes the notes of the sessions and never answers.
+#[derive(Default)]
+struct Silent {
+    asked: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Silent {
+    async fn ask(&self, _: &str, _: &str) -> construct_agent::activity::label::Answer {
+        self.asked.store(true, Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn a_worker_that_stops_while_the_sessions_are_read_does_not_leave_the_run_failed() {
+    let mut stand = Stand::new(Vec::new());
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    let model = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(model.clone());
+    let _ = job.start("");
+    wait_for("the first call", || model.asked.load(Ordering::SeqCst));
+
+    // The runtime goes at once, so the run panics on it: that is the end of the worker too.
+    job.interrupt();
+    stop_runtime(&mut stand);
+    assert!(job.wait_ended(Duration::from_secs(5)));
+
+    let left = saved(&stand);
+    assert_eq!(left["step"], "reading_and_building", "{left}");
+    assert_eq!(left["interrupted"], true, "{left}");
+    assert_untouched(&stand, &before);
+}
+
+#[test]
+fn a_run_stopped_with_its_worker_ends_at_once_and_goes_on_however_often_that_happens() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let silent = Arc::new(Silent::default());
+    let mut job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    // More often than a run that dies with its worker is started again.
+    for _ in 0..5 {
+        wait_for("a call", || silent.asked.swap(false, Ordering::SeqCst));
+        job.interrupt();
+        assert!(job.wait_ended(Duration::from_secs(2)));
+        job = stand.rig.job_with_notes(silent.clone());
+        assert!(job.resume(), "{}", job.status());
+    }
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    assert!(job.resume());
+    let done = wait_for_job(&job, "done");
+    assert_eq!(done["report"], REPORT);
+    assert_eq!(saved(&stand)["interrupted"], false);
+}
+
+#[test]
+fn a_run_the_person_cancelled_is_not_started_again_by_the_next_worker() {
+    let stand = Stand::new(Vec::new());
+    let silent = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    let _ = job.cancel();
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+    assert_eq!(saved(&stand)["step"], "cancelled");
+    assert!(!stand.rig.open_job(None).resume());
+}
+
+#[test]
+fn the_status_says_how_many_sessions_are_read() {
+    let stand = Stand::new(Vec::new());
+    let silent = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    assert_eq!(job.status()["progress"], json!({ "read": 0, "total": 3 }));
+    let _ = job.cancel();
+    let ended = wait_for_job(&job, "cancelled");
+    assert!(ended.get("progress").is_none(), "{ended}");
+}
+
 #[test]
 fn a_run_that_keeps_stopping_the_agent_is_started_again_only_a_few_times() {
     let stand = Stand::with(Vec::new(), |data| {

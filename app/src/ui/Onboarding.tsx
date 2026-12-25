@@ -36,12 +36,13 @@ import { BookOpen, Clock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
-import { isRunning, setupProgress } from '../dashboard-setup-protocol';
+import { isRunning, setupPercent } from '../dashboard-setup-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { connectorName } from './connector-name';
 import { OutcomeMessage } from './ModelSettingsForm';
 import type { OnboardingState } from './useOnboarding';
+import { SetupLeft } from './SetupLeft';
 import { useDashboardSetup } from './useDashboardSetup';
 import { ScreenGrants } from './ScreenGrants';
 
@@ -395,6 +396,7 @@ function Read({
   const running = state !== null && isRunning(state);
   const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
   const sessions = view.kind === 'ready' ? view.status.sessions : 0;
+  const progress = view.kind === 'ready' ? view.status.progress : undefined;
   return (
     <div id="onboarding-read" className={styles.onboardingStep}>
       <Say>{t('Onboarding.Read.Text')}</Say>
@@ -410,7 +412,8 @@ function Read({
       ) : null}
       {state === 'failed' && view.kind === 'ready' ? (
         <Alert id="onboarding-read-failed" variant="destructive" role="alert">
-          {t('DashboardSetup.Failed', { reason: view.status.error ?? '' })}
+          {t('DashboardSetup.Failed', { reason: view.status.error ?? '' })}{' '}
+          {t('DashboardSetup.FailedHelp')}
         </Alert>
       ) : null}
       {shown ? (
@@ -435,7 +438,13 @@ function Read({
             </CardAction>
           </CardHeader>
           <CardContent>
-            <Progress value={setupProgress[state]} aria-label={t('Onboarding.Read.Progress')} />
+            <Progress
+              value={setupPercent(state, progress)}
+              aria-label={t('Onboarding.Read.Progress')}
+            />
+            {running ? (
+              <SetupLeft id="onboarding-read-left" progress={progress} className={styles.setupText} />
+            ) : null}
           </CardContent>
         </Card>
       ) : null}

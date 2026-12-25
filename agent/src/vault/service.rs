@@ -80,10 +80,12 @@ impl<S: Storage> Service<S> {
         *lock(&self.control.status) = status;
     }
 
-    fn close(&mut self) -> io::Result<()> {
+    /// `why` goes to the agent's log when a session ends: fixed words, never a text of the person.
+    fn close(&mut self, why: &str) -> io::Result<()> {
         self.publish("locking", None);
         if let Some(worker) = self.worker.take() {
             drop(worker);
+            eprintln!("memory closed: {why}");
             if self.vault.active && self.vault.storage.healthy(&self.vault.root) {
                 let mount = self.vault.root.join("memory");
                 match queue::Collector::begin(&mount) {
@@ -147,8 +149,8 @@ impl<S: Storage> Service<S> {
     }
 
     fn change_privacy(&mut self, update: Update, epoch: u64) {
-        if self.unhealthy() {
-            let _ = self.close();
+        if let Some(why) = self.unhealthy() {
+            let _ = self.close(why);
             return;
         }
         let policy = *lock(&self.control.privacy);
@@ -181,7 +183,7 @@ impl<S: Storage> Service<S> {
             // The last write may have completed immediately before cancellation.
             let saved = Privacy::load(storage, root);
             *lock(&self.control.privacy) = saved;
-            let _ = self.close();
+            let _ = self.close("a lock came while the privacy settings changed");
             return;
         }
         match result {
@@ -209,13 +211,18 @@ impl<S: Storage> Service<S> {
             self.change_privacy(update, epoch);
             return;
         }
-        if self.close().is_err() {
+        let why = if action == Action::Lock {
+            "the app asked for it"
+        } else {
+            "it is opened again"
+        };
+        if self.close(why).is_err() {
             return;
         }
         if action != Action::Lock
             && self.control.current(epoch)
             && let Err(e) = self.open(epoch)
-            && self.close().is_ok()
+            && self.close("it could not be opened").is_ok()
         {
             let message = match e.kind() {
                 io::ErrorKind::PermissionDenied | io::ErrorKind::Interrupted => {
@@ -227,9 +234,15 @@ impl<S: Storage> Service<S> {
         }
     }
 
-    fn unhealthy(&mut self) -> bool {
-        self.worker.as_mut().is_some_and(|w| !w.alive())
-            || self.vault.active && !self.vault.storage.healthy(&self.vault.root)
+    /// Why the session cannot go on, when it cannot.
+    fn unhealthy(&mut self) -> Option<&'static str> {
+        if self.worker.as_mut().is_some_and(|w| !w.alive()) {
+            Some("its worker stopped")
+        } else if self.vault.active && !self.vault.storage.healthy(&self.vault.root) {
+            Some("its disk went away")
+        } else {
+            None
+        }
     }
 }
 
@@ -296,7 +309,7 @@ fn handle<S: Storage>(
     service.apply(action, epoch);
     let result = writeln!(stream, "{}", lock(&control.status));
     if result.is_err() {
-        service.close()?;
+        service.close("the app did not take the answer")?;
     }
     result
 }
@@ -350,7 +363,7 @@ pub fn run<S: Storage + 'static>(
         vault: Vault::new(root, storage),
         control: control.clone(),
     };
-    let _ = service.close();
+    let _ = service.close("the agent starts");
     start_collection(&service.vault.root, control.clone());
     let service = Arc::new(Mutex::new(service));
     let (requests, view) = (service.clone(), control.clone());
@@ -384,16 +397,23 @@ pub fn run<S: Storage + 'static>(
             if expire {
                 control.cancel();
             }
-            if let Ok(mut s) = service.try_lock()
-                && (expire || s.unhealthy())
-            {
-                let _ = s.close();
+            if let Ok(mut s) = service.try_lock() {
+                let why = if screen_locked {
+                    Some("the screen is locked or off")
+                } else if expire {
+                    Some("nobody was at the computer")
+                } else {
+                    s.unhealthy()
+                };
+                if let Some(why) = why {
+                    let _ = s.close(why);
+                }
             }
         }
         control.stopping.store(true, Ordering::SeqCst);
         control.cancel();
         let _ = fs::remove_file(socket);
-        lock(&service).close()
+        lock(&service).close("the agent stops")
     })
 }
 

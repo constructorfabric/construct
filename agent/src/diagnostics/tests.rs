@@ -174,3 +174,23 @@ fn relay_counts_exact_costs_even_after_a_log_failure() {
     assert_eq!(attempts, 2);
     assert_eq!(spend.check(0.0).spent.to_bits(), cost.to_bits());
 }
+
+#[test]
+fn a_panic_is_told_by_its_place_alone() {
+    for (file, name) in [
+        (
+            "agent/src/dashboard_setup.rs",
+            "agent/src/dashboard_setup.rs",
+        ),
+        (
+            "/Users/someone/.cargo/registry/src/index.crates.io-1949cf8c/tokio-1.54.1/src/time.rs",
+            "tokio-1.54.1/src/time.rs",
+        ),
+        ("/Users/someone/work/other.rs", "other.rs"),
+    ] {
+        assert_eq!(
+            Event::Panicked(file, 7).line(),
+            format!("panic at {name}:7")
+        );
+    }
+}

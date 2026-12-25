@@ -44,9 +44,11 @@ import {
 } from './memory-model';
 import type { Book, Card as CardData, Space, Thing } from './memory-model';
 import { tabLabel } from './memory-text';
+import { MemorySetupNotice } from './MemorySetupNotice';
 import { MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
 import { useMemory } from './useMemory';
+import { useSetupMemory } from './useSetupMemory';
 
 function unavailableText(reason: string): string {
   if (reason === reasonAgentNotRunning) {
@@ -450,14 +452,18 @@ interface ListState {
 export function MemoryPage({
   starting = false,
   onOpenSettings,
+  onOpenSetup,
   thing = null,
 }: {
   readonly onOpenSettings: () => void;
+  /** Shows the dashboard setup in Settings. */
+  readonly onOpenSetup: () => void;
   readonly starting?: boolean;
   /** A thing to open at once, as a link of a suggestion does. */
   readonly thing?: string | null;
 }): ReactNode {
   const { state, notice, deleting, remove, readNode } = useMemory(starting);
+  const setupMemory = useSetupMemory(starting);
   const [space, setSpace] = useState<Space>('work');
   const [kind, setKind] = useState('');
   /** The pages opened one from another; the last one shows. */
@@ -484,6 +490,7 @@ export function MemoryPage({
   const banner =
     state.kind === 'ready' ? (
       <>
+        <MemorySetupNotice memory={setupMemory} onOpenSetup={onOpenSetup} />
         {state.matching === 'unavailable' && (
           <Alert id="memory-matching" role="status">
             {t('MemoryPage.Tracked.Unmatched')}

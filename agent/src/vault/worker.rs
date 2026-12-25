@@ -162,6 +162,7 @@ pub fn initialize() -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let (mut supervisor, spend) = diagnostics::connect()?;
+    diagnostics::note_panics();
     SPEND
         .set(spend)
         .map_err(|_| io::Error::other("worker already started"))?;
