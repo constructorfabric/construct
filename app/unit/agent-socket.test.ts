@@ -95,6 +95,102 @@ describe('readAgentStatus', () => {
     );
   });
 
+  it('reads the status of an agent after ten passes of the suggester', async () => {
+    const pass = {
+      asked: 1,
+      at: '2026-12-25T12:50:14.562476Z',
+      bad_fields: 0,
+      closed: 0,
+      closed_held: 0,
+      dropped: 0,
+      given_up: 0,
+      held: 0,
+      held_now: 0,
+      known: 0,
+      missing: 0,
+      new: 0,
+      put_back: 0,
+      released: 0,
+      superseded: 0,
+      unreadable: 0,
+    };
+    const reply = JSON.stringify({
+      status: 'running',
+      version: '0.1.0',
+      pid: 7,
+      database: { state: 'ready' },
+      construct: { state: 'ready' },
+      connectors: {
+        chatgpt: { not_installed: true, scanning: false, skipped: 0, turns: 0 },
+        'claude-app': { not_installed: true, scanning: false, skipped: 0, turns: 0 },
+        'claude-code': {
+          last_turn: '2026-12-25T12:50:46.328224Z',
+          scanning: false,
+          skipped: 0,
+          turns: 1013,
+        },
+        codex: { scanning: false, skipped: 0, turns: 0 },
+      },
+      model: 'claude-sonnet-4-5',
+      model_state: 'configured',
+      spend_cap: { state: 'under', cap_usd_per_hour: 5, spent_usd: 0.4213 },
+      chat: {
+        found_in: '~/.local/bin',
+        harness: 'claude-code',
+        installed: true,
+        label: 'Claude Code (Team)',
+        path: '/Users/someone/.local/bin/claude',
+        result: 'works',
+        signed_in: true,
+        signed_in_with: 'Team',
+        text: 'Signed in with Team',
+        version: '2.1.355',
+      },
+      facts: {
+        added: 34,
+        backfill: { failed: 0, left: 0, sent: 0, state: 'idle', stored: 0, total: 0 },
+        error: 'the host stored nothing: timeout',
+        live: { calls: 161, failed: 5, queued: 1, sent: 165, stored: 19 },
+        refused: 0,
+        sent: 2194,
+        short: 71,
+        since: '2026-12-03T06:19:10.652425Z',
+        unsure: 0,
+      },
+      activity: { state: 'ready' },
+      screen: {
+        grants: [
+          { name: 'accessibility', state: 'granted' },
+          { name: 'automation', state: 'granted' },
+        ],
+        last_sample: '2026-12-25T12:51:20.573506Z',
+        samples_today: 1970,
+        state: 'collecting',
+        text: { last_read: '2026-12-25T12:51:07.957218Z', state: 'collecting' },
+      },
+      suggestions: {
+        last: pass,
+        recent: Array.from({ length: 10 }, () => pass),
+        held_now: 0,
+        totals: { ...pass, passes: 10 },
+      },
+      service: 'registered',
+    });
+    expect(reply.length).toBeGreaterThan(4096);
+    await withFakeAgent(
+      (client) => client.end(`${reply}\n`),
+      async (env) => {
+        expect(await readAgentStatus(env, 'linux')).toMatchObject({
+          state: 'running',
+          pid: 7,
+          startAtLogin: 'registered',
+          database: { state: 'ready' },
+          construct: { state: 'ready' },
+        });
+      },
+    );
+  });
+
   it('explains that the agent is not supported on Windows', async () => {
     expect(await readAgentStatus({}, 'win32')).toEqual({
       state: 'unknown',

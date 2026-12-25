@@ -25,7 +25,12 @@ export interface CallLimits {
   readonly maxReplyChars: number;
 }
 
-export const statusLimits: CallLimits = { deadlineMs: 2000, maxReplyChars: 4096 };
+/**
+ * `status`: besides the agent's own state the reply holds a part for each of its jobs (the tools it
+ * follows, Memory, the screen, the chat's harness and the last ten passes of the suggester), so it
+ * is a few kilobytes and grows with the tools installed. The cap leaves it plenty of room.
+ */
+export const statusLimits: CallLimits = { deadlineMs: 2000, maxReplyChars: 64 * 1024 };
 export const settingsLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 4096 };
 /**
  * `settings-get` and `settings-set`: the reply lists every application and website the screen has
