@@ -43,7 +43,6 @@ export interface Thread {
 }
 
 export interface ChatState {
-  readonly conversations: readonly ConversationSummary[];
   /** A text for the sidebar when the list or a delete did not work. */
   readonly notice: string | null;
   /** The `key` of the open thread. */
@@ -70,7 +69,6 @@ function blank(key: string): Thread {
 }
 
 export const initialChatState: ChatState = {
-  conversations: [],
   notice: null,
   active: 'chat-0',
   threads: [blank('chat-0')],
@@ -78,7 +76,6 @@ export const initialChatState: ChatState = {
 };
 
 export type ChatAction =
-  | { readonly type: 'listed'; readonly conversations: readonly ConversationSummary[] }
   /** A list that is the agent's word now: a thread of a conversation it no longer has goes. */
   | { readonly type: 'reloaded'; readonly conversations: readonly ConversationSummary[] }
   | { readonly type: 'notice'; readonly notice: string | null }
@@ -162,7 +159,11 @@ export function threadRows(messages: readonly ChatMessage[]): readonly Row[] {
   messages.forEach((message, index) => {
     const previous = rows.at(-1);
     if (message.role === 'tool' && previous?.kind === 'tools') {
-      rows[rows.length - 1] = { ...previous, last: index, lines: [...previous.lines, message.text] };
+      rows[rows.length - 1] = {
+        ...previous,
+        last: index,
+        lines: [...previous.lines, message.text],
+      };
     } else if (
       message.role === 'tool' &&
       previous?.kind === 'message' &&
@@ -324,19 +325,20 @@ function ended(thread: Thread, call: Call, failure: Failure | null): Thread {
     failures:
       failure === null
         ? thread.failures
-        : [...thread.failures, { call: call.id, failure, message: call.message, stored: call.stored }],
+        : [
+            ...thread.failures,
+            { call: call.id, failure, message: call.message, stored: call.stored },
+          ],
   };
 }
 
 /** The reducer of the chat page: every change of what the window shows goes through it. */
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
-    case 'listed':
-      return { ...state, conversations: action.conversations, notice: null };
     case 'reloaded': {
       const known = new Set(action.conversations.map((entry) => entry.id));
       return keep(
-        { ...state, conversations: action.conversations, notice: null },
+        { ...state, notice: null },
         state.threads.filter(
           (thread) =>
             thread.conversation === '' || known.has(thread.conversation) || isAnswering(thread),

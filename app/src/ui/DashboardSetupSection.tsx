@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import { Alert, Button, Card, CardContent, Heading, Spinner } from '@gears-frontx/ui-kit';
 import { ChartColumn, Circle, CircleCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -8,6 +9,7 @@ import styles from './app.module.css';
 import { ButtonRow } from './components/ButtonRow';
 import { Markdown } from './markdown';
 import { formatSize } from './setup-text';
+import { SetupLeft } from './SetupLeft';
 import type { DashboardSetup, SetupView } from './useDashboardSetup';
 
 type ReadyView = Extract<SetupView, { kind: 'ready' }>;
@@ -32,9 +34,12 @@ function goToModel(): void {
 /** One step: an icon and a word, so the colour is never the only sign. */
 function StepRow({
   step,
+  loading,
   tone,
 }: {
   readonly step: (typeof steps)[number];
+  /** The step waits for the sessions to be collected. */
+  readonly loading: boolean;
   readonly tone: 'done' | 'running' | 'waiting';
 }): ReactNode {
   return (
@@ -46,7 +51,9 @@ function StepRow({
         {tone === 'waiting' && <Circle className={styles.checkSkipped} />}
       </span>
       <span className={styles.checkText}>
-        <span className={styles.checkName}>{t(`DashboardSetup.Step.${step}`)}</span>
+        <span className={styles.checkName}>
+          {loading ? t('DashboardSetup.StepLoading') : t(`DashboardSetup.Step.${step}`)}
+        </span>
         {t('DashboardSetup.Separator')}
         <span className={tone === 'waiting' ? styles.checkSkipped : undefined}>
           {tone === 'done'
@@ -84,6 +91,7 @@ function Progress({
           <StepRow
             key={step}
             step={step}
+            loading={index === current && status.loading === true}
             tone={index < current ? 'done' : index === current ? 'running' : 'waiting'}
           />
         ))}
@@ -98,6 +106,7 @@ function Progress({
           received: formatSize(status.received),
         })}
       </p>
+      <SetupLeft id="setup-left" progress={status.progress} className={styles.setupText} />
       <ButtonRow>
         <Button
           id="setup-cancel"
@@ -120,6 +129,7 @@ function Report({
   readonly status: SetupStatus;
   readonly onOpenDashboard: () => void;
 }): ReactNode {
+  const commands = useCommands();
   const report = status.report?.trim() ?? '';
   return (
     <>
@@ -137,7 +147,7 @@ function Report({
             ) : (
               <Markdown
                 text={report}
-                onOpenLink={(address) => void window.constructAgent.openLink(address)}
+                onOpenLink={(address) => void commands.openLink(address)}
                 imageLabel={t('Markdown.Image')}
               />
             )}
@@ -304,7 +314,7 @@ function ReadyBody({
       {status.state === 'done' && <Report status={status} onOpenDashboard={onOpenDashboard} />}
       {status.state === 'failed' && view.refused === null && (
         <Alert id="setup-failed" variant="destructive" role="alert" className={styles.outcome}>
-          {t('DashboardSetup.Failed', { reason })}
+          {t('DashboardSetup.Failed', { reason })} {t('DashboardSetup.FailedHelp')}
         </Alert>
       )}
       {view.refused !== null && (

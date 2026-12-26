@@ -1,3 +1,4 @@
+import { useChatDetail } from './ChatProvider';
 import {
   Alert,
   Bubble,
@@ -82,7 +83,6 @@ function today(): string {
 }
 
 export function ChatPage({
-  chat,
   modelSet,
   profileAvailable,
   onOpenSettings,
@@ -94,7 +94,6 @@ export function ChatPage({
   onScreen,
   onOpenLink,
 }: {
-  readonly chat: Chat;
   /** Whether the chat is on screen. A hidden chat loses its scroll offset, so it is put back on show. */
   readonly onScreen: boolean;
   /** Whether the chat is the page itself: only then its greeting is the heading of the window. */
@@ -114,6 +113,7 @@ export function ChatPage({
   /** Opens an address of an answer beside the chat: a web address or a page of the app. */
   readonly onOpenLink: (address: string) => void;
 }): ReactNode {
+  const chat = useChatDetail();
   const thread = activeThread(chat.state);
   const { messages, loading, loadError, failures } = thread;
   const active = thread.key;
@@ -169,6 +169,7 @@ export function ChatPage({
   if (shown.current.thread === thread.key && shown.current.place !== place) {
     // The agent named the new chat that is open: it is the same thread, with the place it has.
     positions.set(place, positionOf(positions, shown.current.place));
+    positions.delete(shown.current.place);
     shown.current = { thread: thread.key, place };
   }
   const position = positionOf(positions, place);

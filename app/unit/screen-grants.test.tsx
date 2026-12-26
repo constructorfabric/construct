@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AgentStatus } from '../src/agent-status';
 import { missingGrants, parseGrants } from '../src/screen-grants';
+import { createRendererClient } from '../src/ui/queries/client';
 import { ScreenGrants } from '../src/ui/ScreenGrants';
 
 const chromeOnly = {
@@ -49,7 +52,13 @@ describe('the browsers of the automation grant', () => {
       startAtLogin: 'registered',
       ...(grants === undefined ? {} : { grants }),
     };
-    const html = renderToStaticMarkup(<ScreenGrants status={status} />);
+    vi.stubGlobal('constructAgent', {});
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={createRendererClient()}>
+        <ScreenGrants status={status} />
+      </QueryClientProvider>,
+    );
+    vi.unstubAllGlobals();
     expect(html).toMatch(/id="screen-grant-automation-state"[^>]*>Allowed</);
     const list =
       /<ul[^>]*id="screen-grant-automation-browsers"[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '';

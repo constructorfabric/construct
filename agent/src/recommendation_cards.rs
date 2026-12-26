@@ -32,10 +32,10 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::activity::label::{Answer, Ask};
@@ -44,6 +44,8 @@ use crate::dashboard_numbers::{Numbers, RawDay, TrackerInput, read_days};
 use crate::recommendations::{
     Candidate, Category, MAX_RECOMMENDATIONS, candidates, candidates_for,
 };
+use crate::sync::lock;
+use crate::vault::checkpoint::Slot;
 
 const MAX_TITLE: usize = 60;
 const MAX_REASON: usize = 300;
@@ -53,7 +55,7 @@ const KEEP: usize = 4;
 pub const RETRY: Duration = Duration::from_mins(5);
 
 /// One recommendation, as a card shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Card {
     pub category: Category,
     /// The activity of the common list the recommendation is for.
@@ -290,11 +292,12 @@ pub async fn recommend(
 }
 
 /// The cards kept for one work.
+#[derive(Clone, Deserialize, Serialize)]
 struct Kept {
     key: u64,
     cards: Vec<Card>,
     /// When the cards stop standing for the answer; none for cards the model worded.
-    until: Option<Instant>,
+    until: Option<SystemTime>,
 }
 
 #[derive(Default)]
@@ -303,6 +306,39 @@ struct State {
     answers: VecDeque<Kept>,
     /// The key being asked for, when the model is asked.
     running: Option<u64>,
+    erasures: u64,
+}
+
+impl State {
+    fn open(slot: Slot) -> Arc<Mutex<Self>> {
+        let state = Arc::new(Mutex::new(Self {
+            answers: slot.take().unwrap_or_default(),
+            ..Self::default()
+        }));
+        let erased = state.clone();
+        slot.on_erase(move || {
+            let mut state = lock(&erased);
+            state.erasures += 1;
+            state.running = None;
+            state.answers.clear();
+        });
+        // Only completed calls survive a lock. Keep the original retry deadline.
+        let saved = state.clone();
+        slot.on_lock(move || {
+            let state = lock(&saved);
+            (!state.answers.is_empty()).then(|| state.answers.clone())
+        });
+        state
+    }
+
+    fn cached(&mut self, key: u64, found: &[Candidate], now: SystemTime) -> Option<Vec<Card>> {
+        self.answers
+            .retain(|kept| kept.until.is_none_or(|until| until > now));
+        self.answers
+            .iter()
+            .find(|kept| kept.key == key)
+            .and_then(|kept| counted(&kept.cards, found))
+    }
 }
 
 /// Reads what the recommendations are counted from, or says in a plain reason why it cannot (for
@@ -314,7 +350,7 @@ struct Inner {
     read: ReadSessions,
     runtime: tokio::runtime::Handle,
     retry: Duration,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 /// Answers `recommendations`. Cheap to clone.
@@ -349,7 +385,9 @@ fn counted(kept: &[Card], found: &[Candidate]) -> Option<Vec<Card>> {
         .iter()
         .map(|candidate| {
             kept.iter()
-                .find(|card| card.activity == candidate.activity)
+                .find(|card| {
+                    card.activity == candidate.activity && card.category == candidate.category
+                })
                 .map(|card| card.counted(candidate))
         })
         .collect()
@@ -370,6 +408,7 @@ fn reply(state: &str, cards: &[Card]) -> String {
 struct Finish {
     recommender: Recommender,
     key: u64,
+    erasures: u64,
     found: Vec<Candidate>,
     /// The cards and how many of them the model worded.
     made: Option<(Vec<Card>, usize)>,
@@ -380,13 +419,19 @@ impl Drop for Finish {
         let (cards, until) = match self.made.take() {
             // A model that worded none of them was not there, or not understood: ask again later.
             Some((cards, worded)) if worded > 0 => (cards, None),
-            Some((cards, _)) => (cards, Some(Instant::now() + self.recommender.inner.retry)),
+            Some((cards, _)) => (
+                cards,
+                Some(SystemTime::now() + self.recommender.inner.retry),
+            ),
             None => (
                 plain_cards(&self.found),
-                Some(Instant::now() + self.recommender.inner.retry),
+                Some(SystemTime::now() + self.recommender.inner.retry),
             ),
         };
         let mut state = self.recommender.state();
+        if self.erasures != state.erasures {
+            return;
+        }
         state.running = None;
         state.answers.retain(|kept| kept.key != self.key);
         state.answers.push_back(Kept {
@@ -421,7 +466,7 @@ impl Recommender {
                 read,
                 runtime,
                 retry: RETRY,
-                state: Mutex::new(State::default()),
+                state: State::open(Slot::for_model("recommendations")),
             }),
         }
     }
@@ -437,10 +482,7 @@ impl Recommender {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock(&self.inner.state)
     }
 
     fn days_of(argument: &str) -> Result<Vec<Day>, String> {
@@ -462,6 +504,7 @@ impl Recommender {
             Ok(days) => days,
             Err(reason) => return crate::ipc::error_response(&reason),
         };
+        let erasures = self.state().erasures;
         let tracked = match (self.inner.read)() {
             Ok(tracked) => tracked,
             Err(reason) => return crate::ipc::error_response(reason),
@@ -479,17 +522,11 @@ impl Recommender {
             return reply("done", &[]);
         }
         let key = key_of(&found);
-        let now = Instant::now();
         let mut state = self.state();
-        state
-            .answers
-            .retain(|kept| kept.until.is_none_or(|until| until > now));
-        if let Some(cards) = state
-            .answers
-            .iter()
-            .find(|kept| kept.key == key)
-            .and_then(|kept| counted(&kept.cards, &found))
-        {
+        if state.erasures != erasures {
+            return reply("done", &[]);
+        }
+        if let Some(cards) = state.cached(key, &found, SystemTime::now()) {
             return reply("done", &cards);
         }
         let plain = plain_cards(&found);
@@ -503,6 +540,7 @@ impl Recommender {
             let mut finish = Finish {
                 recommender: this.clone(),
                 key,
+                erasures,
                 found,
                 made: None,
             };
@@ -513,5 +551,93 @@ impl Recommender {
             );
         });
         reply("working", &plain)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::vault::checkpoint::{erase_for_test, flush_for_test};
+
+    struct NoCalls;
+
+    #[async_trait::async_trait]
+    impl Ask for NoCalls {
+        async fn ask(&self, _: &str, _: &str) -> Answer {
+            panic!("the cache should need no model call")
+        }
+    }
+
+    #[tokio::test]
+    async fn resumed_cards_use_current_counts_and_original_retry_deadlines() {
+        let root = std::env::temp_dir().join(format!("cards-lock-{}", uuid::Uuid::new_v4()));
+        let open = || State::open(Slot::test(&root, "recommendations"));
+        let initial = open();
+        let mut found = vec![Candidate {
+            category: Category::Consolidate,
+            activity: "Meetings".to_owned(),
+            occurrences: 5,
+            session_days: 5,
+            total_minutes: 120.0,
+            minutes_per_occurrence: 24.0,
+            occurrences_per_week: 5.0,
+            low: 18,
+            high: 36,
+            assumption: "Original estimate".to_owned(),
+        }];
+        let key = key_of(&found);
+        let until = SystemTime::now() + Duration::from_secs(20);
+        {
+            let mut state = lock(&initial);
+            state.running = Some(5);
+            let mut cards = plain_cards(&found);
+            state.answers.push_back(Kept {
+                key: 7,
+                cards: cards.clone(),
+                until: Some(until),
+            });
+            cards[0].title = "Group the meetings".to_owned();
+            state.answers.push_back(Kept {
+                key,
+                cards,
+                until: None,
+            });
+        }
+        flush_for_test(&root);
+        let mut resumed = Recommender::with_reader(
+            Arc::new(NoCalls),
+            Arc::new(|| Err("no sessions")),
+            tokio::runtime::Handle::current(),
+        );
+        Arc::get_mut(&mut resumed.inner).unwrap().state = open();
+        found[0].low = 23;
+        found[0].assumption = "Updated estimate".to_owned();
+        {
+            let mut state = resumed.state();
+            assert!(state.running.is_none());
+            assert!(
+                state
+                    .cached(7, &found, until - Duration::from_secs(1))
+                    .is_some()
+            );
+            assert!(state.cached(7, &found, until).is_none());
+            let cards = state.cached(key_of(&found), &found, until).unwrap();
+            assert_eq!(cards[0].title, "Group the meetings");
+            assert_eq!(cards[0].low, 23);
+            assert_eq!(cards[0].why, "Updated estimate");
+        }
+        let pending = Finish {
+            recommender: resumed.clone(),
+            key,
+            found,
+            erasures: 0,
+            made: None,
+        };
+        erase_for_test(&root);
+        drop(pending);
+        assert!(resumed.state().answers.is_empty());
+        flush_for_test(&root);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

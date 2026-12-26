@@ -12,10 +12,18 @@
 //! every clipping element above it (a scroll area, the page of a web view); an element that lies
 //! wholly outside that area is left out with everything under it, and so is one that shares no
 //! more than a strip one point thick with it: Chrome reports an element out of view as such a
-//! strip on an edge of the page. An element that does not say where it is, and a window that does
-//! not say where anything is, are read as before: the walk never gives an empty text for a tree
-//! that reports no frames. An element that is partly in view is kept, and what is under it is
-//! judged element by element.
+//! strip on an edge of the page, and on a Retina display the strip on the bottom or the right edge
+//! has no thickness at all. An element that does not say where it is, and a window that does not
+//! say where anything is, are read as before: the walk never gives an empty text for a tree that
+//! reports no frames. An element that is partly in view is kept, and what is under it is judged
+//! element by element.
+//!
+//! What an element shows can lie outside its own frame. The body of the page of Zulip is as high as
+//! the view and the messages overflow it, so in a chat scrolled to its newest message the body is
+//! out of view and all that the person sees is under it. So when none of the elements under one is
+//! in view, the walk looks under them, level by level, until something is in view. The strings of
+//! the elements out of view stay out. One element in view is enough to leave the others out with
+//! everything under them: the rows of a long chat that are scrolled away are never looked into.
 //!
 //! The walk is bounded three ways: by the elements it visits, by the characters it keeps and by a
 //! deadline. Each bound is checked between elements, before the next one is visited, so a window
@@ -36,7 +44,8 @@ use std::time::Instant;
 /// 71 long chat messages is 9,404 elements.
 pub const MAX_ELEMENTS: usize = 20_000;
 
-/// Where an element is on the screen: a rectangle in points, with a width and a height above zero.
+/// Where an element is on the screen: a rectangle in points. Its width, its height or both can be
+/// zero: such a frame has no area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     x: f64,
@@ -47,16 +56,23 @@ pub struct Frame {
 
 impl Frame {
     /// The frame of the rectangle with its top left corner at `x`, `y`. An element that reports no
-    /// number, an infinite one or no area says nothing of where it is, so there is no frame then.
+    /// number, an infinite one or a side below zero says nothing of where it is, so there is no
+    /// frame then.
     #[must_use]
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Option<Self> {
         let finite = [x, y, width, height].iter().all(|n| n.is_finite());
-        (finite && width > 0.0 && height > 0.0).then_some(Self {
+        (finite && width >= 0.0 && height >= 0.0).then_some(Self {
             x,
             y,
             width,
             height,
         })
+    }
+
+    /// Whether both sides are above zero.
+    #[must_use]
+    pub fn has_area(&self) -> bool {
+        self.width > 0.0 && self.height > 0.0
     }
 
     /// The area both frames hold, or `None` when they share none: frames that only touch along an
@@ -67,7 +83,7 @@ impl Frame {
         let top = self.y.max(other.y);
         let right = (self.x + self.width).min(other.x + other.width);
         let bottom = (self.y + self.height).min(other.y + other.height);
-        Self::new(left, top, right - left, bottom - top)
+        Self::new(left, top, right - left, bottom - top).filter(Self::has_area)
     }
 
     /// Whether the person sees any of the element at `self` in `area`: what the two frames share
@@ -78,6 +94,17 @@ impl Frame {
     pub fn seen_in(self, area: Self) -> bool {
         area.cut(self)
             .is_some_and(|shared| shared.width > EDGE_STRIP && shared.height > EDGE_STRIP)
+    }
+
+    /// Whether the element at `self`, which has no area, is one that Chrome puts on the bottom or
+    /// the right edge of `area` because it is out of view past that edge: on a Retina display the
+    /// strip it makes of such an element has no thickness (see [`Self::seen_in`]).
+    fn flat_on_far_edge_of(self, area: Self) -> bool {
+        let on = |at: f64, edge: f64| (at - edge).abs() <= EDGE_STRIP;
+        let on_bottom = self.height <= 0.0 && on(self.y, area.y + area.height);
+        let on_right = self.width <= 0.0 && on(self.x, area.x + area.width);
+        // One that is flat both ways says where it is only when it is on both edges.
+        (on_bottom || self.height > 0.0) && (on_right || self.width > 0.0)
     }
 }
 
@@ -93,7 +120,8 @@ pub trait Node: Sized {
     /// The elements under this one, in the order the window shows them.
     fn below(&self) -> Vec<Self>;
 
-    /// Where the element is on the screen, when it says. The default is an element that does not.
+    /// Where the element is on the screen, when it says; a frame with no area says so only on an
+    /// edge of what clips the element. The default is an element that does not say.
     fn frame(&self) -> Option<Frame> {
         None
     }
@@ -171,7 +199,8 @@ pub struct Walk {
     /// How many elements were visited.
     pub visited: usize,
     /// How many elements were left out because the person sees none of them (see
-    /// [`Frame::seen_in`]). What is under such an element is left out with it and is not counted.
+    /// [`Frame::seen_in`]). What is under such an element is not counted when it is left out with
+    /// it; when the walk looked under the element, each one there is counted by itself.
     pub skipped: usize,
     /// Why the walk ended.
     pub stop: Stop,
@@ -217,6 +246,76 @@ fn visible_under(area: Option<Frame>, frame: Option<Frame>) -> Option<Frame> {
     }
 }
 
+/// Elements that wait to be walked as one group: those under one element, or, when none of a group
+/// is in view, those under all of its elements.
+struct Group<N> {
+    /// The area the elements are seen in.
+    area: Option<Frame>,
+    /// Whether the elements above are out of view, so one that does not say where it is counts as
+    /// out of view too.
+    under_unseen: bool,
+    /// Whether one of the elements was in view.
+    seen: bool,
+    /// The elements out of view, while none was in view.
+    unseen: Vec<N>,
+}
+
+/// What the walk does next.
+enum Step<N> {
+    /// Looks at an element of the last group.
+    Element(N),
+    /// Every element of the last group was looked at, and all that is under them.
+    GroupEnd,
+}
+
+/// The groups the walk is in, from the root to the one it looks at, and the steps ahead of it.
+struct Ahead<N> {
+    groups: Vec<Group<N>>,
+    steps: Vec<Step<N>>,
+}
+
+impl<N: Node> Ahead<N> {
+    /// Puts the group of `elements` before everything else that is ahead.
+    fn push(&mut self, elements: Vec<N>, area: Option<Frame>, under_unseen: bool) {
+        if elements.is_empty() {
+            return;
+        }
+        self.groups.push(Group {
+            area,
+            under_unseen,
+            seen: false,
+            unseen: Vec::new(),
+        });
+        self.steps.push(Step::GroupEnd);
+        // The last step pushed is the next one: the elements go on from the last to the first.
+        self.steps
+            .extend(elements.into_iter().rev().map(Step::Element));
+    }
+
+    /// Ends the last group. When none of its elements was in view, what is under them is next:
+    /// the content of an element can lie outside its frame. An element that clips shows nothing
+    /// there. Gives whether `deadline` was kept.
+    fn end_group(&mut self, deadline: Instant) -> bool {
+        let Some(group) = self.groups.pop() else {
+            return true;
+        };
+        if group.seen {
+            return true;
+        }
+        let mut below = Vec::new();
+        for element in group.unseen {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            if !element.clips() {
+                below.extend(element.below());
+            }
+        }
+        self.push(below, group.area, true);
+        true
+    }
+}
+
 /// The strings of the tree under `root` and `root` itself, one per line, in reading order, until
 /// the tree is done or a bound says stop. The frame of `root`, the window, is the area it is
 /// seen in.
@@ -229,22 +328,46 @@ pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
     let mut visited = 0;
     let mut skipped = 0;
     let mut stop = Stop::Done;
-    // Each element waits with the area it is seen in, which its parent decided.
-    let mut stack = vec![(root, None::<Frame>)];
-    while let Some((node, area)) = stack.pop() {
+    let mut ahead = Ahead {
+        groups: Vec::new(),
+        steps: Vec::new(),
+    };
+    ahead.push(vec![root], None, false);
+    while let Some(step) = ahead.steps.pop() {
+        let Step::Element(node) = step else {
+            if ahead.end_group(bounds.deadline) {
+                continue;
+            }
+            stop = Stop::Time;
+            break;
+        };
         // The time is checked before the frame is read: a frame is a call to the program of the
         // window, and a long row of elements that are all outside must not hold the walk up.
         if Instant::now() >= bounds.deadline {
             stop = Stop::Time;
             break;
         }
-        let frame = node.frame();
-        if let (Some(area), Some(frame)) = (area, frame)
-            && !frame.seen_in(area)
-        {
+        // An element always has its group: the group ends after the last of its elements.
+        let Some(group) = ahead.groups.last_mut() else {
+            break;
+        };
+        let area = group.area;
+        let reported = node.frame();
+        let frame = reported.filter(Frame::has_area);
+        let in_view = match (area, reported) {
+            (Some(area), Some(reported)) if reported.has_area() => reported.seen_in(area),
+            (Some(area), Some(reported)) if reported.flat_on_far_edge_of(area) => false,
+            _ => frame.is_some() || !group.under_unseen,
+        };
+        if !in_view {
             skipped += 1;
+            if !group.seen {
+                group.unseen.push(node);
+            }
             continue;
         }
+        group.seen = true;
+        group.unseen.clear();
         if visited >= bounds.elements {
             stop = Stop::Elements;
             break;
@@ -264,8 +387,7 @@ pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
         } else {
             area
         };
-        // The stack pops the last one pushed: the children go on it from the last to the first.
-        stack.extend(below.into_iter().rev().map(|child| (child, under)));
+        ahead.push(below, under, false);
     }
     Walk {
         text: lines.text,
@@ -321,7 +443,7 @@ pub fn with_header(title: &str, header: &str) -> String {
 /// the walk stopped before it was whole. The walk goes only into elements that reach into the band,
 /// and stops after [`HEADER_ELEMENTS`] elements or at `deadline`.
 pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
-    let Some(area) = window.frame() else {
+    let Some(area) = window.frame().filter(Frame::has_area) else {
         return String::new();
     };
     let Some(band) = Frame::new(area.x, area.y, area.width, HEADER_BAND.min(area.height)) else {
@@ -340,7 +462,7 @@ pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
             // would pass for the header.
             return String::new();
         }
-        if let Some(frame) = node.frame() {
+        if let Some(frame) = node.frame().filter(Frame::has_area) {
             if frame.cut(band).is_none() {
                 continue;
             }
@@ -892,6 +1014,33 @@ mod tests {
     }
 
     #[test]
+    fn what_chrome_puts_on_an_edge_out_of_view_with_no_area_is_not_in_the_text() {
+        // As the same probe of Zulip measured it on a Retina display: there the strip of what is
+        // below the view, or to the right of it, has no thickness at all. The page shows x 360 to
+        // 1206 and y 223 to 791.
+        let page = group(
+            &["Page"],
+            vec![
+                leaf("in view").at(650.0, 420.0, 549.0, 60.0),
+                leaf("below").at(650.0, 791.0, 549.0, 0.0),
+                leaf("right").at(1206.0, 300.0, 0.0, 17.0),
+                leaf("below and right").at(1206.0, 791.0, 0.0, 0.0),
+                leaf("flat in the page").at(650.0, 500.0, 549.0, 0.0),
+                leaf("nowhere").at(0.0, 791.0, 0.0, 0.0),
+            ],
+        )
+        .at(360.0, 223.0, 846.0, 568.0)
+        .clipping();
+        let tree = group(&["Window"], vec![page]).at(306.0, 191.0, 900.0, 600.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(
+            walk.text,
+            "Window\nPage\nin view\nflat in the page\nnowhere\n"
+        );
+        assert_eq!(walk.skipped, 3);
+    }
+
+    #[test]
     fn what_chrome_puts_on_the_edge_of_a_scrolling_element_in_the_page_is_not_in_the_text() {
         // As a probe of Chrome measured it: a chat whose messages scroll in an element of the
         // page, which Chrome reports as a plain group, not a scroll area. The messages scrolled
@@ -913,6 +1062,96 @@ mod tests {
         let walk = walk(tree, roomy());
         assert_eq!(walk.text, "Window\nChat\nnewest\n");
         assert_eq!(walk.skipped, 2);
+    }
+
+    #[test]
+    fn a_page_whose_body_is_scrolled_out_of_view_is_read_where_it_overflows_the_body() {
+        // As a probe of the web app of Zulip in an Electron window measured it: the body of the
+        // page is as high as the view and its content overflows it. With the chat scrolled to its
+        // newest message the body is far above the view, so it is a strip on the top edge of the
+        // page, and all that the page shows is under it.
+        let messages = group(
+            &[],
+            vec![
+                leaf("oldest").at(650.0, 223.0, 549.0, 1.0),
+                leaf("old").at(650.0, 223.0, 549.0, 1.0),
+                leaf("newest").at(650.0, 420.0, 549.0, 60.0),
+            ],
+        )
+        .at(650.0, 223.0, 549.0, 568.0);
+        let content = group(
+            &[],
+            vec![leaf("channels").at(360.0, 223.0, 282.0, 30.0), messages],
+        )
+        .at(360.0, 223.0, 846.0, 568.0);
+        let body = group(&["body"], vec![content]).at(360.0, 223.0, 846.0, 1.0);
+        let page = group(&["#issues"], vec![body])
+            .at(360.0, 223.0, 846.0, 568.0)
+            .clipping();
+        let tree = group(&["Window"], vec![page]).at(306.0, 191.0, 900.0, 600.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(walk.text, "Window\n#issues\nchannels\nnewest\n");
+        assert_eq!(walk.stop, Stop::Done);
+        // The body and the two messages: the strings of the body are not read.
+        assert_eq!(walk.skipped, 3);
+    }
+
+    #[test]
+    fn content_is_found_under_wrappers_in_wrappers_that_are_all_out_of_view() {
+        // Next to the inner wrapper is the line a page keeps for screen readers, a point in size.
+        let root = group(&["root"], vec![leaf("in view").at(0.0, 300.0, 500.0, 20.0)])
+            .at(0.0, 0.0, 1000.0, 1.0);
+        let live = leaf("for screen readers").at(0.0, 0.0, 1.0, 1.0);
+        let body = group(&["body"], vec![live, root]).at(0.0, 0.0, 1000.0, 1.0);
+        let page = group(&["Page"], vec![body])
+            .at(0.0, 0.0, 1000.0, 800.0)
+            .clipping();
+        let tree = group(&["Window"], vec![page]).at(0.0, 0.0, 1000.0, 800.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nPage\nin view\n");
+    }
+
+    #[test]
+    fn what_does_not_say_where_it_is_under_a_wrapper_out_of_view_is_not_in_the_text() {
+        let silent = group(
+            &["silent"],
+            vec![
+                leaf("silent too"),
+                leaf("in view").at(0.0, 300.0, 500.0, 20.0),
+            ],
+        );
+        let body = group(&["body"], vec![silent]).at(0.0, 0.0, 1000.0, 1.0);
+        let tree = group(&["Window"], vec![body]).at(0.0, 0.0, 1000.0, 800.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nin view\n");
+    }
+
+    /// Elements out of view, one in the other with no end.
+    struct OutOfView {
+        window: bool,
+    }
+
+    impl Node for OutOfView {
+        fn lines(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn below(&self) -> Vec<Self> {
+            vec![Self { window: false }]
+        }
+
+        fn frame(&self) -> Option<Frame> {
+            Frame::new(0.0, if self.window { 0.0 } else { 900.0 }, 100.0, 100.0)
+        }
+    }
+
+    #[test]
+    fn the_deadline_ends_a_look_under_elements_out_of_view_that_has_no_end() {
+        let bounds = Bounds {
+            deadline: Instant::now() + Duration::from_millis(50),
+            ..roomy()
+        };
+        let walk = walk(OutOfView { window: true }, bounds);
+        assert_eq!(walk.stop, Stop::Time);
+        assert_eq!(walk.visited, 1);
     }
 
     #[test]
@@ -1040,10 +1279,11 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_needs_numbers_and_an_area() {
+    fn a_frame_needs_numbers_and_sides_that_are_not_below_zero() {
         assert!(Frame::new(0.0, 0.0, 10.0, 10.0).is_some());
         assert!(Frame::new(-300.0, -5.0, 10.0, 10.0).is_some());
-        assert!(Frame::new(0.0, 0.0, 0.0, 10.0).is_none());
+        assert!(Frame::new(0.0, 0.0, 10.0, 10.0).is_some_and(|frame| frame.has_area()));
+        assert!(Frame::new(0.0, 0.0, 0.0, 10.0).is_some_and(|frame| !frame.has_area()));
         assert!(Frame::new(0.0, 0.0, 10.0, -1.0).is_none());
         assert!(Frame::new(f64::NAN, 0.0, 10.0, 10.0).is_none());
         assert!(Frame::new(0.0, f64::INFINITY, 10.0, 10.0).is_none());

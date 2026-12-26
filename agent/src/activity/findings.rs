@@ -436,8 +436,8 @@ impl Findings {
     pub fn link_tickets(&self, sessions: &mut [super::rules::SessionMinutes]) {
         for session in sessions {
             session.ticket_url = self.ticket_url(&session.ticket);
-            for task in session.tasks.iter_mut().filter(|t| !t.ticket.is_empty()) {
-                task.ticket_url = self.ticket_url(&task.ticket);
+            for ticket in session.tasks.iter_mut().flat_map(|t| &mut t.tickets) {
+                ticket.url = self.ticket_url(&ticket.id);
             }
         }
     }
@@ -819,7 +819,10 @@ mod tests {
             tasks: task_tickets
                 .iter()
                 .map(|ticket| super::super::tasks::Task {
-                    ticket: (*ticket).to_owned(),
+                    tickets: vec![super::super::tasks::TaskTicket {
+                        id: (*ticket).to_owned(),
+                        url: String::new(),
+                    }],
                     ..super::super::tasks::Task::default()
                 })
                 .collect(),
@@ -1132,7 +1135,8 @@ mod tests {
             .tasks
             .iter()
             .chain(&sessions[3].tasks)
-            .map(|t| t.ticket_url.as_str())
+            .flat_map(|t| &t.tickets)
+            .map(|t| t.url.as_str())
             .collect();
         assert_eq!(
             task_urls,

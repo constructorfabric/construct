@@ -534,6 +534,74 @@ fn a_host_that_cannot_erase_stops_the_read_before_anything_is_written() {
     assert!(stand.model.asked.lock().unwrap().is_empty());
 }
 
+#[test]
+fn a_first_read_started_again_by_a_new_worker_waits_for_the_host_to_be_up() {
+    let stand = Stand::new(&[], &json!({ "statements": [], "kinds": [] }));
+    // The worker before this one was stopped in the middle of the first read.
+    let state = json!({
+        "step": "reading_and_building",
+        "request": { "days": 30, "full": false },
+    });
+    std::fs::write(
+        stand
+            .rig
+            .data
+            .join(construct_agent::dashboard_setup::STATE_FILE),
+        state.to_string(),
+    )
+    .unwrap();
+    // The host of a worker that has just started is not up yet.
+    stand.rig.link.clear();
+    let job = stand.rig.open_job(None).with_notes(stand.model.clone());
+    assert!(job.resume());
+    thread::sleep(std::time::Duration::from_millis(700));
+    let going = job.status();
+    assert_eq!(going["state"], "writing_files", "{going}");
+
+    stand.rig.link.set(stand.host.connection());
+    let mut last = Value::Null;
+    wait_for("the end of the read", || {
+        last = job.status();
+        last["state"] == "done" || last["state"] == "failed"
+    });
+    assert_eq!(last["state"], "done", "{last}");
+}
+
+#[test]
+fn the_status_says_that_the_profile_is_not_whole_from_the_wipe_until_a_read_has_built_it_again() {
+    let stand = patterns_stand();
+    assert!(stand.job.status().get("memory").is_none());
+    // The profile is wiped and the sessions are read, and then the session cannot be reached.
+    let model = stand.rig.settings.model();
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    use_provider(&stand.rig.settings, closed);
+    let failed = stand.read();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(failed["memory"], "incomplete", "{failed}");
+    // The next worker still knows.
+    let next = stand.rig.open_job(None);
+    assert_eq!(next.status()["memory"], "incomplete");
+
+    let address = model.base_url.trim_start_matches("http://");
+    let address = address.split('/').next().unwrap().parse().unwrap();
+    use_provider(&stand.rig.settings, address);
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(done.get("memory").is_none(), "{done}");
+}
+
+#[test]
+fn a_host_that_cannot_be_asked_to_erase_leaves_the_profile_whole() {
+    let stand = Stand::new(&[], &json!({ "statements": [], "kinds": [] }));
+    stand.job_link_to_nothing();
+    let failed = stand.read();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert!(failed.get("memory").is_none(), "{failed}");
+}
+
 const RULE: &str = "I keep my code in git repositories.";
 const REVIEW: &str = "I review changes before they are merged.";
 const TEA: &str = "I drink tea while I read.";

@@ -1,3 +1,8 @@
+import { events, reads, unavailable } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentClient } from './queries/client';
+import { useShownError } from './queries/failure';
+import { useCommands } from './queries/commands';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { deleteAll } from '../chat-protocol';
 import type { ChatEvent, ConversationSummary } from '../chat-protocol';
@@ -12,8 +17,10 @@ import {
 } from './chat-state';
 import type { ChatState } from './chat-state';
 
+const emptyList: readonly ConversationSummary[] = [];
+
 export interface Chat {
-  readonly state: ChatState;
+  readonly state: ChatState & { readonly conversations: readonly ConversationSummary[] };
   readonly newChat: () => void;
   readonly open: (conversation: string) => void;
   /** Whether the message went out: not while the open conversation is being read. */
@@ -26,6 +33,7 @@ export interface Chat {
   /** Deletes every conversation; resolves with the agent's reason when it could not. */
   readonly removeAll: () => Promise<string | null>;
   /** Shows what the agent holds now: the list, and a new chat when the open one is gone. */
+  readonly clear: () => void;
   readonly reload: () => void;
 }
 
@@ -35,6 +43,7 @@ export interface Chat {
  * and the unmount of the hook. Any number of answers run at once, each under a name of its own.
  */
 export function useChat(agentRunning: boolean): Chat {
+  const commands = useCommands();
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   // What the callbacks below read when they run, so they stay the same function.
   const latest = useRef(state);
@@ -42,60 +51,56 @@ export function useChat(agentRunning: boolean): Chat {
   // The answers that have not ended. It is changed at once, where the state waits for a render.
   const live = useRef(new Set<string>());
   // Callers waiting for every answer to end.
-  const idleWaiters = useRef<(() => void)[]>([]);
-  // Whether a read of the list has worked since the window opened.
-  const listed = useRef(false);
-
-  /** Reads the list into the state; gives it, or `null` when it could not be read. */
-  const refresh = useCallback(async (): Promise<readonly ConversationSummary[] | null> => {
-    const result = await window.constructAgent.listConversations();
-    if (!result.ok) {
-      dispatch({ type: 'notice', notice: result.error });
-      return null;
-    }
-    listed.current = true;
-    dispatch({ type: 'listed', conversations: result.conversations });
-    return result.conversations;
-  }, []);
-
-  // The agent may not be ready when the window opens: a read that fails is tried again until one
-  // works, and the agent saying it is running is a reason to read at once.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-    const readUntilListed = (): void => {
-      if (listed.current) {
-        return;
-      }
-      void refresh().then((conversations) => {
-        if (conversations === null && !stopped) {
-          timer = setTimeout(readUntilListed, listRetryMs);
-        }
-      });
+  const idleWaiters = useRef(new Set<() => void>());
+  const closed = useRef(false);
+  const client = useQueryClient();
+  const list = useQuery({
+    queryKey: ['chat', 'list'],
+    queryFn: async () => {
+      const result = await reads()
+        .listConversations()
+        .catch(() => unavailable);
+      if (!result.ok) throw new Error(result.error);
+      return result.conversations;
+    },
+    refetchInterval: (query) => (query.state.data === undefined ? listRetryMs : false),
+    gcTime: 0,
+  });
+  const { data: conversations, refetch } = list;
+  const error = useShownError(list);
+  // An event may arrive after the agent built a snapshot but before it reached this window.
+  // Each refresh cancels the one before, which then answers with the newer list, not the old one.
+  const newest = useRef<Promise<readonly ConversationSummary[] | null>>(null);
+  const refresh = useCallback(() => {
+    const read = async (): Promise<readonly ConversationSummary[] | null> => {
+      if (closed.current || !currentClient(client)) return null;
+      await client.cancelQueries({ queryKey: ['chat', 'list'] });
+      if (closed.current || !currentClient(client)) return null;
+      const result = await refetch({ cancelRefetch: false });
+      if (newest.current !== mine) return newest.current;
+      if (result.isError || closed.current) return null;
+      dispatch({ type: 'notice', notice: null });
+      return result.data ?? null;
     };
-    readUntilListed();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [refresh]);
-
+    const mine = read();
+    newest.current = mine;
+    return mine;
+  }, [client, refetch]);
+  // A read started before the agent ran may still fail, so this one replaces it, not joins it.
   useEffect(() => {
-    if (agentRunning && !listed.current) {
-      void refresh();
-    }
-  }, [agentRunning, refresh]);
+    if (agentRunning && !conversations) void refresh();
+  }, [agentRunning, conversations, refresh]);
 
   /** The answer `call` is over: whoever waits for all of them to end is told when none is left. */
   const ended = useCallback((call: string): void => {
     live.current.delete(call);
     if (live.current.size === 0) {
-      idleWaiters.current.splice(0).forEach((resolve) => resolve());
+      idleWaiters.current.forEach((finish) => finish());
     }
   }, []);
 
   useEffect(() => {
-    return window.constructAgent.onChatEvent((event: ChatEvent) => {
+    return events().onChatEvent((event: ChatEvent) => {
       switch (event.event) {
         case 'start':
           dispatch({ type: 'started', call: event.call, conversation: event.conversation });
@@ -122,12 +127,16 @@ export function useChat(agentRunning: boolean): Chat {
     });
   }, [refresh, ended]);
 
-  useEffect(
-    () => () => {
-      void window.constructAgent.stopAllAnswers();
-    },
-    [],
-  );
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      idleWaiters.current.forEach((finish) => finish());
+      live.current.clear();
+      // Main also stops the streams on lock or renderer loss.
+      void commands.stopAllAnswers().catch(() => undefined);
+    };
+  }, [commands]);
 
   /** Sends `message` in the open thread; `retry` is the failed call whose message it is again. */
   const submit = useCallback(
@@ -139,8 +148,9 @@ export function useChat(agentRunning: boolean): Chat {
       const call = crypto.randomUUID();
       live.current.add(call);
       dispatch({ type: 'sending', call, message, retry });
-      void window.constructAgent
+      void commands
         .sendMessage({ call, conversation: thread.conversation, message })
+        .catch(() => ({ ok: false as const, error: 'unreachable' }))
         .then((result) => {
           if (!result.ok) {
             dispatch({ type: 'send-refused', call, reason: result.error });
@@ -149,24 +159,34 @@ export function useChat(agentRunning: boolean): Chat {
         });
       return true;
     },
-    [ended],
+    [commands, ended],
   );
 
-  const open = useCallback((conversation: string) => {
-    const kept = latest.current.threads.find((thread) => thread.conversation === conversation);
-    dispatch({ type: 'open', conversation });
-    // A thread that is held already has its messages; one that failed to read is read again.
-    if (kept !== undefined && kept.loadError === null) {
-      return;
-    }
-    void window.constructAgent.getConversation(conversation).then((result) => {
-      dispatch(
-        result.ok
-          ? { type: 'opened', conversation, messages: result.messages }
-          : { type: 'open-failed', conversation, error: result.error },
-      );
-    });
-  }, []);
+  const open = useCallback(
+    (conversation: string) => {
+      const kept = latest.current.threads.find((thread) => thread.conversation === conversation);
+      dispatch({ type: 'open', conversation });
+      // A thread that is held already has its messages; one that failed to read is read again.
+      if (kept !== undefined && kept.loadError === null) {
+        return;
+      }
+      void client
+        .fetchQuery({
+          queryKey: ['chat', 'thread', conversation],
+          queryFn: () => reads().getConversation(conversation),
+          gcTime: 0,
+        })
+        .catch(() => unavailable)
+        .then((result) => {
+          dispatch(
+            result.ok
+              ? { type: 'opened', conversation, messages: result.messages }
+              : { type: 'open-failed', conversation, error: result.error },
+          );
+        });
+    },
+    [client],
+  );
 
   const remove = useCallback(
     (which: string) => {
@@ -174,7 +194,7 @@ export function useChat(agentRunning: boolean): Chat {
       if (answeringConversations(latest.current).has(which)) {
         return;
       }
-      void window.constructAgent.deleteConversation(which).then((result) => {
+      void commands.deleteConversation(which).then((result) => {
         if (!result.ok) {
           dispatch({ type: 'notice', notice: result.error });
           return;
@@ -183,11 +203,15 @@ export function useChat(agentRunning: boolean): Chat {
         void refresh();
       });
     },
-    [refresh],
+    [commands, refresh],
   );
 
   return {
-    state,
+    state: {
+      ...state,
+      conversations: conversations ?? emptyList,
+      notice: state.notice ?? error?.message ?? null,
+    },
     newChat: useCallback(() => {
       dispatch({ type: 'new-chat' });
     }, []),
@@ -207,31 +231,44 @@ export function useChat(agentRunning: boolean): Chat {
       // The agent stops by conversation: one call stops the answers of all of its conversation. A
       // new chat that has no conversation yet has one answer.
       for (const call of calls.slice(0, 1)) {
-        void window.constructAgent.stopAnswer(call.id);
+        void commands.stopAnswer(call.id);
       }
-    }, []),
+    }, [commands]),
     remove,
     removeAll: useCallback(async () => {
       const result = await deleteAllChats({
         running: () => live.current.size > 0,
         stopAndWait: (ms) =>
           new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, ms);
-            idleWaiters.current.push(() => {
+            const finish = (): void => {
+              idleWaiters.current.delete(finish);
               clearTimeout(timer);
               resolve();
-            });
-            void window.constructAgent.stopAllAnswers();
+            };
+            const timer = setTimeout(finish, ms);
+            idleWaiters.current.add(finish);
+            void commands.stopAllAnswers().catch(finish);
           }),
-        remove: () => window.constructAgent.deleteConversation(deleteAll),
+        remove: async () => {
+          if (closed.current) return { ok: false, error: 'unreachable' };
+          return commands
+            .deleteConversation(deleteAll)
+            .catch(() => ({ ok: false as const, error: 'unreachable' }));
+        },
       });
       if (!result.ok) {
         return result.error;
       }
+      if (closed.current) return null;
       dispatch({ type: 'deleted-all' });
       await refresh();
       return null;
-    }, [refresh]),
+    }, [commands, refresh]),
+    clear: useCallback(() => {
+      live.current.clear();
+      idleWaiters.current.forEach((finish) => finish());
+      dispatch({ type: 'deleted-all' });
+    }, []),
     reload: useCallback(() => {
       void refresh().then((conversations) => {
         // The open conversation stays unless the agent no longer has it.

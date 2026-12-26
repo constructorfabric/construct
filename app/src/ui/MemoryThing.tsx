@@ -9,8 +9,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-  Badge,
   Button,
+  Separator,
   StatusDot,
   Text,
   VisuallyHidden,
@@ -22,22 +22,23 @@ import type { ReactNode } from 'react';
 import type { NodeResult } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { BackHeader } from './components/BackHeader';
 import { DelayedLoader } from './components/DelayedLoader';
 import { learnedSourceName } from './connector-name';
-import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
+import { dayText, dueMark, pageOf, relatedOf } from './memory-model';
 import type {
+  Book,
   Commitment,
   Decision,
   DueMark,
   Metric,
   Question,
+  Related,
   ThingPage,
-  TrackedPart,
 } from './memory-model';
-import { kindNoun, weeksText } from './memory-text';
+import { MemoryHeader } from './MemoryHeader';
 import { Panel, Rows } from './MemoryPanel';
-import { TrackedLinked, TrackedTasks } from './MemoryTracked';
+import { MemoryRelated, TextLink } from './MemoryRelated';
+import { ToolMark } from './ToolMark';
 import type { DeleteNotice } from './useMemory';
 
 function Mark({ mark }: { readonly mark: DueMark }): ReactNode {
@@ -123,23 +124,18 @@ function MetricRow({ item }: { readonly item: Metric }): ReactNode {
 
 function ThingBody({
   page,
-  tracked,
+  related,
   now,
   onOpen,
   onOpenSettings,
 }: {
   readonly page: ThingPage;
-  readonly tracked: TrackedPart | null;
+  readonly related: readonly Related[];
   readonly now: Date;
   readonly onOpen: (id: string) => void;
   readonly onOpenSettings: () => void;
 }): ReactNode {
   const { thing } = page;
-  // A thing the Time tracker links this one to is listed there, with its time, not again here.
-  const linked = new Set(
-    tracked?.linked.flatMap((group) => group.links.map((link) => link.id)) ?? [],
-  );
-  const related = page.related.filter((item) => !linked.has(item.id));
   const commitments = (title: string, items: readonly Commitment[]): ReactNode =>
     items.length === 0 ? null : (
       <Panel title={title}>
@@ -151,6 +147,9 @@ function ThingBody({
       {(thing.summary !== '' || page.rows.length > 0) && (
         <Panel title={t('MemoryPage.Section.Summary')}>
           {thing.summary !== '' && <p className={styles.thingSummary}>{thing.summary}</p>}
+          {thing.summary !== '' && page.rows.length > 0 && (
+            <Separator className={styles.thingSeparator} />
+          )}
           {page.rows.length > 0 && (
             <dl className={styles.thingFields}>
               {page.rows.map((row) => (
@@ -164,7 +163,6 @@ function ThingBody({
         </Panel>
       )}
       {commitments(t('MemoryPage.Section.Actions'), page.actions)}
-      {tracked !== null && <TrackedTasks part={tracked} kind={thing.kind} />}
       {page.metrics.length > 0 && (
         <Panel title={t('MemoryPage.Section.Metrics')}>
           <Rows items={page.metrics} row={(item) => <MetricRow item={item} />} />
@@ -177,9 +175,13 @@ function ThingBody({
             row={(item) => (
               <>
                 <span>
-                  <Button variant="link" size="sm" onClick={() => onOpen(item.id)}>
+                  <TextLink
+                    onClick={() => {
+                      onOpen(item.id);
+                    }}
+                  >
                     {item.name}
-                  </Button>
+                  </TextLink>
                   {item.what !== '' && <span> — {item.what}</span>}
                 </span>
                 {item.since !== null && (
@@ -194,10 +196,11 @@ function ThingBody({
       )}
       {page.learnedFrom.length > 0 && (
         <Panel title={t('MemoryPage.Section.Learned')}>
-          <ul className={styles.thingRows}>
+          <ul className={styles.learnedRows}>
             {page.learnedFrom.map((from) => (
               <li key={from.tool} className={styles.learnedRow}>
-                <span>{learnedSourceName(from.tool)}</span>
+                <ToolMark tool={from.tool} />
+                <span className={styles.learnedName}>{learnedSourceName(from.tool)}</span>
                 <Text typography="meta" tone="muted" render={<span />}>
                   {from.count === 1
                     ? t('MemoryPage.Learned.Once')
@@ -206,10 +209,9 @@ function ThingBody({
               </li>
             ))}
           </ul>
-          <Text typography="meta" tone="muted" render={<p />}>
-            <Button variant="link" size="sm" onClick={onOpenSettings}>
-              {t('MemoryPage.Learned.Settings')}
-            </Button>
+          <Text typography="meta" tone="muted" render={<p />} className={styles.learnedNote}>
+            {t('MemoryPage.Learned.Note')}{' '}
+            <TextLink onClick={onOpenSettings}>{t('MemoryPage.Learned.Settings')}</TextLink>
           </Text>
         </Panel>
       )}
@@ -229,30 +231,7 @@ function ThingBody({
           <Rows items={page.questions} row={(item) => <QuestionRow item={item} now={now} />} />
         </Panel>
       )}
-      {tracked !== null && <TrackedLinked part={tracked} onOpen={onOpen} />}
-      {related.length > 0 && (
-        <Panel title={t('MemoryPage.Section.Related')}>
-          <Rows
-            items={related}
-            row={(item) => (
-              <>
-                {isThingKind(item.kind) ? (
-                  <Button variant="link" size="sm" onClick={() => onOpen(item.id)}>
-                    {item.name}
-                  </Button>
-                ) : (
-                  <span>{item.name}</span>
-                )}
-                <Text typography="meta" tone="muted" render={<span />}>
-                  {item.summary === ''
-                    ? kindNoun(item.kind, item.space)
-                    : `${kindNoun(item.kind, item.space)} · ${item.summary}`}
-                </Text>
-              </>
-            )}
-          />
-        </Panel>
-      )}
+      <MemoryRelated items={related} onOpen={onOpen} />
     </>
   );
   return (
@@ -315,8 +294,7 @@ type Read =
 /** The page of one thing, from one node read; it is read again when the profile changes. */
 export function MemoryThing({
   id,
-  name,
-  tracked,
+  book,
   profile,
   notice,
   deleting,
@@ -327,10 +305,8 @@ export function MemoryThing({
   onOpenSettings,
 }: {
   readonly id: string;
-  /** The name the lists give the thing, the Time tracker's when it counted it; `''` for the profile's. */
-  readonly name: string;
-  /** What the Time tracker counted for the thing in its last days; `null` when it counted nothing. */
-  readonly tracked: TrackedPart | null;
+  /** The lists' own things: they name this one, by the Time tracker's name when it counted it. */
+  readonly book: Book;
   /** The profile as it was read; a new read makes this page read its node again. */
   readonly profile: unknown;
   readonly notice: DeleteNotice | null;
@@ -363,49 +339,21 @@ export function MemoryThing({
   }, [id, profile, readNode]);
   const now = new Date();
   const page = read.kind === 'ready' ? read.page : null;
-  // The lists name the thing before its read is back, so the title is there from the first moment.
-  const title = name || page?.thing.name;
+  // The lists know the thing before its read is back, so its name is there from the first moment.
+  const thing = book.things.find((one) => one.id === id) ?? page?.thing;
   return (
     <>
-      <BackHeader
-        id="memory-back"
-        title={title}
-        typography="display"
-        description={
-          page === null ? undefined : (
-            <span id="memory-thing-meta" className={styles.thingMeta}>
-              <Badge size="xs" variant="secondary">
-                {kindNoun(page.thing.kind, page.thing.space)}
-              </Badge>
-              {page.thing.status !== '' && (
-                <Badge size="xs" variant="outline">
-                  {page.thing.status}
-                </Badge>
-              )}
-              <Text typography="meta" tone="muted" render={<span />}>
-                {[
-                  tracked === null
-                    ? ''
-                    : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
-                  agoText(page.changed, now),
-                ]
-                  .filter((part) => part !== '')
-                  .join(' · ')}
-              </Text>
-            </span>
-          )
-        }
+      <MemoryHeader
+        thing={thing}
+        title={thing?.name}
         actions={
-          page === null ? undefined : (
+          page !== null &&
+          thing !== undefined && (
             <Forget
-              name={name || page.thing.name}
+              name={thing.name}
               disabled={deleting}
               onForget={() => {
-                onForget(
-                  id,
-                  name || page.thing.name,
-                  page.thing.kind === 'activity' && page.thing.space === 'work',
-                );
+                onForget(id, thing.name, thing.kind === 'activity' && thing.space === 'work');
               }}
             />
           )
@@ -450,7 +398,7 @@ export function MemoryThing({
             )}
             <ThingBody
               page={page}
-              tracked={tracked}
+              related={relatedOf(book, id, page.related)}
               now={now}
               onOpen={onOpen}
               onOpenSettings={onOpenSettings}

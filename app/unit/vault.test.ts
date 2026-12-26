@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AgentTimeoutError } from '../src/agent-socket';
 import { Vault, parseVault, vaultCommand, vaultRequired } from '../src/vault';
 import type { VaultStatus } from '../src/vault-protocol';
 
@@ -221,6 +222,37 @@ describe('memory lock controls', () => {
     await vault.poll();
     expect(vault.current.state).toBe('error');
     connected = true;
+    await vault.poll();
+    expect(vault.current).toEqual(locked);
+  });
+
+  it('keeps the session through a late status, and drops it when the agent stays silent', async () => {
+    const calls: string[] = [];
+    let late = false;
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        if (late) throw new AgentTimeoutError();
+        return line === 'memory-lock' ? locked : unlocked;
+      },
+      () => {},
+    );
+    await vault.run({ action: 'unlock' });
+    late = true;
+    await vault.poll();
+    await vault.poll();
+    expect(vault.current).toEqual(unlocked);
+    // An answer in between starts the count again.
+    late = false;
+    await vault.poll();
+    late = true;
+    await vault.poll();
+    await vault.poll();
+    expect(vault.current).toEqual(unlocked);
+    expect(calls).not.toContain('memory-lock');
+    await vault.poll();
+    expect(vault.current.state).toBe('error');
+    late = false;
     await vault.poll();
     expect(vault.current).toEqual(locked);
   });

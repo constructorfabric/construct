@@ -283,6 +283,10 @@ interface StandIn {
   readonly sets: Record<string, unknown>[];
   /** The `dashboard-setup-start` lines the window sent; the first read answers as running after one. */
   readonly starts: string[];
+  /** The status of the setup run after a start, beside the counts. */
+  run: Readonly<Record<string, unknown>>;
+  /** The `connectors` of its status, when it tells them. */
+  connectors: Readonly<Record<string, unknown>> | undefined;
 }
 
 function standIn(overrides: Partial<StandIn> = {}): StandIn {
@@ -295,6 +299,8 @@ function standIn(overrides: Partial<StandIn> = {}): StandIn {
     pid: 42,
     sets: [],
     starts: [],
+    run: { state: 'reading_and_building' },
+    connectors: undefined,
     ...overrides,
   };
 }
@@ -324,21 +330,16 @@ function standInReply(agent: StandIn, line: string): string {
   }
   if (line.startsWith('dashboard-setup-start')) {
     agent.starts.push(line);
-    return JSON.stringify({
-      state: 'reading_and_building',
-      sessions: 0,
-      text_bytes: 0,
-      sent: 0,
-      received: 0,
-    });
+    return JSON.stringify({ sessions: 0, text_bytes: 0, sent: 0, received: 0, ...agent.run });
   }
   if (line === 'dashboard-setup-status') {
-    const state = agent.starts.length === 0 ? 'idle' : 'reading_and_building';
-    return JSON.stringify({ state, sessions: 0, text_bytes: 0, sent: 0, received: 0 });
+    const run = agent.starts.length === 0 ? { state: 'idle' } : agent.run;
+    return JSON.stringify({ sessions: 0, text_bytes: 0, sent: 0, received: 0, ...run });
   }
   return runningReply({
     pid: agent.pid,
     ...(agent.host === undefined ? {} : { construct: { state: agent.host } }),
+    ...(agent.connectors === undefined ? {} : { connectors: agent.connectors }),
     screen: {
       state: 'off',
       samples_today: 0,
@@ -368,6 +369,32 @@ async function withQuestion(
     },
   );
 }
+
+test('while the sessions load the first read says so, and goes on when they are loaded', async ({
+  session,
+}) => {
+  const agent = standIn({
+    run: { state: 'writing_files', loading: true },
+    connectors: { 'claude-code': { turns: 0, skipped: 0, scanning: true } },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    const running = page.locator('#onboarding-read-running');
+    await expect(running).toHaveText('Loading your sessions…');
+    const tool = page.locator('#onboarding-tool-claude-code');
+    await expect(tool).toContainText('Loading sessions…');
+    await expect(tool).not.toContainText('Connected');
+    await expect(page.locator('#onboarding-read-failed')).toHaveCount(0);
+    await screenshotBothThemes(page, 'onboarding-loading-sessions');
+
+    agent.connectors = { 'claude-code': { turns: 40, skipped: 0, scanning: false } };
+    agent.run = { state: 'reading_and_building', sessions: 40 };
+    await expect(running).toHaveText('Reading and building your projects…', { timeout: waitMs });
+    await expect(tool).toContainText('Connected', { timeout: waitMs });
+    expect(agent.starts).toHaveLength(1);
+  });
+});
 
 test('apps and websites shows its permissions while it is on, and Allow saves it', async ({
   session,

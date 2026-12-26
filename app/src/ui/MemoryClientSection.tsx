@@ -1,8 +1,12 @@
+import { reads, unavailable } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentClient } from './queries/client';
+import { useCommands } from './queries/commands';
 import { Alert, Button } from '@gears-frontx/ui-kit';
 import { Plug, Unplug } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { MemoryClientResult, MemoryClient } from '../memory-client-protocol';
+import type { MemoryClient } from '../memory-client-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
@@ -42,30 +46,29 @@ const texts = {
  * Construct one of its MCP servers, and the same place takes it out.
  */
 export function MemoryClientSection({ target }: { readonly target: MemoryClient }): ReactNode {
-  const [result, setResult] = useState<MemoryClientResult | null>(null);
+  const commands = useCommands();
+  const client = useQueryClient();
+  const key = ['memoryClient', target];
+  const { data: result = null } = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      reads()
+        .getMemoryClient(target)
+        .catch(() => unavailable),
+  });
   const [pending, setPending] = useState<'connect' | 'disconnect' | null>(null);
   const text = texts[target];
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.getMemoryClient(target).then((read) => {
-      if (!cancelled) {
-        setResult(read);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [target]);
 
   const act = (kind: 'connect' | 'disconnect'): void => {
     setPending(kind);
     const call =
       kind === 'connect'
-        ? window.constructAgent.connectMemoryClient(target)
-        : window.constructAgent.disconnectMemoryClient(target);
+        ? commands.connectMemoryClient(target)
+        : commands.disconnectMemoryClient(target);
     void call.then((answer) => {
-      setResult(answer);
+      if (!currentClient(client)) return;
+      void client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, answer);
       setPending(null);
     });
   };

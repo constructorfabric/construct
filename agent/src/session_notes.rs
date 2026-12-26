@@ -105,6 +105,23 @@ impl From<WorkspaceError> for Error {
     }
 }
 
+/// What a reading asks its caller, and tells it. A closure that answers whether to stop is one.
+pub trait Watch: Sync {
+    /// Whether the reading is to end.
+    fn stop(&self) -> bool;
+
+    /// `read` of the `total` sessions of the reading are read, those of an earlier one included.
+    fn progress(&self, read: usize, total: usize) {
+        let _ = (read, total);
+    }
+}
+
+impl<F: Fn() -> bool + Sync> Watch for F {
+    fn stop(&self) -> bool {
+        self()
+    }
+}
+
 /// One piece of text for a call: a session, or a part of a long one.
 struct Unit {
     key: String,
@@ -118,8 +135,9 @@ struct Unit {
 }
 
 /// Reads the sessions of `listed` in rounds and writes their notes; those a notes file of the
-/// folder lists already are left. `stop` is asked before each round and while one runs: a stop
-/// drops the calls that are in flight. `meter` counts the bytes sent and received.
+/// folder lists already are left. `watch` is asked for a stop before each round and while one runs:
+/// a stop drops the calls that are in flight. It is told how many sessions are read at the start
+/// and after each round. `meter` counts the bytes sent and received.
 ///
 /// With `guessing` each call also checks the guesses against its sessions (see
 /// [`crate::session_guesses`]): the rules files of the folder are read first, in rounds of their
@@ -135,7 +153,7 @@ pub async fn read_in_rounds(
     listed: &[Listed],
     ask: &dyn Ask,
     limits: Limits,
-    stop: &(dyn Fn() -> bool + Sync),
+    watch: &dyn Watch,
     meter: &Counter,
     guessing: Option<&Guessing>,
 ) -> Result<Report, Error> {
@@ -149,8 +167,9 @@ pub async fn read_in_rounds(
 
     let mut sessions = order.into_iter();
     let mut ended = false;
+    watch.progress(0, listed.len());
     while !ended {
-        if stop() {
+        if watch.stop() {
             report.stopped = true;
             break;
         }
@@ -207,7 +226,7 @@ pub async fn read_in_rounds(
         );
         let results = tokio::select! {
             biased;
-            () = until_stopped(stop) => {
+            () = until_stopped(watch) => {
                 report.stopped = true;
                 break;
             }
@@ -240,8 +259,20 @@ pub async fn read_in_rounds(
             reset_refused(workspace, &refused, guessing.is_some())?;
             return Err(Error::Refused);
         }
+        tell_progress(watch, listed.len(), sessions.len(), &carried);
     }
     Ok(report)
+}
+
+/// Tells `watch` how many of the `total` sessions are read, when `left` are not begun and `carried`
+/// is what no round has taken yet: a session with a part there is not read.
+fn tell_progress(watch: &dyn Watch, total: usize, left: usize, carried: &[Unit]) {
+    let begun: BTreeSet<&str> = carried
+        .iter()
+        .filter(|unit| !unit.rule)
+        .map(|unit| unit.session.as_str())
+        .collect();
+    watch.progress(total - left - begun.len(), total);
 }
 
 /// Nothing was read yet, in this run or an earlier one: the model is the wrong one, or cannot
@@ -258,8 +289,9 @@ fn reset_refused(workspace: &Workspace, refused: &[String], guessing: bool) -> R
     Ok(())
 }
 
-async fn until_stopped(stop: &(dyn Fn() -> bool + Sync)) {
-    while !stop() {
+/// Ends once `watch` says to stop.
+pub(crate) async fn until_stopped(watch: &dyn Watch) {
+    while !watch.stop() {
         tokio::time::sleep(WATCH_EVERY).await;
     }
 }
@@ -986,6 +1018,50 @@ mod tests {
                 .any(|note| note.contains("/bad@") && note.contains(REFUSED))
         );
         assert_eq!(report.units, 4);
+    }
+
+    #[tokio::test]
+    async fn the_progress_counts_a_session_once_all_its_parts_are_read() {
+        #[derive(Default)]
+        struct Told(Mutex<Vec<(usize, usize)>>);
+        impl Watch for Told {
+            fn stop(&self) -> bool {
+                false
+            }
+            fn progress(&self, read: usize, total: usize) {
+                self.0.lock().unwrap().push((read, total));
+            }
+        }
+        let stand = Stand::new("progress");
+        // The first session fits a call; the second is cut into parts for several rounds.
+        let long = format!("{}\n", "y".repeat(90)).repeat(12);
+        let listed = [
+            stand.session("s0", 0, "short"),
+            stand.session("s1", 1, &long),
+        ];
+        let told = Told::default();
+        let limits = Limits {
+            call: 400,
+            round: 1,
+        };
+        let report = read_in_rounds(
+            &stand.workspace,
+            &listed,
+            &Fake::default(),
+            limits,
+            &told,
+            &Counter::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(report.units > 2, "{report:?}");
+        let told = told.0.into_inner().unwrap();
+        assert_eq!(told.first(), Some(&(0, 2)));
+        assert_eq!(told.last(), Some(&(2, 2)));
+        assert!(told.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        // While parts of the second are left, only the first is read.
+        assert!(told.iter().filter(|now| now.0 == 1).count() > 1, "{told:?}");
     }
 
     #[tokio::test]

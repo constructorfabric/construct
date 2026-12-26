@@ -1,3 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshSettings } from './queries/settings';
+import { useCommands } from './queries/commands';
 import { useState } from 'react';
 import type { AgentStatus } from '../agent-status';
 
@@ -41,6 +44,8 @@ export function useOnboarding(
   switchOn: boolean,
   status: AgentStatus | null,
 ): OnboardingState {
+  const client = useQueryClient();
+  const commands = useCommands();
   const asked = sources ?? [];
   const [stage, setStage] = useState<OnboardingStage>('start');
   // Every source starts off, as in the design; only the ones the person ticked are kept here.
@@ -58,12 +63,13 @@ export function useOnboarding(
       return;
     }
     setSaving(true);
-    const result = await window.constructAgent.answerCollection({
+    const result = await commands.answerCollection({
       allow,
       chosen: allow ? chosen : {},
     });
     setSaving(false);
     if (result.ok) {
+      refreshSettings(client);
       const collecting = allow && Object.values(chosen).some(Boolean);
       setError(null);
       setStage(collecting ? 'read' : 'declined');

@@ -1,3 +1,7 @@
+import { reads } from './queries/bridge';
+import { useQueryClient } from '@tanstack/react-query';
+import { latestWriter } from './queries/writer';
+import { useCommands } from './queries/commands';
 import {
   Alert,
   Button,
@@ -18,7 +22,7 @@ import {
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { isEmail } from '../feedback-draft';
 import type { FeedbackContext, FeedbackDraft, FeedbackMark } from '../feedback-protocol';
@@ -50,6 +54,10 @@ const emptyDraft: FeedbackDraft = {
  * what else goes with it. What the person filled in is kept when the window closes without a send.
  */
 export function FeedbackWindow(): ReactNode {
+  const commands = useCommands();
+  const client = useQueryClient();
+  const writer = useMemo(() => latestWriter(commands.saveFeedbackDraft), [commands]);
+  const sending = useRef(false);
   const [draft, setDraft] = useState<FeedbackDraft | null>(null);
   const [context, setContext] = useState<FeedbackContext | null>(null);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'editing' });
@@ -58,24 +66,42 @@ export function FeedbackWindow(): ReactNode {
   const [editing, setEditing] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
   // The screenshot as it was taken; the marks are drawn over a copy of it.
-  const source = useRef<HTMLCanvasElement>(document.createElement('canvas'));
+  const [canvas] = useState(() => document.createElement('canvas'));
+  const source = useRef(canvas);
   const preview = useRef<HTMLCanvasElement>(null);
   const locked = outcome.kind === 'sending' || outcome.kind === 'sent';
 
   useEffect(() => {
     let current = true;
     void Promise.all([
-      window.constructAgent.getFeedbackDraft(),
-      window.constructAgent.getFeedbackContext(),
+      client
+        .fetchQuery({
+          queryKey: ['feedback', 'draft'],
+          queryFn: () => reads().getFeedbackDraft(),
+          gcTime: 0,
+        })
+        .catch(() => null),
+      client
+        .fetchQuery({
+          queryKey: ['feedback', 'context'],
+          queryFn: () => reads().getFeedbackContext(),
+          gcTime: 0,
+        })
+        .catch(() => null),
     ]).then(([kept, said]) => {
       if (current) {
         setDraft(kept ?? emptyDraft);
         setContext(said);
       }
     });
-    void window.constructAgent
-      .getFeedbackPicture()
+    void client
+      .fetchQuery({
+        queryKey: ['feedback', 'picture'],
+        queryFn: () => reads().getFeedbackPicture(),
+        gcTime: 0,
+      })
       .then(async (taken) => {
+        if (!current) return;
         if (taken === null) {
           if (current) {
             setPicture('none');
@@ -96,14 +122,14 @@ export function FeedbackWindow(): ReactNode {
     return () => {
       current = false;
     };
-  }, []);
+  }, [client]);
 
   // What the person fills in is kept in main, for the next time the window opens.
   useEffect(() => {
-    if (draft !== null && outcome.kind !== 'sent') {
-      void window.constructAgent.saveFeedbackDraft(draft);
+    if (draft !== null && !sending.current) {
+      writer.put(draft);
     }
-  }, [draft, outcome.kind]);
+  }, [draft, writer]);
 
   const shotShown = picture === 'ready' && draft?.shot === true;
   const marks = draft?.marks ?? [];
@@ -129,7 +155,7 @@ export function FeedbackWindow(): ReactNode {
     picture !== 'pending';
 
   const send = (): void => {
-    if (!ready) {
+    if (!ready || sending.current) {
       return;
     }
     setOutcome({ kind: 'sending' });
@@ -144,13 +170,18 @@ export function FeedbackWindow(): ReactNode {
       }
     }
     const email = draft.contact ? draft.email.trim() : null;
-    void window.constructAgent
-      .sendFeedback({ text: draft.text, liked: draft.liked, screenshot, email })
+    sending.current = true;
+    void writer
+      .flush()
+      .then(() =>
+        commands.sendFeedback({ text: draft.text, liked: draft.liked, screenshot, email }),
+      )
       .then((result) => {
         if (result.ok) {
           setOutcome({ kind: 'sent', withShot: screenshot !== null, email });
-          void window.constructAgent.saveFeedbackDraft(null);
+          writer.put(null);
         } else {
+          sending.current = false;
           setOutcome({ kind: 'failed', error: result.error });
         }
       });
@@ -162,18 +193,18 @@ export function FeedbackWindow(): ReactNode {
     }
   };
   const close = (): void => {
-    void window.constructAgent.closeFeedback();
+    void writer.flush().then(commands.closeFeedback);
   };
   const edit = (): void => {
     setEditing(true);
-    void window.constructAgent.sizeFeedback('editor');
+    void commands.sizeFeedback('editor');
   };
   const leaveEditor = (next?: FeedbackMark[]): void => {
     if (next !== undefined) {
       change({ marks: next });
     }
     setEditing(false);
-    void window.constructAgent.sizeFeedback('form');
+    void commands.sizeFeedback('form');
   };
 
   if (editing) {

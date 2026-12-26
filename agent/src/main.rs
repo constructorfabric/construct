@@ -200,15 +200,22 @@ fn run() -> std::io::Result<()> {
     if let Some(pm_store) = &pm_store {
         activity.set_urgent(pm_store.clone());
     }
-    let model_state = construct_agent::model::ModelState::default()
-        .with_spend(construct_agent::vault::worker::spend());
     let settings = open_settings();
+    let model_state = construct_agent::model::ModelState::for_agent(settings.as_ref());
     let dashboard = open_dashboard(settings.clone());
     // Built before the socket server: a chat answer runs on this runtime, driven by the
     // thread of its connection.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Before the setup goes on and the socket answers: a memory that is locked as soon as it opens
+    // stops the agent here, and a signal nobody listens for would end it with nothing put away.
+    let (mut term, mut int) = rt.block_on(async {
+        Ok::<_, std::io::Error>((
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+        ))
+    })?;
     let link = construct_agent::chat::Link::default();
     let manage = open_manage(settings.as_ref(), &link, &model_state);
     // A timed pause ends through the same guard as any other switch-on.
@@ -396,6 +403,7 @@ fn run() -> std::io::Result<()> {
         os_tools,
         &access,
         &model_state,
+        &connectors,
     );
     if let (Some(phones), Some(chat)) = (&phones, &chat) {
         let live = construct_agent::phone::live::Live {
@@ -598,29 +606,33 @@ fn run() -> std::io::Result<()> {
     });
 
     // The log readers need no database: they scan on a thread of their own, so neither the
-    // first scan nor a slow disk holds up `status`. The thread stops when `follow_alive` is
-    // dropped, so it is kept until the agent stops (see the end of this function).
-    let follow_alive = spawn_follower(
+    // first scan nor a slow disk holds up `status`. Dropping the sender asks it to stop.
+    let mut follow_alive = Some(spawn_follower(
         &connectors,
         settings.as_ref(),
         observer,
         &activity,
         follow_erase,
-    );
-
-    let (mut term, mut int) = rt.block_on(async {
-        Ok::<_, std::io::Error>((
-            signal(SignalKind::terminate())?,
-            signal(SignalKind::interrupt())?,
-        ))
-    })?;
+    ));
 
     let result = rt.block_on(async {
         let stop_signal = async {
-            tokio::select! {
+            let signal = tokio::select! {
                 _ = term.recv() => "SIGTERM",
                 _ = int.recv() => "SIGINT",
+            };
+            // First of all: the run uses the host and the database that are stopped next, and it
+            // must not add to the queues once they are handed over.
+            if let Some(setup) = &setup {
+                setup.interrupt();
             }
+            if construct_agent::vault::worker_root().is_some() {
+                // Stop producing new inputs before handing the queues to the next worker.
+                drop(follow_alive.take());
+                drop(screen_reads_alive.take());
+                construct_agent::vault::worker::checkpoint();
+            }
+            signal
         };
         tokio::pin!(stop_signal);
         // The start future lives only inside this block, so a signal drops it before
@@ -725,7 +737,15 @@ fn run() -> std::io::Result<()> {
         stop_all(host, Some(&database)).await;
         result
     });
-    // Only now may the follower stop: it is the last thing running besides the exit.
+    // The runtime goes when this function returns, and a setup run that is still on it would panic.
+    // The supervisor kills a worker that takes too long, so the wait is short; a run that outlasts
+    // it is kept for the next worker all the same.
+    if let Some(setup) = &setup {
+        setup.interrupt();
+        if !setup.wait_ended(std::time::Duration::from_secs(2)) {
+            eprintln!("the dashboard setup was still running when the agent stopped");
+        }
+    }
     drop(follow_alive);
     drop(screen_alive);
     drop(looks_alive);
@@ -853,6 +873,7 @@ fn with_chat(
     os_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
     access: &construct_agent::ipc::ToolAccess,
     model_state: &construct_agent::model::ModelState,
+    scan: &construct_agent::follow::Stats,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::chat::Chat>,
@@ -929,6 +950,7 @@ fn with_chat(
                 manage,
                 activity,
                 model_state,
+                scan,
             );
             (server, Some(chat), setup)
         }
@@ -942,6 +964,8 @@ fn with_chat(
 /// Serve the setup of the dashboard as a background job that runs on `chat`. Without the
 /// workspace folder it answers an error.
 #[cfg(unix)]
+// One argument for each part the job is built over; a struct would only move the list.
+#[allow(clippy::too_many_arguments)]
 fn with_setup_job(
     server: construct_agent::ipc::Server,
     chat: &construct_agent::chat::Chat,
@@ -950,6 +974,7 @@ fn with_setup_job(
     manage: Option<&construct_agent::manage::Manager>,
     activity: &construct_agent::activity::Feed,
     model_state: &construct_agent::model::ModelState,
+    scan: &construct_agent::follow::Stats,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::dashboard_setup::SetupJob>,
@@ -964,6 +989,8 @@ fn with_setup_job(
     };
     let job =
         SetupJob::open(settings.clone(), chat.clone(), workspace, dir).with_feed(activity.clone());
+    // The first read of the session files may still go on when the person starts the setup.
+    let job = job.with_scan(scan.clone());
     let job = match manage {
         Some(manage) => job.with_facts(manage.clone()),
         None => job,

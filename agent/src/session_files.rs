@@ -13,7 +13,7 @@
 //! of a run that died go. One run at a time holds the folder; the caller starts the next only
 //! after it closed or dropped the last.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io::Read;
 use std::num::NonZeroU32;
@@ -503,13 +503,23 @@ const LONG_SESSION: usize = 30;
 /// The most turns, and the most characters of each, the excerpt of a long session keeps.
 const LONG_EXCERPT_TURNS: usize = 45;
 const LONG_EXCERPT_TURN: usize = 180;
+/// The most turns of the assistant that name a ticket an excerpt keeps, and the most characters of
+/// each and of one sentence or line of it.
+const TICKET_TURNS: usize = 6;
+const TICKET_TURN: usize = 600;
+const TICKET_PIECE: usize = 120;
+/// How much of a sentence an excerpt keeps before the ticket it names, in characters.
+const BEFORE_TICKET: usize = 60;
+/// The most names of tools that work on tickets an excerpt keeps.
+const TICKET_TOOLS: usize = 10;
 /// How the first turn of a resumed session begins: a summary of the earlier one, not the person.
 const CONTINUED: &str = "This session is being continued";
 
 /// A short account of a session for the labels: its header and up to [`EXCERPT_TURNS`] of its
 /// turns, spread over the whole session, each with what looks like a secret hidden first and then
 /// cut to [`EXCERPT_TURN`] characters, and the whole cut to `max`. A turn that ran unattended is
-/// left out. `None` when the session has nothing to say.
+/// left out. Of the assistant it holds only what was said of tickets ([`of_tickets`]). `None` when
+/// the session has nothing to say.
 pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize) -> Option<String> {
     let first = records
         .iter()
@@ -529,15 +539,18 @@ pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize)
         .ok()
         .and_then(|at| at.checked_sub(time::Duration::days(crate::activity::label::DAYS)))
         .and_then(|at| at.to_offset(time::UtcOffset::UTC).format(&Rfc3339).ok());
+    let recent = |at: &str| {
+        window
+            .as_deref()
+            .is_none_or(|from| compare_times(at, from).is_ge())
+    };
     let mut typed: Vec<(&Turn, String)> = records
         .iter()
         .filter_map(|r| match r {
             Record::Turn(t)
                 if t.role == Role::User
                     && t.author != Author::Unattended
-                    && window
-                        .as_deref()
-                        .is_none_or(|from| compare_times(&t.time, from).is_ge())
+                    && recent(&t.time)
                     && !t.text.trim_start().starts_with(CONTINUED) =>
             {
                 let own = own_words(&t.text.replace('\0', ""));
@@ -574,15 +587,144 @@ pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize)
         );
     }
     // The first and the last turn and the ones between at even steps.
-    let kept = typed.len().min(turns);
-    let picks: BTreeSet<usize> = (0..kept)
-        .map(|i| i * (typed.len() - 1) / (kept - 1).max(1))
-        .collect();
-    for (turn, masked) in picks.into_iter().filter_map(|i| typed.get(i)) {
+    for (turn, masked) in spread(typed.len(), turns)
+        .into_iter()
+        .filter_map(|i| typed.get(i))
+    {
         let text: String = one_line(masked).chars().take(size).collect();
         let _ = write!(out, "\n[{}] user: {text}\n", turn.time);
     }
+    out.push_str(&of_tickets(records.iter().filter(|r| recent(r.time()))));
     Some(out.chars().take(max).collect())
+}
+
+/// The places of at most `most` of `len` things: the first, the last and the ones between at even
+/// steps.
+fn spread(len: usize, most: usize) -> BTreeSet<usize> {
+    let kept = len.min(most);
+    (0..kept)
+        .map(|i| i * (len - 1) / (kept - 1).max(1))
+        .collect()
+}
+
+/// Whether the assistant names a ticket in `records`, so that an excerpt of them holds what it said.
+pub(crate) fn assistant_names_a_ticket(records: &[Record]) -> bool {
+    records.iter().any(|r| match r {
+        Record::Turn(t) => t.role == Role::Assistant && !tickets_named(&t.text).is_empty(),
+        _ => false,
+    })
+}
+
+/// What the assistant said of tickets, for the end of an excerpt; empty when it named none. A ticket
+/// made in the session has its number only here, never in the person's words. It is the sentences
+/// and lines that name a ticket, of up to [`TICKET_TURNS`] turns: those where a ticket is named for
+/// the first or the last time, since the first says that it was made and the last what came of it.
+/// The tools that work on tickets are named too: they tell a ticket that was made from one read.
+fn of_tickets<'a>(records: impl Iterator<Item = &'a Record>) -> String {
+    let mut said: Vec<(&str, Vec<String>, String)> = Vec::new();
+    let mut tools: BTreeSet<&str> = BTreeSet::new();
+    for record in records {
+        let used: &[String] = match record {
+            Record::Turn(t) => {
+                if t.role == Role::Assistant {
+                    let text = mask_secrets(&t.text.replace('\0', ""));
+                    let named = tickets_named(&text);
+                    if !named.is_empty() {
+                        said.push((&t.time, named, sentences_of_tickets(&text)));
+                    }
+                }
+                &t.tools
+            }
+            Record::Mark(m) => &m.tools,
+            Record::ToolCall(call) => std::slice::from_ref(&call.name),
+            Record::ToolResult(_) | Record::ScreenText(_) => &[],
+        };
+        tools.extend(used.iter().map(String::as_str).filter(|name| {
+            let name = name.to_lowercase();
+            name.contains("issue") || name.contains("ticket")
+        }));
+    }
+    if said.is_empty() {
+        return String::new();
+    }
+    said.sort_by(|a, b| compare_times(a.0, b.0));
+    // Where each ticket is named first and last.
+    let mut ends: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for (at, (_, named, _)) in said.iter().enumerate() {
+        for ticket in named {
+            ends.entry(ticket).or_insert((at, at)).1 = at;
+        }
+    }
+    let telling: Vec<usize> = ends
+        .values()
+        .flat_map(|&(first, last)| [first, last])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut out = "\nWhat the assistant said of tickets, in its words and not the person's. A ticket \
+                   named here may be one created or updated in the session, or one only mentioned:\n"
+        .to_owned();
+    for (time, _, text) in spread(telling.len(), TICKET_TURNS)
+        .into_iter()
+        .map(|i| &said[telling[i]])
+    {
+        let _ = write!(out, "\n[{time}] assistant: {text}\n");
+    }
+    if !tools.is_empty() {
+        let names: Vec<&str> = tools.into_iter().take(TICKET_TOOLS).collect();
+        let _ = write!(
+            out,
+            "\nThe tools for tickets the session used: {}\n",
+            one_line(&mask_secrets(&names.join(", ")))
+        );
+    }
+    out
+}
+
+/// The issue of a repository a text names: by the word before its number, by its link, or with its
+/// owner and repository. A number alone may be a pull request, a step or a color.
+#[allow(clippy::expect_used)] // The pattern is a constant, so a failure is a bug found by the tests.
+static NAMED_ISSUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:issues?|tickets?|bugs?)\s+#[1-9][0-9]{0,17}\b|/issues/[1-9][0-9]{0,17}\b|\b[\w.-]+/[\w.-]+#[1-9][0-9]{0,17}\b",
+    )
+    .expect("a constant pattern")
+});
+
+/// The tickets a text names, as it writes them.
+fn tickets_named(text: &str) -> Vec<String> {
+    let mut named = crate::activity::assign::tickets_in_text(text);
+    named.extend(NAMED_ISSUE.find_iter(text).map(|m| m.as_str().to_owned()));
+    named
+}
+
+/// The end of a line or of a sentence.
+#[allow(clippy::expect_used)] // The pattern is a constant, so a failure is a bug found by the tests.
+static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\r\n]+|[.!?]\s+").expect("a constant pattern"));
+
+/// The sentences and lines of `text` that name a ticket, each cut around it to [`TICKET_PIECE`]
+/// characters, on one line of at most [`TICKET_TURN`]. The line that introduces a list or a table
+/// ("I created two bugs:") comes with what it introduces, since it says what was done.
+fn sentences_of_tickets(text: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    let mut introduced: Option<&str> = None;
+    for piece in SENTENCE_END.split(text).map(str::trim) {
+        let first = tickets_named(piece)
+            .iter()
+            .filter_map(|ticket| piece.find(ticket.as_str()))
+            .min();
+        if let Some(first) = first {
+            if let Some(line) = introduced.take() {
+                kept.push(line.chars().take(TICKET_PIECE).collect());
+            }
+            let before = piece[..first].chars().count().saturating_sub(BEFORE_TICKET);
+            kept.push(piece.chars().skip(before).take(TICKET_PIECE).collect());
+        } else if piece.trim_end_matches(['*', '_']).ends_with(':') || piece.starts_with('#') {
+            introduced = Some(piece);
+        }
+    }
+    kept.join(" ; ").chars().take(TICKET_TURN).collect()
 }
 
 /// The blocks a person pastes or runs into a turn, and the marks of their images.
@@ -1017,6 +1159,134 @@ mod tests {
             !out.contains("assistant") && !out.contains("I will fix"),
             "{out}"
         );
+    }
+
+    /// The lines of an excerpt that hold what the assistant said of tickets.
+    fn of_tickets(out: &str) -> Vec<&str> {
+        out.lines()
+            .filter(|l| l.contains("] assistant: "))
+            .collect()
+    }
+
+    #[test]
+    fn an_excerpt_holds_what_the_assistant_said_of_tickets_and_nothing_else_of_it() {
+        let records = [
+            turn(
+                "s",
+                "2026-11-10T09:00:00Z",
+                Role::User,
+                "/w",
+                "File what we found as bugs",
+            ),
+            turn(
+                "s",
+                "2026-11-10T09:01:00Z",
+                Role::Assistant,
+                "/w",
+                "I will read the logs first. The parser looks fine.",
+            ),
+            mark(
+                "s",
+                "2026-11-10T09:02:00Z",
+                &["mcp__tracker__create_issue", "Read"],
+            ),
+            mark("s", "2026-11-10T09:03:00Z", &["mcp__tracker__create_issue"]),
+            turn(
+                "s",
+                "2026-11-10T09:04:00Z",
+                Role::Assistant,
+                "/w",
+                "The logs are long.\n\nI created two bugs:\n\n| WEB-41 | Login fails token=hunter22 |\n| WEB-42 | Footer is cut |\n\nNothing else to say.",
+            ),
+        ];
+        let out = excerpt("claude-code", "s", &records, 10_000).unwrap();
+        let said = of_tickets(&out);
+        assert_eq!(said.len(), 1, "{out}");
+        assert!(said[0].starts_with("[2026-11-10T09:04:00Z]"), "{out}");
+        // The line that says what was done with them comes along.
+        assert!(said[0].contains("I created two bugs:"), "{out}");
+        assert!(
+            said[0].contains("WEB-41") && said[0].contains("WEB-42"),
+            "{out}"
+        );
+        for left_out in ["parser", "logs", "Nothing else", "hunter22"] {
+            assert!(!out.contains(left_out), "{left_out}: {out}");
+        }
+        // The tools say that the tickets were created, and only those of a ticket are named.
+        assert_eq!(
+            out.matches("mcp__tracker__create_issue").count(),
+            1,
+            "{out}"
+        );
+        assert!(!out.contains("Read"), "{out}");
+    }
+
+    #[test]
+    fn an_issue_of_a_repository_the_assistant_names_is_a_ticket_and_a_pull_request_is_not() {
+        let said = |text: &str| {
+            let records = [
+                turn("s", "2026-11-10T09:00:00Z", Role::User, "/w", "go on"),
+                turn("s", "2026-11-10T09:01:00Z", Role::Assistant, "/w", text),
+            ];
+            let out = excerpt("claude-code", "s", &records, 10_000).unwrap();
+            of_tickets(&out).len()
+        };
+        assert_eq!(said("Opened issue #148 for it."), 1);
+        assert_eq!(said("Opened https://git.example/org/repo/-/issues/148"), 1);
+        assert_eq!(said("Opened pull request #149 for it."), 0);
+        assert_eq!(said("Step #2 is done, in UTF-8."), 0);
+    }
+
+    #[test]
+    fn what_the_assistant_said_of_many_tickets_stays_short_and_keeps_the_last_word() {
+        let mut records = vec![turn("s", "2026-11-10T08:00:00Z", Role::User, "/w", "go on")];
+        records.extend((0..50).map(|i| {
+            let ids = (0..60)
+                .map(|n| format!("Read WEB-{i}{n} {}", "x".repeat(300)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            turn(
+                "s",
+                &format!("2026-11-10T09:{i:02}:00Z"),
+                Role::Assistant,
+                "/w",
+                &ids,
+            )
+        }));
+        records.push(turn(
+            "s",
+            "2026-11-10T10:00:00Z",
+            Role::Assistant,
+            "/w",
+            &format!("{} In the end I created WEB-7.", "y".repeat(5_000)),
+        ));
+        let out = excerpt("claude-code", "s", &records, 20_000).unwrap();
+        assert!(out.chars().count() < 4_000, "{}", out.chars().count());
+        assert!(out.contains("I created WEB-7"), "{out}");
+    }
+
+    #[test]
+    fn what_the_assistant_said_before_the_window_of_a_resumed_session_is_left_out() {
+        let records = [
+            turn("s", "2026-08-01T09:00:00Z", Role::User, "/w", "old work"),
+            turn(
+                "s",
+                "2026-08-01T09:01:00Z",
+                Role::Assistant,
+                "/w",
+                "Created WEB-1.",
+            ),
+            turn("s", "2026-11-10T09:00:00Z", Role::User, "/w", "new work"),
+            turn(
+                "s",
+                "2026-11-10T09:01:00Z",
+                Role::Assistant,
+                "/w",
+                "Created WEB-2.",
+            ),
+        ];
+        let out = excerpt("claude-code", "s", &records, 10_000).unwrap();
+        assert!(out.contains("WEB-2") && !out.contains("WEB-1"), "{out}");
     }
 
     #[test]

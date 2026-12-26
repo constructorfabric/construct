@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import {
   Alert,
   Badge,
@@ -17,7 +18,7 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import { ArrowUp, ChevronDown, ChevronRight, CircleCheck } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
@@ -41,10 +42,9 @@ import type {
   Suggestion,
   SuggestionGroup,
   SuggestionChoice,
-  SuggestionPlace,
-  SuggestionUses,
 } from '../suggestions-protocol';
 import { t } from '../translation';
+import { SuggestionAgent, usePreview, useContinuation } from './queries/suggestions';
 import styles from './app.module.css';
 import { BackHeader } from './components/BackHeader';
 import { DelayedLoader } from './components/DelayedLoader';
@@ -131,9 +131,6 @@ function runOption(suggestion: Suggestion): string | null {
   return suggestion.choices.find((c) => c.id !== 'dismiss' && c.id !== ADD_ITEM_OPTION)?.id ?? null;
 }
 
-/** How long the typed words rest before the preview asks again: it follows the typing. */
-const previewRestMs = 300;
-
 /**
  * What the run will use: the folder it works in, and the skills and the preferences the agent
  * lists for the option, the same list its prompt carries. For the words the person is typing it
@@ -150,34 +147,9 @@ function RunPreview({
   /** The words typed so far, for the option `instruct`; `undefined` for any other. */
   readonly instruction?: string;
 }): ReactNode {
-  const [uses, setUses] = useState<SuggestionUses | null>(null);
-  const [place, setPlace] = useState<SuggestionPlace | null>(null);
-  useEffect(() => {
-    let current = true;
-    const ask = (): void => {
-      void window.constructAgent
-        .previewSuggestion(id, option, instruction)
-        .then((result) => {
-          if (current && result.ok) {
-            setUses(result.uses);
-            setPlace(result.place);
-          }
-        })
-        .catch(() => undefined);
-    };
-    // The one that is shown stays until the next answer comes, so typing does not make it blink.
-    const timer = window.setTimeout(
-      ask,
-      instruction === undefined || instruction === '' ? 0 : previewRestMs,
-    );
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [id, option, instruction]);
-  if (uses === null) {
-    return null;
-  }
+  const preview = usePreview(id, option, instruction);
+  if (!preview) return null;
+  const { uses, place } = preview;
   return (
     <section
       className={styles.runPreview}
@@ -351,12 +323,13 @@ function OptionItem({
  * Nothing is shown for what it does not know.
  */
 function Knows({ suggestion }: { readonly suggestion: Suggestion }): ReactNode {
+  const commands = useCommands();
   const { task, facts } = suggestion;
   const folder = suggestion.run?.folder ?? '';
   if (task === null && facts.length === 0 && folder === '') {
     return null;
   }
-  const open = (address: string): void => void window.constructAgent.openLink(address);
+  const open = (address: string): void => void commands.openLink(address);
   return (
     <section
       className={styles.suggestionKnows}
@@ -594,39 +567,8 @@ function ContinueInClaude({
   readonly id: string;
   readonly status: string;
 }): ReactNode {
-  const [available, setAvailable] = useState<'resume' | 'new' | null>(null);
-  const [opening, setOpening] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    setAvailable(null);
-    setFailure(null);
-    void window.constructAgent
-      .canContinueSuggestion(id)
-      .then((result) => {
-        if (current && result.ok) {
-          setAvailable(result.available ? result.mode : null);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      current = false;
-    };
-  }, [id, status]);
-  if (available === null) {
-    return null;
-  }
-  const open = (): void => {
-    setOpening(true);
-    setFailure(null);
-    void window.constructAgent
-      .continueSuggestion(id)
-      .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }))
-      .then((result) => {
-        setOpening(false);
-        setFailure(result.ok ? null : result.error);
-      });
-  };
+  const { available, open, opening, failure } = useContinuation(id, status);
+  if (!available) return null;
   return (
     <div className={styles.continueClaude} data-continue={id}>
       <Button variant="outline" disabled={opening} onClick={open}>
@@ -795,6 +737,7 @@ function SuggestionDetail({
   readonly onReply: (id: string, text: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
+  const commands = useCommands();
   const { choices } = suggestion;
   const group = groupOf(suggestion);
   const next = followUp(suggestion);
@@ -873,7 +816,7 @@ function SuggestionDetail({
         >
           <Markdown
             text={suggestion.run.message}
-            onOpenLink={(address) => void window.constructAgent.openLink(address)}
+            onOpenLink={(address) => void commands.openLink(address)}
             imageLabel={t('Markdown.Image')}
           />
         </div>
@@ -1184,6 +1127,7 @@ export function SuggestionsPage({
   const feed = useRunProgress(
     goingIds,
     opened === null ? null : { id: opened.id, running: openedRunning },
+    useContext(SuggestionAgent),
   );
   // Back to the list puts it where the person left it.
   useLayoutEffect(() => {
