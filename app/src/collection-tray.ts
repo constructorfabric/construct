@@ -299,7 +299,13 @@ export function trayView(input: TrayInput): TrayView {
       ...(own.length > problemLines
         ? [action('open-status', t('Tray.More', { count: own.length - problemLines }))]
         : []),
-      ...(reading ? [text(t('Tray.FirstRead', { percent: setupPercent(firstRead.state, firstRead.progress) }))] : []),
+      ...(reading
+        ? [
+            text(
+              t('Tray.FirstRead', { percent: setupPercent(firstRead.state, firstRead.progress) }),
+            ),
+          ]
+        : []),
       ...(reading && firstReadCost !== null ? [text(firstReadCostText(firstReadCost))] : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]

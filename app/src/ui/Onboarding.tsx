@@ -457,7 +457,11 @@ function Read({
               aria-label={t('Onboarding.Read.Progress')}
             />
             {running ? (
-              <SetupLeft id="onboarding-read-left" progress={progress} className={styles.setupText} />
+              <SetupLeft
+                id="onboarding-read-left"
+                progress={progress}
+                className={styles.setupText}
+              />
             ) : null}
           </CardContent>
         </Card>
