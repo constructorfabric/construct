@@ -14,6 +14,32 @@ const badgeVariants = {
   browser_not_running: 'secondary',
 } as const satisfies Record<GrantState, string>;
 
+/** A browser's own line is no alarm: the row's state says whether the browsers can be read at all. */
+const browserBadgeVariants = {
+  granted: 'success',
+  denied: 'secondary',
+  not_asked: 'secondary',
+  browser_not_running: 'secondary',
+} as const satisfies Record<GrantState, string>;
+
+function BrowserStates({ grant }: { readonly grant: Grant }): ReactNode {
+  if (grant.browsers === undefined) {
+    return null;
+  }
+  return (
+    <ul className={styles.grantBrowsers} id={`screen-grant-${grant.name}-browsers`}>
+      {grant.browsers.map((browser) => (
+        <li key={browser.name} className={styles.grantBrowser} data-state={browser.state}>
+          <Text className={styles.detail}>{browser.name}</Text>
+          <Badge size="xs" variant={browserBadgeVariants[browser.state]} data-state={browser.state}>
+            {t(`ScreenGrants.State.${browser.state}`)}
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function GrantRow({
   grant,
   onFailed,
@@ -30,6 +56,7 @@ function GrantRow({
         <Text tone="muted" className={styles.detail}>
           {t(`ScreenGrants.Reads.${grant.name}`)}
         </Text>
+        <BrowserStates grant={grant} />
       </div>
       {/* The word says the state; the badge colour only backs it up. */}
       <Badge

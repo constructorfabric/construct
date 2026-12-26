@@ -164,8 +164,15 @@ impl GrantState {
 pub struct Grant {
     pub name: &'static str,
     pub state: GrantState,
-    /// The browsers the state is about, named for the person, when it is about some of them.
-    pub browser: Option<String>,
+    /// The state of each browser, named for the person, when the grant is one per browser.
+    pub browsers: Vec<BrowserGrant>,
+}
+
+/// The state of one browser inside a grant that the person gives to each browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserGrant {
+    pub name: &'static str,
+    pub state: GrantState,
 }
 
 /// What the platform gives.
@@ -702,11 +709,16 @@ impl Screen {
             shown
                 .grants
                 .iter()
-                .map(|g| match &g.browser {
-                    Some(browser) => {
-                        json!({ "name": g.name, "state": g.state.as_str(), "browser": browser })
+                .map(|g| {
+                    let mut grant = json!({ "name": g.name, "state": g.state.as_str() });
+                    if !g.browsers.is_empty() {
+                        grant["browsers"] = g
+                            .browsers
+                            .iter()
+                            .map(|b| json!({ "name": b.name, "state": b.state.as_str() }))
+                            .collect();
                     }
-                    None => json!({ "name": g.name, "state": g.state.as_str() }),
+                    grant
                 })
                 .collect::<Vec<_>>()
         };

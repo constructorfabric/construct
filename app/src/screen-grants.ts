@@ -18,9 +18,17 @@ export const grantStates = ['granted', 'denied', 'not_asked', 'browser_not_runni
 
 export type GrantState = (typeof grantStates)[number];
 
+/** The state of one browser inside a grant the person gives to each browser, by the browser's name. */
+export interface BrowserGrant {
+  readonly name: string;
+  readonly state: GrantState;
+}
+
 export interface Grant {
   readonly name: GrantName;
   readonly state: GrantState;
+  /** The state of each browser, when the grant is one per browser; absent from an older agent. */
+  readonly browsers?: readonly BrowserGrant[];
 }
 
 export function isGrantName(value: unknown): value is GrantName {
@@ -39,8 +47,31 @@ export function parseGrants(screen: unknown): readonly Grant[] | undefined {
   if (!isRecord(screen) || !Array.isArray(screen.grants)) {
     return undefined;
   }
-  return screen.grants.flatMap((entry: unknown): Grant[] =>
-    isRecord(entry) && isGrantName(entry.name) && isGrantState(entry.state)
+  return screen.grants.flatMap((entry: unknown): Grant[] => {
+    if (!isRecord(entry) || !isGrantName(entry.name) || !isGrantState(entry.state)) {
+      return [];
+    }
+    const browsers = parseBrowsers(entry.browsers);
+    return [
+      {
+        name: entry.name,
+        state: entry.state,
+        ...(browsers.length === 0 ? {} : { browsers }),
+      },
+    ];
+  });
+}
+
+/** The browsers of one grant; a browser the app cannot name or whose state it does not know is skipped. */
+function parseBrowsers(browsers: unknown): BrowserGrant[] {
+  if (!Array.isArray(browsers)) {
+    return [];
+  }
+  return browsers.flatMap((entry: unknown): BrowserGrant[] =>
+    isRecord(entry) &&
+    typeof entry.name === 'string' &&
+    entry.name !== '' &&
+    isGrantState(entry.state)
       ? [{ name: entry.name, state: entry.state }]
       : [],
   );

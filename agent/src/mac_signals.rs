@@ -25,8 +25,10 @@
 //!
 //! * The open tab of Chrome or Safari, when one of them is in front, comes from
 //!   [`crate::browser_tabs`] through the browser's own Automation grant, which the person gives
-//!   to the agent for each browser. The grants of both browsers are shown as one `automation`
-//!   row that names the browsers that lack it; a browser that is not running is never started.
+//!   to the agent for each browser. The grants are shown as one `automation` row with the state
+//!   of each installed browser; one allowed browser is enough for the row, so a browser the
+//!   person does not use and did not allow is no alarm. A browser that is not running is never
+//!   started.
 //!   A tab that cannot be read leaves the window title alone as the reading.
 //! * The browsers are touched only by a read, which the sampler makes only while the person has
 //!   collection on, and never while the screen is locked: touching one is what makes the system
@@ -56,7 +58,9 @@ use objc2_foundation::{NSDate, NSFileManager, NSRunLoop, NSString};
 
 use crate::activity::screen_time::CALL_APPS;
 use crate::browser_tabs::{self, Browser, Osascript, Reach, ScriptRunner, TabRead};
-use crate::screen::{App, Failure, Grant, GrantState, Reading, Signals, Tab, at_computer};
+use crate::screen::{
+    App, BrowserGrant, Failure, Grant, GrantState, Reading, Signals, Tab, at_computer,
+};
 use crate::sync::lock;
 use crate::window_walk::{header_text, titled_by_header, with_header};
 
@@ -171,15 +175,19 @@ impl MacSignals {
         }
     }
 
-    /// The `automation` grant, from what the reads learned about each browser.
+    /// The `automation` grant, from what the reads learned about each installed browser.
     fn automation_grant(&self) -> Grant {
         let known = *lock(&self.browsers);
-        let (state, browser) =
-            automation_state(std::array::from_fn(|i| (Browser::ALL[i], known[i])));
+        let installed: Vec<(Browser, Reach)> = Browser::ALL
+            .into_iter()
+            .zip(known)
+            .filter(|(browser, _)| (self.installed)(*browser))
+            .collect();
+        let (state, browsers) = automation_state(&installed);
         Grant {
             name: AUTOMATION,
             state,
-            browser,
+            browsers,
         }
     }
 
@@ -253,29 +261,36 @@ fn browser_index(browser: Browser) -> usize {
         .unwrap_or_default()
 }
 
-/// The one state of the browsers' grant, and the browsers it is about when it is a missing one.
-/// A missing grant of any browser shows, whatever the other says; with none missing, one allowed
-/// browser is enough; with every browser closed there is nothing to ask. A browser that was never
-/// asked counts as not asked.
-fn automation_state(reaches: [(Browser, Reach); 2]) -> (GrantState, Option<String>) {
-    let named = |wanted: &[Reach]| {
-        let names: Vec<&str> = reaches
-            .iter()
-            .filter(|(_, reach)| wanted.contains(reach))
-            .map(|(browser, _)| browser.label())
-            .collect();
-        (!names.is_empty()).then(|| names.join(", "))
-    };
-    if let Some(names) = named(&[Reach::NotAllowed]) {
-        return (GrantState::Denied, Some(names));
-    }
-    if let Some(names) = named(&[Reach::Unknown]) {
-        return (GrantState::NotAsked, Some(names));
-    }
-    if reaches.iter().any(|(_, reach)| *reach == Reach::Allowed) {
-        (GrantState::Granted, None)
+/// The one state of the browsers' grant, and the state of each browser. One allowed browser is
+/// enough, whatever the others say; else a refused browser shows, then one never asked; with
+/// every browser closed there is nothing to ask.
+fn automation_state(reaches: &[(Browser, Reach)]) -> (GrantState, Vec<BrowserGrant>) {
+    let any = |wanted: Reach| reaches.iter().any(|(_, reach)| *reach == wanted);
+    let state = if any(Reach::Allowed) {
+        GrantState::Granted
+    } else if any(Reach::NotAllowed) {
+        GrantState::Denied
+    } else if any(Reach::Unknown) {
+        GrantState::NotAsked
     } else {
-        (GrantState::BrowserNotRunning, None)
+        GrantState::BrowserNotRunning
+    };
+    let browsers = reaches
+        .iter()
+        .map(|(browser, reach)| BrowserGrant {
+            name: browser.label(),
+            state: browser_state(*reach),
+        })
+        .collect();
+    (state, browsers)
+}
+
+fn browser_state(reach: Reach) -> GrantState {
+    match reach {
+        Reach::Allowed => GrantState::Granted,
+        Reach::NotAllowed => GrantState::Denied,
+        Reach::NotRunning => GrantState::BrowserNotRunning,
+        Reach::Unknown => GrantState::NotAsked,
     }
 }
 
@@ -442,7 +457,7 @@ impl Signals for MacSignals {
             Grant {
                 name: ACCESSIBILITY,
                 state,
-                browser: None,
+                browsers: Vec::new(),
             },
             self.automation_grant(),
         ]
@@ -781,6 +796,10 @@ mod tests {
         Instant::now() + Duration::from_secs(60)
     }
 
+    fn states(grant: &Grant) -> Vec<(&'static str, GrantState)> {
+        grant.browsers.iter().map(|b| (b.name, b.state)).collect()
+    }
+
     fn chrome_window(mode: &str) -> Answer {
         Answer::Text(format!(
             "window\u{1f}{mode}\u{1f}Docs\u{1f}https://example.org/d"
@@ -803,9 +822,15 @@ mod tests {
         let signals = MacSignals::with_runner(runner).with_installed(|_| true);
         let grants = signals.grants();
         assert_eq!(*calls.lock().unwrap(), 0);
-        // Nothing is learned yet: not asked, naming both browsers.
+        // Nothing is learned yet: not asked, for each browser.
         assert_eq!(grants[1].state, GrantState::NotAsked);
-        assert_eq!(grants[1].browser.as_deref(), Some("Chrome, Safari"));
+        assert_eq!(
+            states(&grants[1]),
+            [
+                ("Chrome", GrantState::NotAsked),
+                ("Safari", GrantState::NotAsked)
+            ]
+        );
     }
 
     #[test]
@@ -817,16 +842,27 @@ mod tests {
         };
         let closed = grant_for(|| Answer::Text("not-running".into()));
         assert_eq!(closed.state, GrantState::BrowserNotRunning);
-        assert_eq!(closed.browser, None);
+        assert_eq!(
+            states(&closed),
+            [
+                ("Chrome", GrantState::BrowserNotRunning),
+                ("Safari", GrantState::BrowserNotRunning)
+            ]
+        );
         let allowed = grant_for(|| Answer::Text("1".into()));
         assert_eq!(allowed.state, GrantState::Granted);
         let refused = grant_for(|| Answer::NotAllowed);
         assert_eq!(refused.state, GrantState::Denied);
-        assert_eq!(refused.browser.as_deref(), Some("Chrome, Safari"));
-        // Nothing clear: not asked, naming the browsers.
+        assert_eq!(
+            states(&refused),
+            [
+                ("Chrome", GrantState::Denied),
+                ("Safari", GrantState::Denied)
+            ]
+        );
+        // Nothing clear: not asked.
         let unknown = grant_for(|| Answer::Unavailable);
         assert_eq!(unknown.state, GrantState::NotAsked);
-        // A browser that is not installed has nothing to ask.
     }
 
     #[test]
@@ -837,8 +873,10 @@ mod tests {
         let _ = signals.browser_signals(None, false, far());
         // Only Safari was asked, and a Mac with only Safari reads by Safari.
         assert_eq!(*calls.lock().unwrap(), 1);
-        assert_eq!(signals.automation_grant().state, GrantState::Granted);
-        assert_eq!(signals.automation_grant().browser, None);
+        let grant = signals.automation_grant();
+        assert_eq!(grant.state, GrantState::Granted);
+        // Only the installed browser is listed.
+        assert_eq!(states(&grant), [("Safari", GrantState::Granted)]);
     }
 
     #[test]
@@ -850,10 +888,16 @@ mod tests {
             .expect("a tab");
         assert!(tab.private);
         assert_eq!(tab.title, "Docs");
-        // The other browser was touched, and its refusal shows.
+        // The other browser was touched, and its refusal shows on its own line.
         let grant = signals.automation_grant();
-        assert_eq!(grant.state, GrantState::Denied);
-        assert_eq!(grant.browser.as_deref(), Some("Safari"));
+        assert_eq!(grant.state, GrantState::Granted);
+        assert_eq!(
+            states(&grant),
+            [
+                ("Chrome", GrantState::Granted),
+                ("Safari", GrantState::Denied)
+            ]
+        );
     }
 
     #[test]
@@ -881,8 +925,8 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_of_the_front_browser_alone_names_only_that_browser() {
-        // Safari in front is refused, Chrome answers: only Safari is named.
+    fn a_refusal_of_the_front_browser_shows_on_its_line_while_the_other_one_reads() {
+        // Safari in front is refused, Chrome answers.
         let (runner, _) = Scripted::new(|| Answer::Text("2".into()), || Answer::NotAllowed);
         let signals = MacSignals::with_runner(runner).with_installed(|_| true);
         assert!(
@@ -891,8 +935,14 @@ mod tests {
                 .is_none()
         );
         let grant = signals.automation_grant();
-        assert_eq!(grant.state, GrantState::Denied);
-        assert_eq!(grant.browser.as_deref(), Some("Safari"));
+        assert_eq!(grant.state, GrantState::Granted);
+        assert_eq!(
+            states(&grant),
+            [
+                ("Chrome", GrantState::Granted),
+                ("Safari", GrantState::Denied)
+            ]
+        );
 
         // And the other way: Chrome in front is refused, Safari answers.
         let (runner, _) = Scripted::new(|| Answer::NotAllowed, || Answer::Text("2".into()));
@@ -903,7 +953,14 @@ mod tests {
                 .is_none()
         );
         let grant = signals.automation_grant();
-        assert_eq!(grant.browser.as_deref(), Some("Chrome"));
+        assert_eq!(grant.state, GrantState::Granted);
+        assert_eq!(
+            states(&grant),
+            [
+                ("Chrome", GrantState::Denied),
+                ("Safari", GrantState::Granted)
+            ]
+        );
     }
 
     #[test]
@@ -936,27 +993,31 @@ mod tests {
     }
 
     #[test]
-    fn one_browser_missing_its_grant_is_named_whatever_the_other_says() {
-        use Reach::{Allowed, NotAllowed, NotRunning};
+    fn one_allowed_browser_is_enough_and_each_browser_keeps_its_own_state() {
+        use Reach::{Allowed, NotAllowed, NotRunning, Unknown};
         let state = |chrome, safari| {
-            automation_state([(Browser::Chrome, chrome), (Browser::Safari, safari)])
+            automation_state(&[(Browser::Chrome, chrome), (Browser::Safari, safari)]).0
         };
+        assert_eq!(state(Allowed, NotAllowed), GrantState::Granted);
+        assert_eq!(state(NotAllowed, Allowed), GrantState::Granted);
+        assert_eq!(state(Allowed, Unknown), GrantState::Granted);
+        assert_eq!(state(Allowed, NotRunning), GrantState::Granted);
+        assert_eq!(state(NotAllowed, NotRunning), GrantState::Denied);
+        assert_eq!(state(NotAllowed, Unknown), GrantState::Denied);
+        assert_eq!(state(Unknown, NotRunning), GrantState::NotAsked);
+        assert_eq!(state(NotRunning, NotRunning), GrantState::BrowserNotRunning);
         assert_eq!(
-            state(NotAllowed, Allowed),
-            (GrantState::Denied, Some("Chrome".into()))
-        );
-        assert_eq!(
-            state(Allowed, NotAllowed),
-            (GrantState::Denied, Some("Safari".into()))
-        );
-        assert_eq!(state(Allowed, NotRunning), (GrantState::Granted, None));
-        assert_eq!(
-            state(NotRunning, NotRunning),
-            (GrantState::BrowserNotRunning, None)
-        );
-        assert_eq!(
-            state(Allowed, Reach::Unknown),
-            (GrantState::NotAsked, Some("Safari".into()))
+            automation_state(&[(Browser::Chrome, Allowed), (Browser::Safari, NotAllowed)]).1,
+            [
+                BrowserGrant {
+                    name: "Chrome",
+                    state: GrantState::Granted
+                },
+                BrowserGrant {
+                    name: "Safari",
+                    state: GrantState::Denied
+                },
+            ]
         );
     }
 
@@ -968,7 +1029,13 @@ mod tests {
         signals.remember(Browser::Chrome, Reach::Unknown);
         let grant = signals.automation_grant();
         assert_eq!(grant.state, GrantState::Denied);
-        assert_eq!(grant.browser.as_deref(), Some("Chrome"));
+        assert_eq!(
+            states(&grant),
+            [
+                ("Chrome", GrantState::Denied),
+                ("Safari", GrantState::BrowserNotRunning)
+            ]
+        );
     }
 
     #[test]
