@@ -402,6 +402,14 @@ function Workspace({
     }
   };
   useTrayShow(showFromTray);
+  // Settings asks the question again when a switch goes on before it is answered, even after Later.
+  const askConsent = (sources: readonly string[], switchOn: boolean): void => {
+    consent.ask(sources, switchOn);
+    if (onboarding.stage === 'later') {
+      onboarding.begin();
+    }
+    showChat('page');
+  };
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
@@ -651,6 +659,7 @@ function Workspace({
                   status={status}
                   onOpenDashboard={() => openPage('dashboard')}
                   onPairingClosed={setPairingCloseFailed}
+                  onAskConsent={askConsent}
                 />
               )}
             </PageFrame>

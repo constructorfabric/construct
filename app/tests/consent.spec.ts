@@ -6,6 +6,7 @@ import {
   expect,
   offInAgent,
   openApp,
+  openSettings,
   runningReply,
   test,
   withStandIn,
@@ -236,6 +237,33 @@ test('Later saves nothing, and the question comes back at the next start', async
     await expect(question(page)).toHaveAttribute('data-consent-question', 'asking');
     await expect(start(page)).toBeVisible();
   });
+});
+
+test('before the answer Settings shows every source off, and its switch asks the question again', async ({
+  session,
+}) => {
+  await unanswered(session);
+  await inApp(session, async (page) => {
+    await answerStart(page, 'later');
+    await page.locator('#onboarding-close').click();
+    await expect(page.locator('#onboarding')).toHaveCount(0);
+
+    await openSettings(page, 'Connection');
+    const master = page.getByRole('switch', { name: 'Collect from my coding tools' });
+    await expect(master).not.toBeChecked();
+    await expect(page.locator('#collection-unanswered')).toBeVisible();
+    for (const name of ['Claude Code', 'Codex', 'ChatGPT']) {
+      await expect(page.getByRole('switch', { name })).not.toBeChecked();
+    }
+    await expect(page.getByRole('switch', { name: 'Claude', exact: true })).not.toBeChecked();
+
+    await master.click();
+    await expect(pick(page)).toBeVisible();
+    for (const source of realSources) {
+      await expect(sourceBox(page, source)).not.toBeChecked();
+    }
+  });
+  expect(saved(session)).not.toHaveProperty('answered');
 });
 
 test('a Never the agent refuses shows the error, keeps the question, and Yes then shows none', async ({
