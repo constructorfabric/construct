@@ -1,23 +1,31 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CollectionSettingsForm } from '../src/ui/CollectionSettingsForm';
+import { createRendererClient } from '../src/ui/queries/client';
 import { settingsResult } from './settings-result';
 
 function form(answered: boolean): string {
   const loaded = settingsResult(true, answered);
-  return renderToStaticMarkup(
-    <CollectionSettingsForm
-      settings={loaded.collection}
-      reads={loaded.reads}
-      supportsScreen
-      status={null}
-      notice={null}
-      resumeRefused={null}
-      answered={answered}
-      onAsk={vi.fn()}
-      onSettings={vi.fn()}
-    />,
+  vi.stubGlobal('constructAgent', {});
+  const markup = renderToStaticMarkup(
+    <QueryClientProvider client={createRendererClient()}>
+      <CollectionSettingsForm
+        settings={loaded.collection}
+        reads={loaded.reads}
+        supportsScreen
+        status={null}
+        notice={null}
+        resumeRefused={null}
+        answered={answered}
+        onAsk={vi.fn()}
+        onSettings={vi.fn()}
+      />
+    </QueryClientProvider>,
   );
+  vi.unstubAllGlobals();
+  return markup;
 }
 
 describe('CollectionSettingsForm', () => {
