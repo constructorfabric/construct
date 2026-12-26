@@ -45,7 +45,7 @@ macro_rules! labelling {
         "`findings.json` has also `tasks`: for each session that is work, an object with `tool` and `session` (copy \
 them from the `tool:` and `session:` lines at the top of its file in `history`, never from the file name), `name` (a short name of \
 the task in your own words, three to eight words, never a quote or a copied sentence of a message, and never more than four words in a row as the session writes them), `product` (the product it is for, only when the \
-files show it, else leave it out), `ticket` (the id of the tracker ticket or issue this piece of work is for, only when the person's messages about it, or the branch the session shows, name one, else leave it out: like ABC-123 for a tracker with keys such as YouTrack, Jira or Linear, like owner/repo#148 for an issue of a GitHub or GitLab repository when the person's words, a link or the branch name its owner and its name, and like #148 when only the number is named, for the path of a folder is no name of an owner or a repository; never guess a number, an owner or a repository, never write a link, never a pull request, and never the ticket of another piece of work of the session), `epic` and `story` (the epic and the story of a tracker the work belongs to, by the name the files give, only when they show it, else leave them out) and `activity`. `activity` is what the person did and never their role. \
+files show it, else leave it out), `ticket` (the id of the tracker ticket or issue this piece of work is for: one that the person's messages about it, or the branch the session shows, name as its ticket, or one that was created or updated in the session as this piece of work, also when only the assistant names it; when it is for several, such as five bugs it filed, a list of them; else leave it out: like ABC-123 for a tracker with keys such as YouTrack, Jira or Linear, like owner/repo#148 for an issue of a GitHub or GitLab repository when the person's words, a link or the branch name its owner and its name, and like #148 when only the number is named, for the path of a folder is no name of an owner or a repository; never guess a number, an owner or a repository, never write a link, never a pull request, never a ticket that is only mentioned, such as one the work is related to, one it links to, or one read or found by a search on the way, and never the ticket of another piece of work of the session), `epic` and `story` (the epic and the story of a tracker the work belongs to, by the name the files give, only when they show it, else leave them out) and `activity`. `activity` is what the person did and never their role. \
 The file `activities.json` in the workspace folder is the common list of activities, in groups with a description and a \
 target frequency, and each activity with a definition and examples of its tasks: write the name of the activity exactly as the list does. \
 A session splits into tasks. A new task starts only when the person works toward a different result or on a different object \
@@ -111,8 +111,9 @@ address, and two repositories are two records. \
 ",
             labelling!(),
             "`setup-report.md` is a short plain text: what you found, and what you were unsure of. \
-Then build the page. Its file is `dashboards/activity.json`, which already shows the shape the page \
-needs: set its widgets, `hidden_projects` and `project_names` to suit this user's work. "
+Then set up the page. Its file is `dashboards/activity.json`: set its `hidden_projects` and `project_names` to \
+suit this user's work, and change nothing else in it. The widgets and their places are the app's: do not add, \
+remove, move or change one, for the app puts back whatever you change there. "
         )
     };
 }
@@ -169,8 +170,8 @@ const START: &str = "Set up my dashboard.";
 /// workspace already, and the person may have changed the dashboard since.
 const START_AGAIN: &str = "Set up my dashboard again. `findings.json` and `dashboards/activity.json` \
 are already in the workspace folder: read them first and start from them. The person may have hidden \
-or renamed projects and changed widgets, in the page or through the chat: keep every such change, \
-and add only what the sessions of `history` show that is new.";
+or renamed projects, in the page or through the chat: keep every such change, and add only \
+what the sessions of `history` show that is new.";
 
 /// The files of a setup run, as a setup on Claude Code sees them: it cannot note what it writes
 /// through the workspace, as the session's own tools do, and the app checks them after its turn.

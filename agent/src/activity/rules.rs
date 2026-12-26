@@ -108,9 +108,10 @@ fn line_part(part: &str) -> String {
     part.replace(LINE_SEPARATOR, " ")
 }
 
-/// What one session weighs in a minute when it has a single key; a session of several keys
-/// shares it. A multiple of every count of keys up to [`super::tasks::MAX_TASKS`].
-const WEIGHT: u64 = 840;
+/// What one session weighs in a minute when it has a single key; a session of several keys shares
+/// it. Every count of tasks up to 8, each of up to 8 tickets, divides it, and it is large enough that
+/// no ticket of [`super::tasks::MAX_TASKS`] tasks of [`super::tasks::MAX_TICKETS`] weighs nothing.
+const WEIGHT: u64 = 840 * 840;
 
 /// The tasks of a session that share a minute, by their place in `tasks` (which is not empty): the
 /// tasks of the part of the session the minute is in, and the tasks of the whole of it, which take
@@ -154,14 +155,15 @@ pub(crate) fn part_at(tasks: &[super::tasks::Task], minute: i64) -> Vec<usize> {
 }
 
 /// The keys a session counts under in a grouping: one, except for the groupings that tell the
-/// tasks of a session apart, which have one for each task.
+/// tasks of a session apart, which have one for each task. The keys of a task stand together: one,
+/// except for the groupings that tell its tickets apart, which have one for each ticket.
 fn group_keys(
     session: &SessionMinutes,
     grouping: Grouping,
     names: &BTreeMap<String, String>,
     day: &str,
     minute: i64,
-) -> Vec<String> {
+) -> Vec<Vec<String>> {
     let project = || names[&session.project].clone();
     let default = super::tasks::Task::default();
     let tasks: Vec<&super::tasks::Task> = if session.tasks.is_empty() {
@@ -181,65 +183,57 @@ fn group_keys(
             task.project.clone()
         }
     };
+    let each_task = |key: &dyn Fn(&super::tasks::Task) -> String| -> Vec<Vec<String>> {
+        tasks.iter().map(|t| vec![key(t)]).collect()
+    };
+    let each_ticket = |key: &dyn Fn(&super::tasks::Task, &str, &str) -> String| {
+        let own = (session.ticket.as_str(), session.ticket_url.as_str());
+        tasks
+            .iter()
+            .map(|t| {
+                let tickets = t.tickets_or(own).into_iter();
+                tickets.map(|(id, url)| key(t, id, url)).collect()
+            })
+            .collect()
+    };
     match grouping {
-        Grouping::Project => tasks.iter().map(|t| project_of(t)).collect(),
-        Grouping::TicketOrProject => tasks
-            .iter()
-            .map(|t| match t.ticket_or(&session.ticket) {
-                "" => format!("{} ({})", assign::NO_TICKET, project_of(t)),
-                ticket => ticket.to_owned(),
-            })
-            .collect(),
-        Grouping::Ticket => tasks
-            .iter()
-            .map(|t| match t.ticket_or(&session.ticket) {
-                "" => assign::NO_TICKET.to_owned(),
-                ticket => ticket.to_owned(),
-            })
-            .collect(),
-        Grouping::Tool => vec![session.tool.clone()],
+        Grouping::Project => each_task(&|t| project_of(t)),
+        Grouping::TicketOrProject => each_ticket(&|t, id, _| match id {
+            "" => format!("{} ({})", assign::NO_TICKET, project_of(t)),
+            id => id.to_owned(),
+        }),
+        Grouping::Ticket => each_ticket(&|_, id, _| match id {
+            "" => assign::NO_TICKET.to_owned(),
+            id => id.to_owned(),
+        }),
+        Grouping::Tool => vec![vec![session.tool.clone()]],
         Grouping::Collection if session.collection.is_empty() => {
-            vec![findings::NO_GROUP.to_owned()]
+            vec![vec![findings::NO_GROUP.to_owned()]]
         }
-        Grouping::Collection => vec![session.collection.clone()],
-        Grouping::Activity => tasks.iter().map(|t| t.activity_key().to_owned()).collect(),
-        Grouping::Product => tasks.iter().map(|t| t.product_key().to_owned()).collect(),
-        Grouping::Task => tasks
-            .iter()
-            .map(|t| t.key(t.ticket_or(&session.ticket)))
-            .collect(),
-        Grouping::Incoming => tasks.iter().map(|t| t.incoming_key().to_owned()).collect(),
-        Grouping::Meeting => tasks.iter().map(|t| t.meeting_key().to_owned()).collect(),
-        Grouping::Epic => tasks.iter().map(|t| t.epic_key().to_owned()).collect(),
-        Grouping::Story => tasks.iter().map(|t| t.story_key().to_owned()).collect(),
-        Grouping::Line => tasks
-            .iter()
-            .map(|task| {
-                let (ticket, url) = if task.ticket.is_empty() {
-                    (session.ticket.as_str(), session.ticket_url.as_str())
-                } else {
-                    (task.ticket.as_str(), task.ticket_url.as_str())
-                };
-                let ticket = if ticket.is_empty() {
-                    assign::NO_TICKET
-                } else {
-                    ticket
-                };
-                [
-                    task.name_key(),
-                    task.product_key(),
-                    task.activity_key(),
-                    &line_part(ticket),
-                    &line_part(&project_of(task)),
-                    &line_part(&task.epic),
-                    &line_part(&task.story),
-                    if task.unclear { "1" } else { "" },
-                    &line_part(url),
-                ]
-                .join(&LINE_SEPARATOR.to_string())
-            })
-            .collect(),
-        Grouping::Day => vec![day.to_owned()],
+        Grouping::Collection => vec![vec![session.collection.clone()]],
+        Grouping::Activity => each_task(&|t| t.activity_key().to_owned()),
+        Grouping::Product => each_task(&|t| t.product_key().to_owned()),
+        Grouping::Task => each_ticket(&|t, id, _| t.key(id)),
+        Grouping::Incoming => each_task(&|t| t.incoming_key().to_owned()),
+        Grouping::Meeting => each_task(&|t| t.meeting_key().to_owned()),
+        Grouping::Epic => each_task(&|t| t.epic_key().to_owned()),
+        Grouping::Story => each_task(&|t| t.story_key().to_owned()),
+        Grouping::Line => each_ticket(&|task, id, url| {
+            let ticket = if id.is_empty() { assign::NO_TICKET } else { id };
+            [
+                task.name_key(),
+                task.product_key(),
+                task.activity_key(),
+                &line_part(ticket),
+                &line_part(&project_of(task)),
+                &line_part(&task.epic),
+                &line_part(&task.story),
+                if task.unclear { "1" } else { "" },
+                &line_part(url),
+            ]
+            .join(&LINE_SEPARATOR.to_string())
+        }),
+        Grouping::Day => vec![vec![day.to_owned()]],
     }
 }
 
@@ -607,17 +601,25 @@ pub fn calculate_spans(
         // How much of the minute each key of a session takes: a session of one key weighs the
         // whole of `WEIGHT`, a session of several (one for each task) shares it between its
         // distinct keys, so the groupings that tell the tasks apart split a session's share and
-        // the others do not give it more than another session has.
+        // the others do not give it more than another session has. A task of several tickets has
+        // the share of one task, split between them.
         let mut weights: BTreeMap<String, u64> = BTreeMap::new();
         for index in winners {
-            let keys: BTreeSet<String> =
+            let of_tasks: BTreeSet<Vec<String>> =
                 group_keys(&sessions[index], grouping, names, &day.label, *minute)
                     .into_iter()
                     .collect();
-            let each = WEIGHT / keys.len().max(1) as u64;
-            for key in keys {
-                by_key.entry(key.clone()).or_default().push(index);
-                *weights.entry(key).or_default() += each;
+            let each = WEIGHT / of_tasks.len().max(1) as u64;
+            for keys in of_tasks {
+                let part = each / keys.len().max(1) as u64;
+                for key in keys {
+                    let members = by_key.entry(key.clone()).or_default();
+                    // Two tasks of a session can share a ticket: the session counts once in it.
+                    if members.last() != Some(&index) {
+                        members.push(index);
+                    }
+                    *weights.entry(key).or_default() += part;
+                }
             }
         }
         // The minute is shared between the groups by their weights, which are equal when every
@@ -717,7 +719,14 @@ mod tests {
     fn task_of(name: &str, ticket: &str) -> super::super::tasks::Task {
         super::super::tasks::Task {
             name: name.to_owned(),
-            ticket: ticket.to_owned(),
+            tickets: Some(ticket)
+                .filter(|id| !id.is_empty())
+                .map(|id| super::super::tasks::TaskTicket {
+                    id: id.to_owned(),
+                    url: String::new(),
+                })
+                .into_iter()
+                .collect(),
             ..Default::default()
         }
     }
@@ -792,6 +801,38 @@ mod tests {
     }
 
     #[test]
+    fn tasks_that_share_a_ticket_add_up_in_it_and_every_ticket_of_many_tasks_has_time() {
+        let ticket = |id: String| super::super::tasks::TaskTicket {
+            id,
+            url: String::new(),
+        };
+        let mut both = two_tasks_session("NEW-1", "NEW-1");
+        both.tasks[0].tickets.push(ticket("NEW-2".to_owned()));
+        let quarter = 5 * PARTS_PER_MINUTE / 2;
+        assert_eq!(
+            by_ticket(&both, Grouping::Ticket),
+            [
+                ("NEW-1".to_owned(), 3 * quarter),
+                ("NEW-2".to_owned(), quarter)
+            ]
+        );
+        let (most_tasks, most) = (
+            super::super::tasks::MAX_TASKS,
+            super::super::tasks::MAX_TICKETS,
+        );
+        both.tasks = (0..most_tasks)
+            .map(|task| super::super::tasks::Task {
+                name: format!("task {task}"),
+                tickets: (0..most).map(|n| ticket(format!("T{task}-{n}"))).collect(),
+                ..Default::default()
+            })
+            .collect();
+        let rows = by_ticket(&both, Grouping::Line);
+        assert_eq!(rows.len(), most_tasks * most);
+        assert!(rows.iter().all(|(_, parts)| *parts > 0));
+    }
+
+    #[test]
     fn the_number_of_an_issue_is_a_ticket_to_group_by_as_an_id_is() {
         let half = 5 * PARTS_PER_MINUTE;
         let issues = two_tasks_session("owner/repo#148", "#7");
@@ -806,16 +847,16 @@ mod tests {
     #[test]
     fn a_line_and_a_task_carry_the_ticket_of_the_task() {
         let mut session = two_tasks_session("NEW-1", "");
-        session.tasks[0].ticket_url = "https://t.example/NEW-1".to_owned();
+        session.tasks[0].tickets[0].url = "https://t.example/NEW-1".to_owned();
         session.ticket_url = "https://t.example/OLD-1".to_owned();
         let names = project_names(std::slice::from_ref(&session));
-        let keys = group_keys(&session, Grouping::Line, &names, "d", 0);
+        let keys = group_keys(&session, Grouping::Line, &names, "d", 0).concat();
         let part = |key: &str, at: usize| key.split(LINE_SEPARATOR).nth(at).unwrap().to_owned();
         assert_eq!(part(&keys[0], 3), "NEW-1");
         assert_eq!(part(&keys[0], 8), "https://t.example/NEW-1");
         assert_eq!(part(&keys[1], 3), "OLD-1");
         assert_eq!(part(&keys[1], 8), "https://t.example/OLD-1");
-        let tasks = group_keys(&session, Grouping::Task, &names, "d", 0);
+        let tasks = group_keys(&session, Grouping::Task, &names, "d", 0).concat();
         assert_eq!(tasks, ["a · No product · NEW-1", "b · No product · OLD-1"]);
     }
 

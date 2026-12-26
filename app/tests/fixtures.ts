@@ -635,6 +635,28 @@ export function secondsAgo(seconds: number): string {
   return new Date(Date.now() - seconds * 1000).toISOString();
 }
 
+/**
+ * The space, in pixels, between the last block of the open page, scrolled to its end, and the "Ask
+ * Construct" bar that floats over its foot; less than zero when the bar covers the block.
+ */
+export async function roomOverAskBar(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const frame = document.querySelector('main > div > div');
+    const blocks = [...(frame?.lastElementChild?.children ?? [])]
+      .map((block) => block.getBoundingClientRect())
+      .filter((box) => box.height > 0);
+    const bar = document.querySelector('#ask-bar > *');
+    if (frame === null || blocks.length === 0 || bar === null) {
+      throw new Error('the page has no block, or no bar');
+    }
+    const below = frame.scrollHeight - frame.clientHeight - frame.scrollTop;
+    const root = document.documentElement;
+    const rest = root.scrollHeight - root.clientHeight - root.scrollTop;
+    const end = Math.max(...blocks.map((box) => box.bottom)) - below - rest;
+    return bar.getBoundingClientRect().top - end;
+  });
+}
+
 /** Closes the chat column, for a test that looks at the room a page has. */
 export async function closeChat(page: Page): Promise<void> {
   const dock = page.locator('#chat-dock');

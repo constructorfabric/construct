@@ -1,3 +1,4 @@
+import { createRendererClient } from '../src/ui/queries/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskRow } from '../src/dashboard-protocol';
 import type { ProfileCategory } from '../src/memory-protocol';
@@ -6,10 +7,10 @@ import {
   cardOf,
   matchRequestOf,
   recentMinutes,
+  relatedOf,
   tabsOf,
   thingsOf,
   trackedPageOf,
-  trackedPartOf,
 } from '../src/ui/memory-model';
 import { readTracked, trackedOf } from '../src/ui/memory-tracker';
 
@@ -215,7 +216,10 @@ describe('the names the agent matches', () => {
       ['Billing', 'p2'],
       ['construct', 'p1'],
     ]);
-    expect(trackedPartOf(book, 'p1')?.minutes).toBe(60);
+    // A list of related things calls it what the profile does: the other name may be a folder's.
+    expect(relatedOf(book, 'time-tracker:activity:Code review', []).map((one) => one.name)).toEqual(
+      ['Construct onboarding'],
+    );
   });
 
   it('never lets a match take an entry a name has by its letters, nor one of another kind', () => {
@@ -231,117 +235,90 @@ describe('the names the agent matches', () => {
 });
 
 describe('the page of a thing only the Time tracker counted', () => {
-  it('lists the tasks and the activities of a project, the longest first', () => {
-    const book = buildBook(categories, week);
-    const page = trackedPageOf(book, 'time-tracker:project:Billing');
-    expect(page?.minutes).toBe(135);
-    expect(page?.tasks.map((task) => task.name)).toEqual([
-      'Billing Planning',
-      'Billing Code review',
+  it('lists its tasks, the longest first', () => {
+    const page = trackedPageOf(buildBook(categories, week), 'time-tracker:project:Billing');
+    expect(page?.thing.name).toBe('Billing');
+    expect(page?.tasks.map((task) => [task.name, task.minutes])).toEqual([
+      ['Billing Planning', 90],
+      ['Billing Code review', 45],
     ]);
-    expect(page?.linked).toEqual([
-      {
-        kind: 'activity',
-        links: [
-          { name: 'Planning', minutes: 90, id: 'time-tracker:activity:Planning' },
-          { name: 'Code review', minutes: 45, id: 'a1' },
-        ],
-      },
-    ]);
-  });
-
-  it('lists the projects of an activity, and names unclassified work', () => {
-    const tracked = trackedOf([
-      task('Billing', 'Planning', 20),
-      task('Mobile', 'Planning', 50),
-      task('Mobile', 'Not classified', 10),
-    ]);
-    const book = buildBook([], tracked);
-    expect(trackedPageOf(book, 'time-tracker:activity:Planning')?.linked).toEqual([
-      {
-        kind: 'project',
-        links: [
-          { name: 'Mobile', minutes: 50, id: 'time-tracker:project:Mobile' },
-          { name: 'Billing', minutes: 20, id: 'time-tracker:project:Billing' },
-        ],
-      },
-    ]);
-    expect(trackedPageOf(book, 'time-tracker:project:Mobile')?.linked).toEqual([
-      {
-        kind: 'activity',
-        links: [
-          { name: 'Planning', minutes: 50, id: 'time-tracker:activity:Planning' },
-          { name: 'Not classified', minutes: 10, id: null },
-        ],
-      },
-    ]);
-  });
-
-  it('links a product to its projects and a project to its products, never a product to an activity', () => {
-    const tracked = trackedOf([
-      task('Billing', 'Planning', 20, 'Construct'),
-      task('Mobile', 'Development', 50, 'Construct'),
-      task('Mobile', 'Planning', 10),
-    ]);
-    const book = buildBook(
-      [{ entity_kind: 'product', facts: [node('d1', 'product', 'construct')] }],
-      tracked,
-    );
-    expect(trackedPageOf(book, 'time-tracker:project:Mobile')?.linked).toEqual([
-      {
-        kind: 'activity',
-        links: [
-          { name: 'Development', minutes: 50, id: 'time-tracker:activity:Development' },
-          { name: 'Planning', minutes: 10, id: 'time-tracker:activity:Planning' },
-        ],
-      },
-      { kind: 'product', links: [{ name: 'Construct', minutes: 50, id: 'd1' }] },
-    ]);
-    expect(
-      trackedPageOf(book, 'time-tracker:activity:Planning')?.linked.map((group) => group.kind),
-    ).toEqual(['project']);
-    // The profile holds the product: its own page opens, not one of the Time tracker.
-    expect(trackedPageOf(book, 'd1')).toBeNull();
-  });
-
-  it('gives a product only the Time tracker knows a page of its projects', () => {
-    const book = buildBook(
-      [],
-      trackedOf([
-        task('Billing', 'Planning', 20, 'Atlas'),
-        task('Mobile', 'Planning', 40, 'Atlas'),
-      ]),
-    );
-    const page = trackedPageOf(book, 'time-tracker:product:Atlas');
-    expect(page?.minutes).toBe(60);
-    expect(page?.linked).toEqual([
-      {
-        kind: 'project',
-        links: [
-          { name: 'Mobile', minutes: 40, id: 'time-tracker:project:Mobile' },
-          { name: 'Billing', minutes: 20, id: 'time-tracker:project:Billing' },
-        ],
-      },
-    ]);
-  });
-
-  it('gives a counted profile thing the time, tasks and links of the Time tracker', () => {
-    const book = buildBook(categories, week);
-    const part = trackedPartOf(book, 'p1');
-    expect(part?.minutes).toBe(30);
-    expect(part?.tasks.map((task) => task.name)).toEqual(['rolos Code review']);
-    expect(part?.linked).toEqual([
-      { kind: 'activity', links: [{ name: 'Code review', minutes: 30, id: 'a1' }] },
-    ]);
-    // Not counted, or only the Time tracker's: no part for a profile page.
-    expect(trackedPartOf(book, 'p2')).toBeNull();
-    expect(trackedPartOf(book, 'time-tracker:project:Billing')).toBeNull();
   });
 
   it('is no page for a profile thing or one the week no longer counts', () => {
     const book = buildBook(categories, week);
     expect(trackedPageOf(book, 'p1')).toBeNull();
     expect(trackedPageOf(book, 'time-tracker:project:Gone')).toBeNull();
+  });
+});
+
+describe('the things related to a thing', () => {
+  const names = (book: Parameters<typeof relatedOf>[0], id: string) =>
+    relatedOf(book, id, []).map((one) => [one.kind, one.name, one.id]);
+
+  it('are those the Time tracker links it to, by name, with what the profile says of them', () => {
+    const book = buildBook(
+      [
+        {
+          entity_kind: 'project',
+          facts: [
+            {
+              ...node('p1', 'project', 'Mobile'),
+              value: { name: 'Mobile', summary: 'The phone app.' },
+            },
+            node('p2', 'project', 'Billing'),
+          ],
+        },
+        { entity_kind: 'product', facts: [node('d1', 'product', 'construct')] },
+      ],
+      trackedOf([
+        task('Mobile', 'Development', 50, 'Construct'),
+        task('Billing', 'Planning', 20, 'Construct'),
+      ]),
+    );
+    // A product has no link to an activity.
+    expect(relatedOf(book, 'd1', [])).toEqual([
+      { id: 'p2', kind: 'project', space: 'work', name: 'Billing', summary: '' },
+      { id: 'p1', kind: 'project', space: 'work', name: 'Mobile', summary: 'The phone app.' },
+    ]);
+    expect(names(book, 'p1')).toEqual([
+      ['product', 'Construct', 'd1'],
+      ['activity', 'Development', 'time-tracker:activity:Development'],
+    ]);
+  });
+
+  it('leave out a project the profile does not hold: it may be a folder', () => {
+    const book = buildBook(
+      [
+        { entity_kind: 'project', facts: [node('p1', 'project', 'Mobile')] },
+        { entity_kind: 'product', facts: [node('d1', 'product', 'Construct')] },
+      ],
+      trackedOf([
+        task('knowledge-twin-pm', 'Planning', 90, 'Construct'),
+        task('Mobile', 'Planning', 20, 'Construct'),
+      ]),
+    );
+    expect(names(book, 'd1')).toEqual([['project', 'Mobile', 'p1']]);
+    expect(names(book, 'time-tracker:activity:Planning')).toEqual([['project', 'Mobile', 'p1']]);
+  });
+
+  it('leave out work under no activity', () => {
+    const book = buildBook(categories, trackedOf([task('Rolos', 'Not classified', 10)]));
+    expect(names(book, 'p1')).toEqual([]);
+  });
+
+  it('join those of the profile, each once', () => {
+    const book = buildBook(categories, week);
+    const own = [
+      { id: 'a1', kind: 'activity', space: 'work', name: 'code review', summary: '' },
+      { id: 'u1', kind: 'person', space: 'work', name: 'Ana', summary: '' },
+    ] as const;
+    expect(relatedOf(book, 'p1', own).map((one) => [one.name, one.id])).toEqual([
+      ['Ana', 'u1'],
+      ['Code review', 'a1'],
+    ]);
+    // One the Time tracker did not count has the profile's alone.
+    expect(relatedOf(book, 'p2', own).map((one) => one.id)).toEqual(['u1', 'a1']);
+    expect(relatedOf(buildBook(categories), 'p1', own).map((one) => one.id)).toEqual(['u1', 'a1']);
   });
 });
 
@@ -382,7 +359,7 @@ describe('reading what the Time tracker counted', () => {
       .mockResolvedValueOnce(counted(30, task('Billing', 'Planning'), task('Mobile', 'Testing')))
       .mockResolvedValueOnce(counted(20, task('Billing', 'Planning')));
     // Thursday 26 Nov 2026: last week is Monday 16 to Sunday 22, this week Monday 23 to Sunday 29.
-    const read = await readTracked(new Date(2026, 10, 26, 12));
+    const read = await readTracked(new Date(2026, 10, 26, 12), createRendererClient());
     const row = (project: string, activity: string, minutes: number, thisWeek: number) => ({
       name: `${project} ${activity}`,
       project,
@@ -417,9 +394,9 @@ describe('reading what the Time tracker counted', () => {
 
   it('says there is nothing to count when the page has no block of tasks', async () => {
     agent({ document: { ok: true, document: { widgets: [{ id: 'x', kind: 'total' }] } } });
-    expect(await readTracked(new Date())).toEqual({ kind: 'none' });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({ kind: 'none' });
     agent({ document: { ok: true, document: null } });
-    expect(await readTracked(new Date())).toEqual({ kind: 'none' });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({ kind: 'none' });
   });
 
   it.each([
@@ -432,7 +409,10 @@ describe('reading what the Time tracker counted', () => {
     ['the agent fails', { throws: true }, 'socket closed'],
   ])('says it failed, not that nothing was counted, when %s', async (_name, reply, reason) => {
     agent(reply);
-    expect(await readTracked(new Date())).toEqual({ kind: 'failed', reason });
+    expect(await readTracked(new Date(), createRendererClient())).toEqual({
+      kind: 'failed',
+      reason,
+    });
   });
 });
 

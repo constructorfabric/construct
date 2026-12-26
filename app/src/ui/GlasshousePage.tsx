@@ -1,8 +1,11 @@
+import { events } from './queries/bridge';
+import { useNativeView } from './queries/snapshot';
+import { useCommands } from './queries/commands';
 import { Button, Input } from '@gears-frontx/ui-kit';
 import { ArrowLeft, ArrowRight, Lock, RotateCw, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { BlockedAction, Bounds, GlasshouseState } from '../glasshouse';
+import type { BlockedAction, GlasshouseState } from '../glasshouse';
 import { t } from '../translation';
 import { BrowserBox, boxMessage } from './BrowserBox';
 import styles from './glasshouse.module.css';
@@ -13,15 +16,12 @@ const blockedTexts = {
   tools: 'Glasshouse.Blocked.Tools',
 } as const satisfies Record<BlockedAction, string>;
 
-const hideGlasshouse = (): void => {
-  void window.constructAgent.hideGlasshouse();
-};
-
 /**
  * The tabs, when there is more than one: each one's title, which shows it, and a button that
  * closes it. One tab needs no row.
  */
 function GlasshouseTabs({ state }: { readonly state: GlasshouseState | null }): ReactNode {
+  const commands = useCommands();
   if (state === null || state.tabs.length < 2) {
     return null;
   }
@@ -38,7 +38,7 @@ function GlasshouseTabs({ state }: { readonly state: GlasshouseState | null }): 
               aria-current={active ? 'true' : undefined}
               title={title}
               onClick={() => {
-                void window.constructAgent.selectGlasshouseTab(tab.id);
+                void commands.selectGlasshouseTab(tab.id);
               }}
             >
               {title}
@@ -51,7 +51,7 @@ function GlasshouseTabs({ state }: { readonly state: GlasshouseState | null }): 
               aria-label={t('Glasshouse.CloseTab', { title })}
               icon={<X />}
               onClick={() => {
-                void window.constructAgent.closeGlasshouseTab(tab.id);
+                void commands.closeGlasshouseTab(tab.id);
               }}
             />
           </li>
@@ -67,7 +67,12 @@ function GlasshouseTabs({ state }: { readonly state: GlasshouseState | null }): 
  * while another tab or another page of the app is open.
  */
 export function GlasshousePage(): ReactNode {
-  const [state, setState] = useState<GlasshouseState | null>(null);
+  const commands = useCommands();
+  const { state, show } = useNativeView(
+    'Glasshouse',
+    events().onGlasshouseState,
+    commands.showGlasshouse,
+  );
   const [draft, setDraft] = useState('');
   const [refused, setRefused] = useState(false);
   const address = state?.address ?? '';
@@ -77,27 +82,22 @@ export function GlasshousePage(): ReactNode {
     setDraft(address);
   }, [address]);
 
-  useEffect(() => window.constructAgent.onGlasshouseState(setState), []);
-  const show = useCallback((bounds: Bounds) => {
-    void window.constructAgent.showGlasshouse(bounds).then(setState);
-  }, []);
-
   const waiting = state?.waiting ?? false;
   // The notice is on the screen by now: the page may open.
   useEffect(() => {
     if (waiting) {
-      void window.constructAgent.stepGlasshouse('continue');
+      void commands.stepGlasshouse('continue');
     }
   }, [waiting]);
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
-    void window.constructAgent.goGlasshouse(draft).then((result) => {
+    void commands.goGlasshouse(draft).then((result) => {
       setRefused(result === 'refused');
     });
   };
   const step = (which: 'back' | 'forward' | 'reload') => () => {
-    void window.constructAgent.stepGlasshouse(which);
+    void commands.stepGlasshouse(which);
   };
 
   const problem = state?.problem ?? null;
@@ -175,7 +175,7 @@ export function GlasshousePage(): ReactNode {
         id="glasshouse"
         problem={problem}
         show={show}
-        hide={hideGlasshouse}
+        hide={commands.hideGlasshouse}
         reload={step('reload')}
       >
         {empty ? (

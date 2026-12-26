@@ -1,5 +1,8 @@
+import { reads, unavailable } from './queries/bridge';
+import { useQuery } from '@tanstack/react-query';
+import { useCommands } from './queries/commands';
 import { Button, Label, RadioGroup, RadioGroupItem, Text } from '@gears-frontx/ui-kit';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { parseHarness } from '../agent-settings';
 import type { FlowModel, Harness, ModelSettings } from '../agent-settings';
@@ -41,6 +44,7 @@ export function ChatHarnessSection({
   readonly onFlowModels: (flowModels: readonly FlowModel[]) => void;
   readonly onSpendCap: (dollars: number) => void;
 }): ReactNode {
+  const commands = useCommands();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +54,7 @@ export function ChatHarnessSection({
       return;
     }
     setSaving(true);
-    const result = await window.constructAgent.saveHarness(next);
+    const result = await commands.saveHarness(next);
     setSaving(false);
     if (result.ok) {
       setError(null);
@@ -117,26 +121,16 @@ export function ChatHarnessSection({
 
 /** Installed or not, the version and the sign-in, as the agent finds them, and a Test. */
 function ClaudeCodeBlock(): ReactNode {
-  const [check, setCheck] = useState<Check>({ kind: 'pending' });
-
-  const run = async (): Promise<void> => {
-    setCheck({ kind: 'pending' });
-    setCheck({ kind: 'done', check: await window.constructAgent.checkClaudeCode() });
-  };
-
-  // The block shows what Claude Code is as soon as it is chosen; the check spends no tokens.
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.checkClaudeCode().then((result) => {
-      if (!cancelled) {
-        setCheck({ kind: 'done', check: result });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  const { data, isFetching, refetch } = useQuery({
+    queryKey: ['claudeCode'],
+    queryFn: () =>
+      reads()
+        .checkClaudeCode()
+        .catch(() => unavailable),
+    gcTime: 0,
+  });
+  const check: Check = isFetching || !data ? { kind: 'pending' } : { kind: 'done', check: data };
+  const run = () => refetch({ cancelRefetch: false });
   const pending = check.kind === 'pending';
   return (
     <Section

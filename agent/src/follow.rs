@@ -42,6 +42,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(2);
 
 /// What `status` tells about one tool.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+// Each is a fact of its own that the others do not decide; there is no one state to name.
+#[allow(clippy::struct_excessive_bools)]
 pub struct ToolStatus {
     /// Turns stored since the agent started; a record the sink had stored already is no turn.
     pub turns: u64,
@@ -53,6 +55,11 @@ pub struct ToolStatus {
     /// them and tried every one (a file that cannot be read does not hold it). It stays true
     /// while the files cannot be listed.
     pub scanning: bool,
+    /// The files were gone through by a pass that had the tool switched on, or cannot be: they
+    /// cannot be listed, the records cannot be written, or nothing follows the tool. Unlike
+    /// `scanning` it is false while the tool is off, so a tool that was just switched on is not
+    /// taken as read before the next pass. Not in the status answer (see [`Stats::loading`]).
+    pub gone_through: bool,
     /// Files that could not be read in the last pass.
     pub unreadable: u64,
     /// The user has this tool, or all collection, switched off: its files are followed so the
@@ -138,6 +145,15 @@ impl Stats {
     /// Reports a tool that cannot be followed at all, with the reason.
     pub fn not_started(&self, tool: &str, reason: &str) {
         self.set_error(tool, Some(reason.to_owned()));
+        self.update(tool, |s| s.gone_through = true);
+    }
+
+    /// Whether the sessions of `tool`, which the person has switched on, are still to be read: no
+    /// pass has gone through its files with the tool on yet. A tool that cannot be read is not
+    /// loading, so that nothing waits for it for ever; its status says why.
+    #[must_use]
+    pub fn loading(&self, tool: &str) -> bool {
+        self.lock().get(tool).is_none_or(|s| !s.gone_through)
     }
 
     /// The per-tool object of the `status` answer.
@@ -596,6 +612,9 @@ impl<S: Sink> Follower<S> {
                 snapshot.forget();
             }
             self.unsettled = self.names().into_iter().collect();
+            for name in self.names() {
+                self.stats.update(name, |s| s.gone_through = false);
+            }
         }
     }
 
@@ -635,7 +654,10 @@ impl<S: Sink> Follower<S> {
         // and still scanning, because its files have not been gone through.
         if self.hold.as_ref().is_some_and(|held| held()) {
             for name in &names {
-                self.stats.update(name, |s| s.off = true);
+                self.stats.update(name, |s| {
+                    s.off = true;
+                    s.gone_through = false;
+                });
             }
             return Ok(());
         }
@@ -660,6 +682,7 @@ impl<S: Sink> Follower<S> {
             stats.update(tool.name(), |s| {
                 s.off = off;
                 s.not_installed = !installed;
+                s.gone_through &= !off;
             });
             let root = tool.root(home);
             let listing = match tool.find_files(&root) {
@@ -671,7 +694,10 @@ impl<S: Sink> Follower<S> {
                         say(&format!("{}: {message}", tool.name()));
                     }
                     // No file is being read: the count of an earlier pass is stale.
-                    stats.update(tool.name(), |s| s.unreadable = 0);
+                    stats.update(tool.name(), |s| {
+                        s.unreadable = 0;
+                        s.gone_through = !off;
+                    });
                     continue;
                 }
             };
@@ -724,7 +750,10 @@ impl<S: Sink> Follower<S> {
             if !off && is_on(switch.as_ref(), tool.name()) {
                 unsettled.remove(tool.name());
             }
-            stats.update(tool.name(), |s| s.scanning = false);
+            stats.update(tool.name(), |s| {
+                s.scanning = false;
+                s.gone_through = !off;
+            });
         }
         for snapshot in snapshots.iter_mut() {
             if failure.is_some() {
@@ -742,6 +771,14 @@ impl<S: Sink> Follower<S> {
             };
             if let Err(e) = ctx.read(snapshot.as_mut()) {
                 failure = Some(e);
+            }
+            // As the switch was when the read began; one that was off is read again once it is on.
+            stats.update(snapshot.name(), |s| s.gone_through = !s.off);
+        }
+        if failure.is_some() {
+            // No record can be written, of any source: waiting for the rest would not end.
+            for name in &names {
+                stats.update(name, |s| s.gone_through = true);
             }
         }
         // Kept dirty when it fails, so the next pass saves again.

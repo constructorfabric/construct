@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isRunning, parseSetupReply, setupStartLine } from '../src/dashboard-setup-protocol';
+import {
+  isRunning,
+  parseSetupReply,
+  setupPercent,
+  setupStartLine,
+} from '../src/dashboard-setup-protocol';
 
 const counts = '"sessions":3,"text_bytes":2048,"sent":100,"received":40';
 
@@ -23,6 +28,43 @@ describe('a setup reply', () => {
     expect(done.ok && done.status.report).toBe('# Found');
     const failed = parseSetupReply(`{"state":"failed",${counts},"error":"no session to read"}`);
     expect(failed.ok && failed.status.error).toBe('no session to read');
+  });
+
+  it('gives how far the read is and what the setup did to Memory', () => {
+    const going = parseSetupReply(
+      `{"state":"reading_and_building",${counts},"progress":{"read":1,"total":3},"memory":"rebuilding"}`,
+    );
+    expect(going.ok && going.status.progress).toEqual({ read: 1, total: 3 });
+    expect(going.ok && going.status.memory).toBe('rebuilding');
+    // What the window does not know is left out, and the status stands.
+    for (const extra of [
+      '"progress":{"read":4,"total":3}',
+      '"progress":{"read":0,"total":0}',
+      '"progress":7',
+      '"memory":"other"',
+    ]) {
+      const result = parseSetupReply(`{"state":"done",${counts},${extra}}`);
+      expect(result.ok && 'progress' in result.status).toBe(false);
+      expect(result.ok && 'memory' in result.status).toBe(false);
+    }
+  });
+
+  it('says that the run waits for the sessions to load, and only when it does', () => {
+    const waiting = parseSetupReply(`{"state":"writing_files",${counts},"loading":true}`);
+    expect(waiting.ok && waiting.status.loading).toBe(true);
+    for (const extra of ['"loading":false', '"loading":"yes"', '"loading":1']) {
+      const result = parseSetupReply(`{"state":"writing_files",${counts},${extra}}`);
+      expect(result.ok && 'loading' in result.status).toBe(false);
+    }
+  });
+
+  it('moves the bar with the sessions that are read', () => {
+    expect(setupPercent('writing_files', undefined)).toBe(33);
+    expect(setupPercent('reading_and_building', undefined)).toBe(66);
+    expect(setupPercent('reading_and_building', { read: 0, total: 62 })).toBe(33);
+    expect(setupPercent('reading_and_building', { read: 31, total: 62 })).toBe(62);
+    expect(setupPercent('reading_and_building', { read: 62, total: 62 })).toBe(90);
+    expect(setupPercent('done', undefined)).toBe(100);
   });
 
   it('gives the error of the agent as it is', () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentStatus } from '../src/agent-status';
-import { startStatusPoller } from '../src/status-poller';
+import { startPoller } from '../src/status-poller';
 
 const running: AgentStatus = {
   state: 'running',
@@ -9,7 +9,7 @@ const running: AgentStatus = {
   startAtLogin: 'unknown',
 };
 
-describe('startStatusPoller', () => {
+describe('startPoller', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -19,7 +19,7 @@ describe('startStatusPoller', () => {
 
   it('reports at once and then at every interval', async () => {
     const seen: AgentStatus[] = [];
-    const poller = startStatusPoller(
+    const poller = startPoller(
       () => Promise.resolve(running),
       (s) => seen.push(s),
       1000,
@@ -34,7 +34,7 @@ describe('startStatusPoller', () => {
 
   it('asks again at once on refresh, but not while an ask is out', async () => {
     const seen: AgentStatus[] = [];
-    const poller = startStatusPoller(
+    const poller = startPoller(
       () => Promise.resolve(running),
       (s) => seen.push(s),
       60_000,
@@ -48,22 +48,20 @@ describe('startStatusPoller', () => {
     poller.stop();
   });
 
-  it('turns a failed poll into an unknown status with the reason', async () => {
-    const seen: AgentStatus[] = [];
-    const poller = startStatusPoller(
-      () => Promise.reject(new Error('bridge gone')),
-      (s) => seen.push(s),
-      1000,
-    );
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(seen).toEqual([{ state: 'unknown', reason: 'bridge gone', startAtLogin: 'unknown' }]);
+  it('passes failures to the caller and resumes polling', async () => {
+    const getStatus = vi.fn(async () => running).mockRejectedValueOnce(new Error('bridge gone'));
+    const seen = vi.fn();
+    const failed = vi.fn();
+    const poller = startPoller(getStatus, seen, 1000, failed);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(failed).toHaveBeenCalledWith(new Error('bridge gone'));
+    expect(seen).toHaveBeenCalledWith(running);
     poller.stop();
   });
 
   it('starts no poll while the previous one is still running', async () => {
     const getStatus = vi.fn(() => new Promise<AgentStatus>(() => undefined));
-    const poller = startStatusPoller(getStatus, () => undefined, 1000);
+    const poller = startPoller(getStatus, () => undefined, 1000);
 
     await vi.advanceTimersByTimeAsync(5000);
     expect(getStatus).toHaveBeenCalledTimes(1);
@@ -73,7 +71,7 @@ describe('startStatusPoller', () => {
   it('reports nothing after it is stopped', async () => {
     const seen: AgentStatus[] = [];
     const getStatus = vi.fn(() => Promise.resolve(running));
-    const poller = startStatusPoller(getStatus, (s) => seen.push(s), 1000);
+    const poller = startPoller(getStatus, (s) => seen.push(s), 1000);
     await vi.advanceTimersByTimeAsync(0);
 
     poller.stop();

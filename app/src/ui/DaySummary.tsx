@@ -1,3 +1,4 @@
+import { useCommands } from './queries/commands';
 import { Button } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -12,6 +13,7 @@ export function DaySummary({
   readonly id: string;
   readonly lines: readonly string[];
 }): ReactNode {
+  const commands = useCommands();
   // What the last press of Copy did; it goes away when the lines change.
   const [copied, setCopied] = useState<{ lines: string; done: boolean } | null>(null);
   const text = lines.join('\n');
@@ -32,7 +34,7 @@ export function DaySummary({
           variant="outline"
           size="sm"
           onClick={() => {
-            window.constructAgent.copyText(text).then(
+            commands.copyText(text).then(
               (done) => {
                 setCopied({ lines: text, done });
               },

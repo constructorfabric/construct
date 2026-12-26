@@ -138,13 +138,20 @@ const rows = [
 const screen = (page: Page) => page.getByRole('switch', { name: 'Apps and websites' });
 const grantState = (page: Page, name: string) => page.locator(`#screen-grant-${name}-state`);
 
-test('a computer that cannot collect shows no switch and no permissions', async ({ page }) => {
-  // The agent of this repository has no screen signals yet, so it says the computer is not supported.
+test('the screen switch follows the local agent’s capability and starts off', async ({ page }) => {
+  // A macOS worker can supply screen signals. The stand-in below always covers unsupported hosts.
+  const result = await page.evaluate(() => window.constructAgent.getSettings());
+  if (!result.ok) throw new Error(result.error);
   await openSettings(page, 'Connection');
   await expect(page.getByRole('switch', { name: 'Claude Code' })).toBeVisible();
-  await expect(screen(page)).toHaveCount(0);
+  if (result.supportsScreen) {
+    await expect(screen(page)).toBeVisible();
+    await expect(screen(page)).not.toBeChecked();
+  } else {
+    await expect(screen(page)).toHaveCount(0);
+    await expect(page.getByText('Apps and websites')).toHaveCount(0);
+  }
   await expect(page.locator('#screen-grants')).toHaveCount(0);
-  await expect(page.getByText('Apps and websites')).toHaveCount(0);
 });
 
 test('a stand-in agent that does not support it shows nothing of it either', async ({

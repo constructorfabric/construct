@@ -15,15 +15,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use connectors::{ClaudeCode, Registry};
 use construct_agent::chat::setup::CLAUDE_INSTRUCTION;
 use construct_agent::chat::tool::ChatTool;
 use construct_agent::claude_code::Search;
 use construct_agent::claude_setup::{ClaudeSetup, FIXES};
-use construct_agent::dashboard::ACTIVITY_FILE;
+use construct_agent::dashboard::{ACTIVITY_FILE, default_activity, default_activity_with_screen};
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::Edit;
 use construct_agent::dashboard_setup::{STATE_FILE, Step};
 use construct_agent::erase::OwnStore;
+use construct_agent::follow::{Follower, Gate, Stats};
 use construct_agent::host::Connection;
 use construct_agent::ipc::{Server, request};
 use construct_agent::records::FileSink;
@@ -38,6 +40,7 @@ use common::fake_host::{STORED, TOKEN};
 use common::scripted::Turn;
 use common::setup_rig::{REPORT, Rig, SECRET, dashboard, findings, run_of, write};
 use common::stand::{set_collection, wait_for};
+use common::tools::{Under, recent_claude};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -1202,6 +1205,93 @@ fn a_period_without_sessions_fails_the_run() {
     assert!(stand.rig.bodies().is_empty());
 }
 
+/// The tools whose sessions a run reads.
+const COLLECTED: [&str; 4] = ["claude-code", "codex", "chatgpt", "claude-app"];
+
+/// A stand with no session stored yet, as on a new install.
+fn without_sessions(turns: Vec<Turn>) -> Stand {
+    Stand::with(turns, |data| {
+        for tool in ["claude-code", "codex"] {
+            FileSink::new(data).delete_source(tool).unwrap();
+        }
+    })
+}
+
+#[test]
+fn a_run_that_starts_while_the_sessions_load_waits_for_them_and_reads_them() {
+    let stand = without_sessions(run_of(&dashboard(&["lab"], &json!({}))));
+    set_collection(
+        &stand.rig.settings,
+        r#"{"codex":false,"chatgpt":false,"claude_app":false}"#,
+    );
+    let stats = Stats::default();
+    let job = stand.rig.open_job(None).with_scan(stats.clone());
+    let started: Value = serde_json::from_str(&job.start("")).unwrap();
+    assert_eq!(started["state"], "writing_files", "{started}");
+    assert_eq!(started["loading"], true, "{started}");
+    // Well past the moment a run with no session would have failed.
+    std::thread::sleep(Duration::from_millis(600));
+    let waiting = job.status();
+    assert_eq!(waiting["state"], "writing_files", "{waiting}");
+    assert_eq!(waiting["loading"], true, "{waiting}");
+
+    // The first pass of the reader, over the files of Claude Code.
+    let home = stand.base.join("home");
+    let log = home.join(".claude/projects/project/sess-1.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &log,
+        format!("{}\n", recent_claude("sess-1", "fix the page", 2)),
+    )
+    .unwrap();
+    let tools = Registry::new(vec![Box::new(Under(ClaudeCode, ".claude/projects"))]);
+    let sink = FileSink::new(&stand.rig.data);
+    Follower::new(tools, &home, sink, stats)
+        .unwrap()
+        .with_gate(Gate::of(&stand.rig.settings))
+        .pass()
+        .unwrap();
+
+    let done = wait_for_job(&job, "done");
+    assert_eq!(done["sessions"], 1, "{done}");
+    assert!(done.get("loading").is_none(), "{done}");
+}
+
+#[test]
+fn a_run_fails_for_no_session_only_when_every_chosen_tool_is_loaded() {
+    let stand = without_sessions(Vec::new());
+    let stats = Stats::default();
+    let job = stand.rig.open_job(None).with_scan(stats.clone());
+    let _ = job.start("");
+    for tool in COLLECTED {
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(job.status()["loading"], true, "before {tool} is loaded");
+        // A tool that cannot be read holds nothing up.
+        stats.not_started(tool, "not started: made up");
+    }
+    let failed = wait_for_job(&job, "failed");
+    assert!(failed["error"].as_str().unwrap().contains("no session"));
+}
+
+#[test]
+fn a_run_that_waits_for_the_sessions_can_be_cancelled_and_goes_on_in_the_next_worker() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    let job = stand.rig.open_job(None).with_scan(Stats::default());
+    let _ = job.start("");
+    let _ = job.cancel();
+    wait_for_job(&job, "cancelled");
+    assert_untouched(&stand, &before);
+
+    let _ = job.start("");
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+    assert_eq!(saved(&stand)["interrupted"], true);
+    let next = stand.rig.open_job(None);
+    assert!(next.resume());
+    wait_for_job(&next, "done");
+}
+
 #[test]
 fn after_a_restart_in_the_middle_of_a_run_the_status_says_so_and_the_old_files_are_back() {
     // The session writes its files, and then waits for a turn that is held back: the agent
@@ -1255,6 +1345,134 @@ fn a_run_the_agent_did_not_live_to_end_starts_again_when_the_new_worker_resumes_
     assert!(done.get("error").is_none(), "{done}");
 
     open.store(true, Ordering::SeqCst);
+}
+
+/// Stops the runtime of the stand as the end of a worker does, with what runs on it.
+fn stop_runtime(stand: &mut Stand) {
+    let next = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    std::mem::replace(&mut stand.runtime, next).shutdown_background();
+}
+
+/// The state of the last run, as its file holds it.
+fn saved(stand: &Stand) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(stand.rig.data.join(STATE_FILE)).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn a_worker_that_stops_under_a_run_does_not_leave_it_failed() {
+    // The session waits for the model when the memory is locked: the worker stops the run, then
+    // its runtime goes.
+    let open = Arc::new(AtomicBool::new(false));
+    let turns = vec![Turn::Gated(Arc::clone(&open), Box::new(Turn::Text("done")))];
+    let mut stand = Stand::new(turns);
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    stand.ask("dashboard-setup-start");
+    wait_for("the first request", || !stand.rig.bodies().is_empty());
+
+    stand.rig.job.interrupt();
+    stop_runtime(&mut stand);
+    assert!(stand.rig.job.wait_ended(Duration::from_secs(5)));
+
+    let left = saved(&stand);
+    assert_eq!(left["step"], "reading_and_building", "{left}");
+    assert_eq!(left["interrupted"], true, "{left}");
+    assert_untouched(&stand, &before);
+    // The socket still answers for a moment: nothing starts on a worker that is ending.
+    assert!(stand.rig.job.start("").contains("closing the memory"));
+    open.store(true, Ordering::SeqCst);
+}
+
+/// A model that takes the notes of the sessions and never answers.
+#[derive(Default)]
+struct Silent {
+    asked: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Silent {
+    async fn ask(&self, _: &str, _: &str) -> construct_agent::activity::label::Answer {
+        self.asked.store(true, Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn a_worker_that_stops_while_the_sessions_are_read_does_not_leave_the_run_failed() {
+    let mut stand = Stand::new(Vec::new());
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    let model = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(model.clone());
+    let _ = job.start("");
+    wait_for("the first call", || model.asked.load(Ordering::SeqCst));
+
+    // The runtime goes at once, so the run panics on it: that is the end of the worker too.
+    job.interrupt();
+    stop_runtime(&mut stand);
+    assert!(job.wait_ended(Duration::from_secs(5)));
+
+    let left = saved(&stand);
+    assert_eq!(left["step"], "reading_and_building", "{left}");
+    assert_eq!(left["interrupted"], true, "{left}");
+    assert_untouched(&stand, &before);
+}
+
+#[test]
+fn a_run_stopped_with_its_worker_ends_at_once_and_goes_on_however_often_that_happens() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let silent = Arc::new(Silent::default());
+    let mut job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    // More often than a run that dies with its worker is started again.
+    for _ in 0..5 {
+        wait_for("a call", || silent.asked.swap(false, Ordering::SeqCst));
+        job.interrupt();
+        assert!(job.wait_ended(Duration::from_secs(2)));
+        job = stand.rig.job_with_notes(silent.clone());
+        assert!(job.resume(), "{}", job.status());
+    }
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    assert!(job.resume());
+    let done = wait_for_job(&job, "done");
+    assert_eq!(done["report"], REPORT);
+    assert_eq!(saved(&stand)["interrupted"], false);
+}
+
+#[test]
+fn a_run_the_person_cancelled_is_not_started_again_by_the_next_worker() {
+    let stand = Stand::new(Vec::new());
+    let silent = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    let _ = job.cancel();
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+    assert_eq!(saved(&stand)["step"], "cancelled");
+    assert!(!stand.rig.open_job(None).resume());
+}
+
+#[test]
+fn the_status_says_how_many_sessions_are_read() {
+    let stand = Stand::new(Vec::new());
+    let silent = Arc::new(Silent::default());
+    let job = stand.rig.job_with_notes(silent.clone());
+    let _ = job.start("");
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    assert_eq!(job.status()["progress"], json!({ "read": 0, "total": 3 }));
+    let _ = job.cancel();
+    let ended = wait_for_job(&job, "cancelled");
+    assert!(ended.get("progress").is_none(), "{ended}");
 }
 
 #[test]
@@ -1525,6 +1743,72 @@ fn a_run_that_is_cancelled_while_the_facts_are_sent_leaves_the_baseline_of_the_l
     let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
     assert_eq!(page["payload"]["hidden_projects"], json!(["blog"]));
     assert_eq!(page["payload"]["project_names"]["shop"], "Shop three");
+}
+
+/// A page as a setup session wrote it once: the time spent in two cards side by side, a table by
+/// epic, and a period of its own.
+fn page_of_two_time_cards() -> Value {
+    let mut document = dashboard(&["lab"], &json!({ "shop": "PLAT" }));
+    document["title"] = json!("My work");
+    document["payload"]["period"] = json!("last_7_days");
+    document["payload"]["widgets"] = json!([
+        { "id": "time-spent", "kind": "time_spent", "group_by": "project",
+            "position": { "column": 0, "row": 0, "width": 6, "height": 6 } },
+        { "id": "time-by-activity", "kind": "time_spent", "group_by": "activity",
+            "position": { "column": 6, "row": 0, "width": 6, "height": 6 } },
+        { "id": "by-epic", "kind": "table", "group_by": "epic",
+            "position": { "column": 0, "row": 6, "width": 12, "height": 5 } },
+        { "id": "tasks", "kind": "task_list",
+            "position": { "column": 0, "row": 11, "width": 12, "height": 11 } },
+    ]);
+    document
+}
+
+/// `document` with the hidden projects and the names of [`page_of_two_time_cards`].
+fn with_its_marks(mut document: Value) -> Value {
+    document["payload"]["hidden_projects"] = json!(["lab"]);
+    document["payload"]["project_names"] = json!({ "shop": "PLAT" });
+    document
+}
+
+#[test]
+fn a_setup_hides_and_names_projects_and_leaves_the_layout_as_it_was() {
+    let stand = Stand::new(run_of(&page_of_two_time_cards()));
+    let before: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(before, default_activity());
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+    let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(page, with_its_marks(default_activity()));
+}
+
+#[test]
+fn a_setup_leaves_the_time_on_screen_on_the_page() {
+    let stand = Stand::new(run_of(&page_of_two_time_cards()));
+    stand
+        .rig
+        .workspace
+        .write(ACTIVITY_FILE, &default_activity_with_screen().to_string())
+        .unwrap();
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+    let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(page, with_its_marks(default_activity_with_screen()));
+}
+
+#[test]
+fn a_setup_with_no_page_to_start_from_leaves_the_default_layout() {
+    for before in [None, Some("not a page")] {
+        let stand = Stand::new(run_of(&page_of_two_time_cards()));
+        match before {
+            Some(text) => stand.rig.workspace.write(ACTIVITY_FILE, text).unwrap(),
+            None => stand.rig.workspace.remove_all(ACTIVITY_FILE).unwrap(),
+        }
+        stand.ask("dashboard-setup-start");
+        stand.wait_for_state("done");
+        let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+        assert_eq!(page, with_its_marks(default_activity()), "{before:?}");
+    }
 }
 
 #[test]

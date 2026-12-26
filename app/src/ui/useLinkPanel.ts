@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { events, reads } from './queries/bridge';
+import { useCommands } from './queries/commands';
+import { useSnapshot } from './queries/snapshot';
+import { useCallback, useMemo, useState } from 'react';
 import { constructPage } from '../construct-pages';
 import type { ConstructPage } from '../construct-pages';
 import { closedLinkPanel } from '../link-panel';
@@ -37,35 +40,32 @@ export interface LinkPanelView extends LinkPanelState {
  * app leaves that page, and its history, where they are.
  */
 export function useLinkPanel(): LinkPanelView {
-  const [web, setWeb] = useState<LinkPanelState>(closedLinkPanel);
+  const commands = useCommands();
+  const web =
+    useSnapshot('linkPanel', reads().getLinkPanel, events().onLinkPanelState) ?? closedLinkPanel;
   const [visited, setVisited] = useState<Visited>(none);
   // Whether the web page was opened over the page of the app that `visited` ends on.
   const [over, setOver] = useState(false);
-  useEffect(() => {
-    const api = window.constructAgent;
-    const stop = api.onLinkPanelState(setWeb);
-    // A window that was reloaded finds the panel as the main process kept it.
-    void api.getLinkPanel().then(setWeb);
-    return stop;
-  }, []);
-
-  const openAddress = useCallback((address: string, onTop = false): void => {
-    if (constructPage(address) === null) {
-      setOver(onTop);
-      if (!onTop) {
-        setVisited(none);
+  const openAddress = useCallback(
+    (address: string, onTop = false): void => {
+      if (constructPage(address) === null) {
+        setOver(onTop);
+        if (!onTop) {
+          setVisited(none);
+        }
+        void commands.openInPanel(address);
+        return;
       }
-      void window.constructAgent.openInPanel(address);
-      return;
-    }
-    // The page of the app takes the panel from a web page, which goes with its history.
-    setOver(false);
-    void window.constructAgent.closeLinkPanel();
-    setVisited((was) => ({
-      addresses: [...was.addresses.slice(0, was.index + 1), address],
-      index: was.index + 1,
-    }));
-  }, []);
+      // The page of the app takes the panel from a web page, which goes with its history.
+      setOver(false);
+      void commands.closeLinkPanel();
+      setVisited((was) => ({
+        addresses: [...was.addresses.slice(0, was.index + 1), address],
+        index: was.index + 1,
+      }));
+    },
+    [commands],
+  );
 
   // The web page that stands over a page of the app, which is on show again once it goes.
   const parkedOver = over && web.open && visited.index >= 0;
@@ -76,14 +76,14 @@ export function useLinkPanel(): LinkPanelView {
         if (which === 'back' && !web.canGoBack) {
           // Back from the first page of the web is the page of the app it was opened over.
           setOver(false);
-          void window.constructAgent.closeLinkPanel();
+          void commands.closeLinkPanel();
         } else {
-          void window.constructAgent.stepLinkPanel(which);
+          void commands.stepLinkPanel(which);
         }
         return;
       }
       if (visited.index < 0) {
-        void window.constructAgent.stepLinkPanel(which);
+        void commands.stepLinkPanel(which);
         return;
       }
       const index = visited.index + (which === 'back' ? -1 : which === 'forward' ? 1 : 0);
@@ -91,7 +91,7 @@ export function useLinkPanel(): LinkPanelView {
         setVisited({ ...visited, index });
       }
     },
-    [visited, parkedOver, web.canGoBack],
+    [commands, visited, parkedOver, web.canGoBack],
   );
 
   const close = useCallback((): void => {
@@ -100,8 +100,8 @@ export function useLinkPanel(): LinkPanelView {
     if (!parkedOver) {
       setVisited(none);
     }
-    void window.constructAgent.closeLinkPanel();
-  }, [parkedOver]);
+    void commands.closeLinkPanel();
+  }, [commands, parkedOver]);
 
   return useMemo(() => {
     const address = visited.addresses[visited.index];

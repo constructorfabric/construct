@@ -11,8 +11,7 @@ import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { ListRow } from './components/ListRow';
-import { activeThread, answeringConversations } from './chat-state';
-import type { Chat } from './useChat';
+import type { ChatNavigation } from './ChatProvider';
 
 /** How many recent conversations show before "Show more". */
 const recentCount = 5;
@@ -22,13 +21,11 @@ export function ConversationList({
   chat,
   onOpenChat,
 }: {
-  readonly chat: Chat;
+  readonly chat: ChatNavigation;
   /** Called after a recent chat is chosen, so the chat shows. */
   readonly onOpenChat: () => void;
 }): ReactNode {
-  const { conversations, notice } = chat.state;
-  const active = activeThread(chat.state).conversation;
-  const answering = answeringConversations(chat.state);
+  const { conversations, notice, active, answering } = chat;
   const [showAll, setShowAll] = useState(false);
   // The open conversation and the ones that answer stay in the list when it is cut.
   const shown = showAll
@@ -45,7 +42,9 @@ export function ConversationList({
   return (
     <SidebarGroup aria-label={t('ConversationList.Title')}>
       <SidebarGroupContent className={styles.conversations}>
-        <SidebarGroupLabel className={styles.recents}>{t('ConversationList.Recents')}</SidebarGroupLabel>
+        <SidebarGroupLabel className={styles.recents}>
+          {t('ConversationList.Recents')}
+        </SidebarGroupLabel>
         <SidebarMenu id="chat-conversations">
           {shown.map((conversation) => {
             const title =
@@ -57,7 +56,9 @@ export function ConversationList({
                 title={title}
                 active={conversation.id === active}
                 // The agent does not delete a conversation while it answers.
-                status={answering.has(conversation.id) ? t('ConversationList.Answering') : undefined}
+                status={
+                  answering.has(conversation.id) ? t('ConversationList.Answering') : undefined
+                }
                 actionDisabled={answering.has(conversation.id)}
                 action={{
                   label: t('ConversationList.Delete', { title }),

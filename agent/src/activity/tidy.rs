@@ -8,9 +8,11 @@
 //! model and no new question, and makes of them what the page should list:
 //!
 //! * The tasks of one name (letters in any case) are one task. Its product, project, activity,
-//!   epic, story and ticket are the ones the minutes of the name mostly carry: a blank label does
-//!   not compete with a real one, so a name given a product in one window and none in the next is
-//!   of that product. An unnamed task is no name and is not joined with another.
+//!   epic and story are the ones the minutes of the name mostly carry: a blank label does not
+//!   compete with a real one, so a name given a product in one window and none in the next is of
+//!   that product. Its tickets are those of every window, each with the time of its own window,
+//!   since one piece of work can be for several; a window that names none is of the tickets the
+//!   minutes of the name mostly carry. An unnamed task is no name and is not joined with another.
 //! * A task of under a minute in all (see [`SMALL`]) is not listed alone: it is folded into the
 //!   task of the same work (the same activity and project) in its own window or the window before
 //!   or after it, the one with the most minutes, or else into the task with the most minutes of
@@ -74,31 +76,30 @@ fn by_name(tasks: &[Task]) -> BTreeMap<String, Vec<usize>> {
 }
 
 /// The value of `field` the most minutes of `members` carry, the first when two carry as many; a
-/// blank value does not count, so it is the answer only when every member is blank.
-fn dominant<'a>(
+/// member without one does not count, so there is none only when no member has it.
+fn dominant<'a, T: PartialEq + ?Sized>(
     members: &[usize],
     tasks: &'a [Task],
     held: &[u64],
-    field: impl Fn(&'a Task) -> &'a str,
-) -> &'a str {
-    let mut sums: Vec<(&str, u64)> = Vec::new();
+    field: impl Fn(&'a Task) -> Option<&'a T>,
+) -> Option<&'a T> {
+    let mut sums: Vec<(&T, u64)> = Vec::new();
     for &i in members {
-        let value = field(&tasks[i]);
-        if value.is_empty() {
+        let Some(value) = field(&tasks[i]) else {
             continue;
-        }
+        };
         match sums.iter_mut().find(|(seen, _)| *seen == value) {
             Some((_, sum)) => *sum += held[i],
             None => sums.push((value, held[i])),
         }
     }
-    let mut best: Option<(&str, u64)> = None;
+    let mut best: Option<(&T, u64)> = None;
     for (value, sum) in sums {
         if best.is_none_or(|(_, most)| sum > most) {
             best = Some((value, sum));
         }
     }
-    best.map_or("", |(value, _)| value)
+    best.map(|(value, _)| value)
 }
 
 /// `task` with the labels of `other`: its name, its product and everything the page lists it by.
@@ -108,8 +109,7 @@ fn take_labels(task: &mut Task, other: &Task) {
     task.product.clone_from(&other.product);
     task.project.clone_from(&other.project);
     task.activity.clone_from(&other.activity);
-    task.ticket.clone_from(&other.ticket);
-    task.ticket_url.clone_from(&other.ticket_url);
+    task.tickets.clone_from(&other.tickets);
     task.epic.clone_from(&other.epic);
     task.story.clone_from(&other.story);
     task.unclear = other.unclear;
@@ -131,23 +131,24 @@ fn join_names(tasks: &mut Vec<Task>, blocks: &[(i64, i64)]) {
     let held = held(tasks, blocks);
     let mut joined = tasks.clone();
     for members in by_name(tasks).values().filter(|m| m.len() > 1) {
-        let text = |field: fn(&Task) -> &str| dominant(members, tasks, &held, field);
+        let text = |field: fn(&Task) -> &str| {
+            dominant(members, tasks, &held, |t| {
+                Some(field(t)).filter(|value| !value.is_empty())
+            })
+            .unwrap_or_default()
+        };
         let name = text(|t| &t.name);
         let activity = text(|t| &t.activity);
-        let ticket = text(|t| &t.ticket);
+        let tickets = dominant(members, tasks, &held, |t| {
+            Some(t.tickets.as_slice()).filter(|list| !list.is_empty())
+        })
+        .unwrap_or_default();
         let carried = Task {
             name: name.to_owned(),
             product: text(|t| &t.product).to_owned(),
             project: text(|t| &t.project).to_owned(),
             activity: activity.to_owned(),
-            ticket: ticket.to_owned(),
-            // The address goes with the ticket it opens.
-            ticket_url: members
-                .iter()
-                .map(|&i| &tasks[i])
-                .find(|t| t.ticket == ticket)
-                .map(|t| t.ticket_url.clone())
-                .unwrap_or_default(),
+            tickets: tickets.to_vec(),
             epic: text(|t| &t.epic).to_owned(),
             story: text(|t| &t.story).to_owned(),
             // Unsure only when every label that gave the activity was unsure.
@@ -160,6 +161,9 @@ fn join_names(tasks: &mut Vec<Task>, blocks: &[(i64, i64)]) {
         };
         for &i in members {
             take_labels(&mut joined[i], &carried);
+            if !tasks[i].tickets.is_empty() {
+                joined[i].tickets.clone_from(&tasks[i].tickets);
+            }
         }
     }
     without_repeats(&mut joined);
@@ -232,6 +236,7 @@ fn fold_small(tasks: &mut Vec<Task>, blocks: &[(i64, i64)]) {
 mod tests {
     use super::*;
     use crate::activity::rules::{Day, Grouping, Kind, calculate};
+    use crate::activity::tasks::TaskTicket;
 
     fn task(name: &str, from: i64, to: i64) -> Task {
         Task {
@@ -243,9 +248,19 @@ mod tests {
         }
     }
 
+    fn tickets(id: &str) -> Vec<TaskTicket> {
+        let id = Some(id.to_owned()).filter(|id| !id.is_empty());
+        id.map(|id| TaskTicket {
+            id,
+            url: String::new(),
+        })
+        .into_iter()
+        .collect()
+    }
+
     fn with(mut task: Task, product: &str, ticket: &str) -> Task {
         task.product = product.to_owned();
-        task.ticket = ticket.to_owned();
+        task.tickets = tickets(ticket);
         task
     }
 
@@ -287,9 +302,9 @@ mod tests {
     }
 
     #[test]
-    fn one_name_is_one_task_of_the_product_and_ticket_its_minutes_mostly_carry() {
-        // Three windows of 20 minutes: the name has a product and a ticket in the longest part of
-        // its time, and none in the rest.
+    fn one_name_is_one_task_of_the_product_its_minutes_mostly_carry_with_each_ticket_it_is_for() {
+        // The name has a product and a ticket in the longest part of its time, another in one
+        // window, and none in the rest.
         let mut s = session(
             vec![
                 task("Run the stories", 0, 20),
@@ -307,12 +322,15 @@ mod tests {
         assert!(
             s.tasks
                 .iter()
-                .all(|t| t.name == "Run the stories" && t.product == "Atlas" && t.ticket == "AT-7")
+                .all(|t| t.name == "Run the stories" && t.product == "Atlas")
         );
         let after = lines(&s);
         assert_eq!(
             after,
-            [("Run the stories · Atlas · AT-7".to_owned(), 140.0)]
+            [
+                ("Run the stories · Atlas · AT-7".to_owned(), 120.0),
+                ("Run the stories · Atlas · BE-1".to_owned(), 20.0),
+            ]
         );
     }
 
@@ -331,7 +349,7 @@ mod tests {
         assert!(
             s.tasks
                 .iter()
-                .all(|t| t.product == "Atlas" && t.ticket == "AT-2")
+                .all(|t| t.product == "Atlas" && t.tickets == tickets("AT-2"))
         );
         // With nothing but blanks, it stays blank.
         let mut blank = session(vec![task("Review", 0, 50), task("Review", 50, 60)], 0, 60);
@@ -340,7 +358,7 @@ mod tests {
             blank
                 .tasks
                 .iter()
-                .all(|t| t.product.is_empty() && t.ticket.is_empty())
+                .all(|t| t.product.is_empty() && t.tickets.is_empty())
         );
     }
 

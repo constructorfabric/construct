@@ -1,9 +1,14 @@
+import { reads } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentClient } from './queries/client';
+import { useShownError } from './queries/failure';
+import { useCommands } from './queries/commands';
 import { Alert, Button, Heading, Spinner, Text } from '@gears-frontx/ui-kit';
 import { QRCodeSVG } from 'qrcode.react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { PairingOffer, PhonePage } from '../phone-protocol';
-import { startPoller } from '../status-poller';
+import type { PairingOffer } from '../phone-protocol';
+import { rosterOptions } from './queries/phones';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { BackHeader } from './components/BackHeader';
@@ -21,20 +26,36 @@ export function PhonePairingPage({
   readonly onBack: () => void;
   readonly onClosed: (failed: boolean) => void;
 }): ReactNode {
+  const commands = useCommands();
   const [pairing, setPairing] = useState<OfferState>({ kind: 'opening' });
   const [attempt, setAttempt] = useState(0);
-  const [rosterPage, setRosterPage] = useState<PhonePage | null>(null);
+  const client = useQueryClient();
   const [cursors, setCursors] = useState<readonly (string | null)[]>([null]);
   const [error, setError] = useState<string | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
+
   const [busy, setBusy] = useState<string | null>(null);
-  const listVersion = useRef(0);
+
   const after = cursors.at(-1) ?? null;
+  const options = rosterOptions(after);
+  const roster = useQuery({ ...options, refetchInterval: 5000 });
+  const { data: rosterPage = null } = roster;
+  const listError = useShownError(roster)?.message ?? null;
   const next = rosterPage?.next ?? null;
+  const { data: status } = useQuery({
+    queryKey: ['phones', 'status', attempt],
+    queryFn: () =>
+      reads()
+        .getPhonePairingStatus()
+        .catch(() => null),
+    enabled: pairing.kind === 'available',
+    refetchInterval: 1000,
+    gcTime: 0,
+  });
+  if (pairing.kind === 'available' && status?.ok && !status.active) setPairing({ kind: 'ended' });
 
   useEffect(() => {
     let active = true;
-    void window.constructAgent.openPhonePairing().then((result) => {
+    void commands.openPhonePairing().then((result) => {
       if (!active) return;
       setPairing(
         result.ok ? { kind: 'available', offer: result } : { kind: 'failed', error: result.error },
@@ -43,17 +64,17 @@ export function PhonePairingPage({
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [commands, attempt]);
 
   useEffect(
     () => () => {
       // The main process orders this after any open already sent, independently of the roster.
-      void window.constructAgent.closePhonePairing().then(
+      void commands.closePhonePairing().then(
         (result) => onClosed(!result.ok),
         () => onClosed(true),
       );
     },
-    [onClosed],
+    [commands, onClosed],
   );
 
   useEffect(() => {
@@ -65,62 +86,22 @@ export function PhonePairingPage({
       );
     };
     const expiry = window.setTimeout(endOffer, Math.min(offer.expiresIn * 1000, 2_147_483_647));
-    const status = startPoller(
-      () => window.constructAgent.getPhonePairingStatus(),
-      (result) => {
-        if (result.ok && !result.active) endOffer();
-      },
-      1000,
-    );
-    return () => {
-      window.clearTimeout(expiry);
-      status.stop();
-    };
+    return () => window.clearTimeout(expiry);
   }, [pairing]);
 
-  useEffect(() => {
-    let version = 0;
-    const roster = startPoller(
-      () => {
-        version = ++listVersion.current;
-        return window.constructAgent.listPhones(after);
-      },
-      (result) => {
-        if (version !== listVersion.current) return;
-        if (result.ok) {
-          setRosterPage(result);
-          setListError(null);
-        } else {
-          setListError(result.error);
-        }
-      },
-      5000,
-      () => {
-        if (version === listVersion.current) setListError(t('PhonePairing.ListFailed'));
-      },
-    );
-    return roster.stop;
-  }, [after]);
-
-  const showPage = (pageCursors: readonly (string | null)[]): void => {
-    ++listVersion.current;
-    setRosterPage(null);
-    setListError(null);
-    setCursors(pageCursors);
-  };
-
+  const showPage = setCursors;
   const unpair = async (id: string): Promise<void> => {
     setBusy(id);
     setError(null);
-    ++listVersion.current;
-    const result = await window.constructAgent.unpairPhone(id);
-    ++listVersion.current;
+    const result = await commands.unpairPhone(id);
+    if (!currentClient(client)) return;
     if (result.ok) {
-      setRosterPage((current) =>
-        current === null
-          ? null
-          : { ...current, phones: current.phones.filter((phone) => phone.id !== id) },
+      const filter = { queryKey: ['phones', 'roster'] };
+      void client.cancelQueries(filter);
+      client.setQueryData(options.queryKey, (page) =>
+        page ? { ...page, phones: page.phones.filter((phone) => phone.id !== id) } : page,
       );
+      void client.invalidateQueries(filter);
     } else setError(result.error);
     setBusy(null);
   };

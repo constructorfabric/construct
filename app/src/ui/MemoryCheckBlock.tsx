@@ -1,3 +1,6 @@
+import { events } from './queries/bridge';
+import { useProgressListener } from './queries/settings';
+import { useCommands } from './queries/commands';
 import { Alert, Button, Spinner, Text } from '@gears-frontx/ui-kit';
 import { CircleCheck, CircleX, Play, X } from 'lucide-react';
 import { useState } from 'react';
@@ -31,31 +34,35 @@ const count = (n: number): string => n.toLocaleString('en-US');
  * or was cancelled says so. Never the cases and never the model's output.
  */
 export function MemoryCheckBlock({ connected }: { readonly connected: boolean }): ReactNode {
+  const track = useProgressListener();
+  const commands = useCommands();
   const [state, setState] = useState<State>({ kind: 'idle' });
   const running = state.kind === 'running';
 
   const run = async (): Promise<void> => {
     let rows: readonly MemoryCheckRow[] = [];
     setState({ kind: 'running', rows, progress: null });
-    const stopListening = window.constructAgent.onMemoryCheckProgress((progress) => {
-      rows = memoryRowsAfter(rows, progress);
-      const next = rows;
-      setState((current) =>
-        current.kind === 'running'
-          ? {
-              kind: 'running',
-              rows: next,
-              progress:
-                progress.event === 'case'
-                  ? { done: progress.done, of: progress.of }
-                  : current.progress,
-            }
-          : current,
-      );
-    });
+    const stopListening = track(
+      events().onMemoryCheckProgress((progress) => {
+        rows = memoryRowsAfter(rows, progress);
+        const next = rows;
+        setState((current) =>
+          current.kind === 'running'
+            ? {
+                kind: 'running',
+                rows: next,
+                progress:
+                  progress.event === 'case'
+                    ? { done: progress.done, of: progress.of }
+                    : current.progress,
+              }
+            : current,
+        );
+      }),
+    );
     let result: MemoryCheckResult;
     try {
-      result = await window.constructAgent.runMemoryCheck();
+      result = await commands.runMemoryCheck();
     } finally {
       stopListening();
     }
@@ -93,7 +100,7 @@ export function MemoryCheckBlock({ connected }: { readonly connected: boolean })
               icon={<X />}
               type="button"
               variant="secondary"
-              onClick={() => void window.constructAgent.cancelMemoryCheck()}
+              onClick={() => void commands.cancelMemoryCheck()}
             >
               {t('MemoryCheck.Cancel')}
             </Button>

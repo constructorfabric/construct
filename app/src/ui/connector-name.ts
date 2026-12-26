@@ -19,12 +19,15 @@ export function connectorName(name: string): string {
                 : name;
 }
 
+/** What the profile gives as the tool of a fact that any AI tool added through Construct's own. */
+export const aiToolsSource = 'mcp.manage_facts';
+
 /**
  * What a "Learned from" row calls where a fact came from: the tool's name for people; one the app
  * has no name for is shown as the agent sent it.
  */
 export function learnedSourceName(tool: string): string {
-  return tool === 'mcp.manage_facts'
+  return tool === aiToolsSource
     ? t('MemoryPage.Learned.Source.mcp.manage_facts')
     : connectorName(tool);
 }

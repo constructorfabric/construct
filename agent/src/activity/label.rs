@@ -11,7 +11,9 @@
 //! activity the list no longer holds; the new answer replaces the old label. A list that changes only
 //! the labels of a folder that names no project ([`SAME_FOR_A_REPOSITORY`]) leaves the answers for
 //! a repository or a chat app as they are, and one that changes only how a long part is cut
-//! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are.
+//! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are; one that changes
+//! only what is taken for the ticket of a task ([`TICKETS_FROM`]) leaves the answers for a session
+//! whose assistant names no ticket.
 //!
 //! The time follows the labels only as far as they say when: a task of a whole session takes
 //! every minute of it, and the tasks of one part share the minutes of the part equally. So a
@@ -25,8 +27,9 @@
 //! ([`super::findings::Findings::with_labels`]).
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
-//! person's own turns ([`crate::session_files::excerpt`]), with the projects and the products the
-//! person's profile holds ([`Profile`]) and the products earlier labels named: the model gives each
+//! person's own turns, and of the assistant's only what it said of tickets, since the number of a
+//! ticket made in the session is nowhere else ([`crate::session_files::excerpt`]), with the projects
+//! and the products the person's profile holds ([`Profile`]) and the products earlier labels named: the model gives each
 //! task the profile's project it is for, so the Time tracker counts the work under it rather than
 //! the working folder, which work in a chat app does not have, and writes a product the way it was
 //! written before. A session labelled while the profile could not be read is asked again once it
@@ -38,7 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, compare_times};
@@ -54,14 +57,17 @@ use crate::dashboard_document::MAX_BYTES;
 use crate::records::FileSink;
 use crate::settings::{Settings, TOOLS};
 use crate::spend::Spend;
+use crate::vault::checkpoint::Slot;
 use crate::workspace::{Error, Workspace};
+
+mod history;
 
 /// The file of the labels in the workspace.
 pub const LABELS_FILE: &str = "labels.json";
 /// The most sessions one pass asks about, so a first run over a week does not hold the model.
 pub const PER_PASS: usize = 40;
 /// The most characters of a session sent to the model.
-pub const MAX_SESSION: usize = 12_000;
+pub const MAX_SESSION: usize = 15_000;
 /// Refusals in a row that end a pass without charging any session.
 const MAX_REFUSED_IN_A_ROW: usize = 3;
 /// Unreadable answers a session gets before it is left alone until the agent starts again.
@@ -72,10 +78,10 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 6;
+pub const LIST_VERSION: u64 = 7;
 /// The earliest list whose answers still stand for a session in a repository or a chat app: the
-/// lists after it changed only the labels of a folder that names no project, and how a long part
-/// is cut ([`WINDOWS_FROM`]).
+/// lists after it changed only the labels of a folder that names no project, how a long part is cut
+/// ([`WINDOWS_FROM`]), and what is taken for the ticket of a task ([`TICKETS_FROM`]).
 const SAME_FOR_A_REPOSITORY: u64 = 4;
 /// The earliest list whose answers still stand for a session in a folder that names no project:
 /// the one that began to label such a folder's work by a project of its own.
@@ -85,6 +91,10 @@ const NO_PROJECT_FROM: u64 = 5;
 /// part is the same as before when it is not cut, and the time of a part that is has to be asked
 /// again.
 const WINDOWS_FROM: u64 = 6;
+/// The list that began to take the tickets a session created or updated, also when only the
+/// assistant names them, and several for one task. An answer under an earlier one stands only for a
+/// session whose assistant names no ticket: the model was not told of any.
+const TICKETS_FROM: u64 = 7;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
@@ -577,13 +587,21 @@ fn earlier_stands(
     key: &Key,
     place: Place,
     profile_read: bool,
-    windowed: bool,
+    parts: &[Part],
 ) -> bool {
+    let windowed = parts.iter().any(|part| part.window);
     state.answered.get(key).is_some_and(|a| {
         !a.current(profile_read)
-            && a.stands_in(profile_read, place)
+            && a.stands_in(profile_read, place, ticketed(parts))
             && (!windowed || a.list >= WINDOWS_FROM)
     })
+}
+
+/// Whether the assistant names a ticket in a session of these parts.
+fn ticketed(parts: &[Part]) -> bool {
+    parts
+        .iter()
+        .any(|part| crate::session_files::assistant_names_a_ticket(&part.records))
 }
 
 /// Where a session ran, as far as its folder names its project.
@@ -786,11 +804,17 @@ fn spanned(parts: &[Part]) -> bool {
 /// The tasks of the parts of a session in `place` that had ended when it was labelled last, under
 /// a list that stands for it. A part is told by its minutes, so one that is cut otherwise now
 /// (into windows) is not among them and is asked again.
-fn ended_tasks(state: &State, key: &Key, profile_read: bool, place: Place) -> Vec<Task> {
+fn ended_tasks(
+    state: &State,
+    key: &Key,
+    profile_read: bool,
+    place: Place,
+    parts: &[Part],
+) -> Vec<Task> {
     let Some(last) = state
         .answered
         .get(key)
-        .filter(|a| a.stands_in(profile_read, place))
+        .filter(|a| a.stands_in(profile_read, place, ticketed(parts)))
         .and_then(|a| super::rules::minute_number(&a.last))
     else {
         return Vec::new();
@@ -846,9 +870,11 @@ impl Answered {
     }
 
     /// Whether the answer stands for a session in `place`, where an answer under an earlier list
-    /// can stand too.
-    fn stands_in(&self, profile_read: bool, place: Place) -> bool {
-        let earliest = if names_project(place) {
+    /// can stand too; `ticketed` when the assistant names a ticket in it.
+    fn stands_in(&self, profile_read: bool, place: Place, ticketed: bool) -> bool {
+        let earliest = if ticketed {
+            TICKETS_FROM
+        } else if names_project(place) {
             NO_PROJECT_FROM
         } else {
             SAME_FOR_A_REPOSITORY
@@ -944,7 +970,7 @@ impl State {
                     list.iter().map(move |t| {
                         let mut entry = json!({ "tool": tool, "session": session, "name": t.name,
                                 "product": t.product, "activity": t.activity,
-                                "ticket": t.ticket, "epic": t.epic, "story": t.story,
+                                "ticket": t.tickets_json(), "epic": t.epic, "story": t.story,
                                 "unclear": t.unclear });
                         if !t.project.is_empty() {
                             entry["project"] = json!(t.project);
@@ -1007,20 +1033,9 @@ pub struct Labeller {
     feed: Option<Feed>,
     /// Where the profile comes from; none gives the model no project to pick.
     profile: Option<Arc<dyn Profile>>,
-    /// The passes in a row the profile could not be read.
-    profile_waits: u32,
+    history: history::Pass,
     /// The most bytes the file of the labels may hold.
     max_bytes: usize,
-    /// Sessions left alone until the agent starts again: unattended, or refused or answered with
-    /// no task list [`MAX_FAILURES`] times.
-    left: BTreeSet<Key>,
-    /// The sessions whose label by the setup stands, for they are of one part, each with the time
-    /// of its last record when that was seen: one that has more records since is looked at again.
-    setup_kept: BTreeMap<Key, String>,
-    failures: BTreeMap<Key, u32>,
-    /// The sessions answered for since the agent started, also those the file had to drop, so a
-    /// full file does not make the same sessions be asked about again.
-    answered: BTreeSet<Key>,
     /// What the calls on Claude Code cost, when the host keeps the record: over the cap on it, a
     /// pass labels nothing.
     spend: Option<Spend>,
@@ -1041,12 +1056,8 @@ impl Labeller {
             model,
             feed: None,
             profile: None,
-            profile_waits: 0,
+            history: history::Pass::open(Slot::for_model("activity-labels")),
             max_bytes: usize::try_from(MAX_BYTES).unwrap_or(usize::MAX),
-            left: BTreeSet::new(),
-            setup_kept: BTreeMap::new(),
-            failures: BTreeMap::new(),
-            answered: BTreeSet::new(),
             spend: None,
         }
     }
@@ -1085,23 +1096,30 @@ impl Labeller {
         let Some(source) = &self.profile else {
             return Some((Known::default(), true));
         };
-        if let Some(known) = source.read().await {
-            self.profile_waits = 0;
+        let known = source.read().await;
+        let mut history = self.history.current()?;
+        if let Some(known) = known {
+            history.profile_waits = 0;
             return Some((known, true));
         }
-        self.profile_waits += 1;
-        (self.profile_waits > PROFILE_WAITS).then(|| (Known::default(), false))
+        history.profile_waits = history.profile_waits.saturating_add(1);
+        (history.profile_waits > PROFILE_WAITS).then(|| (Known::default(), false))
     }
 
     /// Remembers the sessions the file holds an answer for that stands, for the file may drop them
     /// when it is full. An answer under an earlier list is asked again, and so is one given without
     /// the profile once the profile is read.
     fn remember(&mut self, state: &State, profile_read: bool) {
+        let Some(mut history) = self.history.current() else {
+            return;
+        };
         for (key, answered) in &state.answered {
             if answered.current(profile_read) {
-                self.answered.insert(key.clone());
-            } else if answered.list == LIST_VERSION {
-                self.answered.remove(key);
+                history.sessions.entry(key.clone()).or_default().answered = true;
+            } else if answered.list == LIST_VERSION
+                && let Some(session) = history.sessions.get_mut(key)
+            {
+                session.answered = false;
             }
         }
     }
@@ -1147,22 +1165,15 @@ impl Labeller {
     /// Counts a session's refusal or unreadable answer, and leaves it alone after
     /// [`MAX_FAILURES`].
     fn failed(&mut self, key: Key) {
-        let count = self.failures.entry(key.clone()).or_default();
-        *count += 1;
-        if *count >= MAX_FAILURES {
-            self.left.insert(key);
-        }
+        self.history.update(key, |session| {
+            session.failures = session.failures.saturating_add(1);
+        });
     }
 
     /// What `labels.json` holds, or nothing when it is missing or cannot be read.
     fn read_state(&self) -> State {
         let text = self.workspace.read_whole(LABELS_FILE, MAX_BYTES);
         State::parse(&text.unwrap_or_default())
-    }
-
-    /// Whether the session is answered for, or left alone.
-    fn is_done(&self, key: &Key) -> bool {
-        self.left.contains(key) || self.answered.contains(key)
     }
 
     /// Keeps the answer for `key` (no tasks when `found` is empty) and saves the file; `false`
@@ -1174,13 +1185,16 @@ impl Labeller {
         (last, profile): (&str, bool),
         found: Vec<Task>,
     ) -> bool {
+        // Serialize the local write with erasure, never the model request.
+        let Some(mut history) = self.history.current() else {
+            return false;
+        };
         if found.is_empty() {
             // An answer under a later list replaces the earlier one, also with nothing.
             state.tasks.remove(key);
         } else {
             state.tasks.insert(key.clone(), found);
         }
-        self.answered.insert(key.clone());
         state.answered.insert(
             key.clone(),
             Answered {
@@ -1189,6 +1203,8 @@ impl Labeller {
                 profile,
             },
         );
+        // A local write failure must not charge for the same answer on every pass.
+        history.sessions.entry(key.clone()).or_default().answered = true;
         let saved = self.save(state, key);
         if !saved {
             // Counts only: the file is the person's and so is the text in it.
@@ -1218,15 +1234,10 @@ impl Labeller {
 
     /// Takes back what [`Labeller::failed`] counted for a session.
     fn uncharge(&mut self, key: &Key) {
-        if let Some(count) = self.failures.get_mut(key) {
-            *count = count.saturating_sub(1);
-        }
-        if self
-            .failures
-            .get(key)
-            .is_none_or(|count| *count < MAX_FAILURES)
+        if let Some(mut history) = self.history.current()
+            && let Some(session) = history.sessions.get_mut(key)
         {
-            self.left.remove(key);
+            session.failures = session.failures.saturating_sub(1);
         }
     }
 
@@ -1234,24 +1245,35 @@ impl Labeller {
     /// again, and says whether it was one still going that has grown since its label by
     /// [`GROWN_MINUTES`]. A label of the setup was kept for the session as it was: once the session
     /// has more records it may have become one of several parts, and it is looked at again.
-    fn look_again(&mut self, state: &State, key: &Key, last_time: &str, quiet_now: bool) -> bool {
+    /// Returns none for sessions already answered or left alone.
+    fn look_again(
+        &self,
+        state: &State,
+        key: &Key,
+        last_time: &str,
+        quiet_now: bool,
+    ) -> Option<bool> {
         let grew = !quiet_now
             && state
                 .answered
                 .get(key)
                 .is_some_and(|a| grown(&a.last, last_time));
-        if grew {
-            self.answered.remove(key);
+        let mut history = self.history.current()?;
+        if let Some(session) = history.sessions.get_mut(key) {
+            if grew
+                || session
+                    .setup_kept
+                    .as_ref()
+                    .is_some_and(|last| last != last_time)
+            {
+                session.setup_kept = None;
+                session.answered = false;
+            }
+            if session.unattended || session.answered || session.failures >= MAX_FAILURES {
+                return None;
+            }
         }
-        if self
-            .setup_kept
-            .get(key)
-            .is_some_and(|last| last != last_time)
-        {
-            self.setup_kept.remove(key);
-            self.answered.remove(key);
-        }
-        grew
+        Some(grew)
     }
 
     /// Labels the sessions of the last [`DAYS`] days that have no label, at most [`PER_PASS`],
@@ -1263,6 +1285,7 @@ impl Labeller {
     /// which is left alone after [`MAX_FAILURES`] of them and so does not hold back the ones
     /// behind it. Over the cap on the spend nothing is asked: the sessions wait for a later pass.
     pub async fn pass(&mut self, now: OffsetDateTime) -> Outcome {
+        self.history.begin();
         if self.over_cap() {
             return Outcome::default();
         }
@@ -1296,11 +1319,12 @@ impl Labeller {
             for info in listed {
                 let key = (source.to_owned(), info.session.clone());
                 let quiet_now = compare_times(&info.last_time, &quiet).is_le();
-                let in_window = compare_times(&info.last_time, &cutoff).is_ge();
-                let grew = self.look_again(&state, &key, &info.last_time, quiet_now);
-                if !in_window || self.is_done(&key) {
+                if compare_times(&info.last_time, &cutoff).is_lt() {
                     continue;
                 }
+                let Some(grew) = self.look_again(&state, &key, &info.last_time, quiet_now) else {
+                    continue;
+                };
                 // Looked at before each call, so a switch turned off during a pass takes effect.
                 if !self.settings.collects(source) {
                     continue 'sources;
@@ -1316,7 +1340,8 @@ impl Labeller {
                     continue;
                 }
                 if unattended(&records) {
-                    self.left.insert(key);
+                    self.history
+                        .update(key, |session| session.unattended = true);
                     outcome.skipped += 1;
                     continue;
                 }
@@ -1326,16 +1351,14 @@ impl Labeller {
                 // and one of several parts gets tasks that hold their own parts, which are the ones
                 // counted then.
                 if setup.contains(&key) && !spanned(&parts) {
-                    self.setup_kept.insert(key.clone(), info.last_time.clone());
-                    self.answered.insert(key);
+                    self.history.keep(key, Some(info.last_time));
                     continue;
                 }
-                let windowed = parts.iter().any(|part| part.window);
-                if !grew && earlier_stands(&state, &key, place, profile_read, windowed) {
-                    self.answered.insert(key);
+                if !grew && earlier_stands(&state, &key, place, profile_read, &parts) {
+                    self.history.keep(key, None);
                     continue;
                 }
-                let earlier = ended_tasks(&state, &key, profile_read, place);
+                let earlier = ended_tasks(&state, &key, profile_read, place, &parts);
                 // A session of several days or parts is labelled part by part, each part's tasks with its time.
                 let found = match self
                     .ask_parts(
@@ -1420,6 +1443,9 @@ impl Labeller {
             else {
                 continue;
             };
+            if self.history.current().is_none() {
+                return Parts::Stop;
+            }
             *sent += 1;
             let answer = match self
                 .model
@@ -1465,12 +1491,20 @@ impl Labeller {
         Parts::Found(found_all)
     }
 
-    /// Runs a pass every [`EVERY`], for ever; the first at once.
+    /// Keep the original next pass time across a lock so repeated unlocks
+    /// do not immediately retry an unavailable provider.
     pub async fn run(mut self) {
+        let next = self.history.current().and_then(|history| history.next_pass);
+        if let Some(wait) = next.and_then(|time| time.duration_since(SystemTime::now()).ok()) {
+            tokio::time::sleep(wait.min(EVERY)).await;
+        }
         loop {
             let outcome = self.pass(OffsetDateTime::now_utc()).await;
             if outcome != Outcome::default() {
                 crate::diagnostics::Event::Labels(outcome).emit();
+            }
+            if let Some(mut history) = self.history.current() {
+                history.next_pass = Some(SystemTime::now() + EVERY);
             }
             tokio::time::sleep(EVERY).await;
         }
@@ -1480,6 +1514,64 @@ impl Labeller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn lock_restores_label_retries_and_erase_invalidates_a_pass_in_progress() {
+        use crate::vault::checkpoint::{erase_for_test, flush_for_test};
+
+        struct NoCalls;
+        #[async_trait]
+        impl Ask for NoCalls {
+            async fn ask(&self, _: &str, _: &str) -> Answer {
+                panic!("the test does not run the model")
+            }
+        }
+        let root = std::env::temp_dir().join(format!("labels-lock-{}", uuid::Uuid::new_v4()));
+        let open = || {
+            let mut labeller = Labeller::new(
+                Arc::new(Workspace::open(&root.join("data")).unwrap()),
+                FileSink::new(&root.join("data")),
+                Settings::open(&root.join("config")).unwrap(),
+                Arc::new(NoCalls),
+            );
+            labeller.history = history::Pass::open(Slot::test(&root, "activity-labels"));
+            labeller
+        };
+        let key = ("codex".to_owned(), "first".to_owned());
+        let mut first = open();
+        let next_pass = SystemTime::now() + EVERY;
+        for _ in 1..MAX_FAILURES {
+            first.failed(key.clone());
+        }
+        {
+            let mut history = first.history.current().unwrap();
+            history.profile_waits = PROFILE_WAITS;
+            history.next_pass = Some(next_pass);
+        }
+        flush_for_test(&root);
+        let mut resumed = open();
+        let mut state = State::default();
+        assert_eq!(
+            resumed.history.current().unwrap().next_pass,
+            Some(next_pass)
+        );
+        assert_eq!(
+            resumed.history.current().unwrap().profile_waits,
+            PROFILE_WAITS
+        );
+        assert_eq!(resumed.look_again(&state, &key, "", true), Some(false));
+        resumed.failed(key.clone());
+        assert_eq!(resumed.look_again(&state, &key, "", true), None);
+        erase_for_test(&root);
+        assert!(!resumed.record(&mut state, &key, ("", true), vec![]));
+        assert!(state.answered.is_empty());
+        resumed.history.begin();
+        assert!(resumed.history.current().unwrap().sessions.is_empty());
+        assert_eq!(resumed.look_again(&state, &key, "", true), Some(false));
+        flush_for_test(&root);
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn a_link_or_a_path_is_no_product_and_a_name_with_a_slash_is_one() {
@@ -1715,18 +1807,18 @@ mod tests {
                 { "tool": "t", "session": "s", "name": "k", "activity": "Review",
                   "ticket": "owner/repo#148" },
                 { "tool": "t", "session": "s", "name": "j", "activity": "Review",
-                  "ticket": "#7" }
+                  "ticket": ["#7", "ABC-1"] }
             ] })
             .to_string(),
         );
         let written = State::parse(&state.text(usize::MAX, None));
         let list = &written.tasks[&("t".to_owned(), "s".to_owned())];
-        assert_eq!(list[0].ticket, "ABC-12");
+        assert_eq!(list[0].tickets_json(), "ABC-12");
         assert_eq!(list[0].epic, "Growth");
         assert_eq!(list[0].story, "Sign-up");
-        assert_eq!(list[1].ticket, "");
-        assert_eq!(list[2].ticket, "owner/repo#148");
-        assert_eq!(list[3].ticket, "#7");
+        assert_eq!(list[1].tickets_json(), "");
+        assert_eq!(list[2].tickets_json(), "owner/repo#148");
+        assert_eq!(list[3].tickets_json(), json!(["#7", "ABC-1"]));
         assert_eq!(written.tasks, state.tasks);
     }
 }

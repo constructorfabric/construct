@@ -1,7 +1,3 @@
-import type { AgentStatus } from './agent-status';
-
-export const refreshMs = 3000;
-
 export interface StatusPoller {
   /** Asks now instead of at the next tick; nothing happens while an ask is out. */
   readonly refresh: () => void;
@@ -51,18 +47,4 @@ export function startPoller<T>(
       clearInterval(timer);
     },
   };
-}
-
-export function startStatusPoller(
-  getStatus: () => Promise<AgentStatus>,
-  onStatus: (status: AgentStatus) => void,
-  intervalMs: number = refreshMs,
-): StatusPoller {
-  return startPoller(getStatus, onStatus, intervalMs, (error) => {
-    onStatus({
-      state: 'unknown',
-      reason: error instanceof Error ? error.message : String(error),
-      startAtLogin: 'unknown',
-    });
-  });
 }

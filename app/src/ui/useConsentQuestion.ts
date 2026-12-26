@@ -1,3 +1,6 @@
+import { events } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { settingsOptions, refreshSettings } from './queries/settings';
 import { useEffect, useState } from 'react';
 
 /** A failed read is tried again this often, this many times, while the same agent runs. */
@@ -25,45 +28,30 @@ export function useConsentQuestion(agentPid: number | null): {
   readonly done: () => void;
   readonly ask: (sources: readonly string[], switchOn: boolean) => void;
 } {
-  const [sources, setSources] = useState<readonly string[] | null>(null);
-  const [switchOn, setSwitchOn] = useState(true);
-  const [pending, setPending] = useState(true);
-  const [looked, setLooked] = useState(false);
-  // The failed reads of this agent process: a new process starts again at 0.
-  const [failed, setFailed] = useState<{ readonly pid: number | null; readonly count: number }>({
-    pid: null,
-    count: 0,
+  const client = useQueryClient();
+  const [answer, setAnswer] = useState<{
+    sources: readonly string[] | null;
+    switchOn: boolean;
+  } | null>(null);
+  const { data, failureCount, isError } = useQuery({
+    queryKey: ['consent', agentPid],
+    enabled: agentPid !== null && answer === null,
+    gcTime: 0,
+    retry: retries,
+    retryDelay: retryMs,
+    queryFn: async () => {
+      const settings = await client.fetchQuery(settingsOptions);
+      return !settings.answered && settings.notice === null
+        ? { sources: settings.sources, switchOn: settings.collection.enabled }
+        : { sources: null, switchOn: true };
+    },
   });
-  const attempt = failed.pid === agentPid ? failed.count : 0;
-  useEffect(() => {
-    if (agentPid === null || looked || attempt > retries) {
-      return undefined;
-    }
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void window.constructAgent
-      .getSettings()
-      .catch(() => null)
-      .then((result) => {
-        if (!live) {
-          return;
-        }
-        setPending(false);
-        if (result?.ok) {
-          setLooked(true);
-          if (!result.answered && result.notice === null) {
-            setSwitchOn(result.collection.enabled);
-            setSources(result.sources);
-          }
-          return;
-        }
-        timer = setTimeout(() => setFailed({ pid: agentPid, count: attempt + 1 }), retryMs);
-      });
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [agentPid, looked, attempt]);
+  if (data && !answer) setAnswer(data);
+  const sources = answer?.sources ?? null;
+  const switchOn = answer?.switchOn ?? true;
+  const looked = answer !== null;
+  const pending = !looked && !isError && failureCount === 0;
+  useEffect(() => events().onCollectionChanged(() => refreshSettings(client)), [client]);
   useEffect(() => {
     document.documentElement.dataset.consentQuestion = !looked
       ? 'pending'
@@ -75,11 +63,7 @@ export function useConsentQuestion(agentPid: number | null): {
     pending,
     sources,
     switchOn,
-    done: () => setSources(null),
-    ask: (asked, on) => {
-      setLooked(true);
-      setSwitchOn(on);
-      setSources(asked);
-    },
+    done: () => setAnswer({ sources: null, switchOn }),
+    ask: (asked, on) => setAnswer({ sources: asked, switchOn: on }),
   };
 }

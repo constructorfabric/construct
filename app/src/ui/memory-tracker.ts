@@ -1,3 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { dashboardDocument, numbersOptions } from './queries/dashboard';
+import { currentClient } from './queries/client';
 import type { TaskRow } from '../dashboard-protocol';
 import { addDays } from 'date-fns';
 import { mondayOf, weekBounds } from './dashboard-period';
@@ -123,19 +126,17 @@ export function bothWeeks(
  * over each week. They are always the latest weeks, whatever the page is paged to, so that Memory
  * says what is being worked on now.
  */
-export async function readTracked(now: Date): Promise<TrackerRead> {
+export async function readTracked(now: Date, client: QueryClient): Promise<TrackerRead> {
   try {
-    const reply = await window.constructAgent.getDashboardDocument();
-    if (!reply.ok) {
-      return { kind: 'failed', reason: reply.error };
-    }
+    const reply = await client.fetchQuery(dashboardDocument);
+    if (!currentClient(client)) return { kind: 'none' };
     const widget = reply.document === null ? undefined : trackerBlock(reply.document);
     if (widget === undefined) {
       return { kind: 'none' };
     }
     const [last, current] = await Promise.all(
       [weekBounds(addDays(mondayOf(now), -7)), weekBounds(now)].map((days) =>
-        window.constructAgent.getDashboardNumbers({ days, widget: widget.id }),
+        client.fetchQuery(numbersOptions({ days, widget: widget.id }, reply.document)),
       ),
     );
     if (last === undefined || !last.ok) {

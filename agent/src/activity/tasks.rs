@@ -5,8 +5,8 @@
 //!
 //! A task has a name the setup session gives from the session, a product, and an activity. The
 //! activity is one of the common list the app ships; any other name is no activity. It follows
-//! what the person did and never their role. The ticket of a task is the one the session already
-//! has; its project is the one of the person's profile the labeller chose, or else the session's.
+//! what the person did and never their role. The tickets of a task are those the model gives it, or
+//! else the one the session already has; its project is the one of the person's profile the labeller chose, or else the session's.
 //!
 //! The labels come in `findings.json`, in `tasks`, one entry per session. The setup session writes
 //! them: the instruction in [`crate::chat::setup`] asks for them. A label is unvetted text of a
@@ -39,6 +39,18 @@ pub const MAX_NAME: usize = 80;
 /// The most tasks kept for one session. A session of many days has a few tasks for each hour or two
 /// of its parts, so this holds a month of work.
 pub const MAX_TASKS: usize = 512;
+/// The most tickets kept for one task.
+pub const MAX_TICKETS: usize = 20;
+
+/// A ticket a task is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskTicket {
+    /// An id (`ABC-123`) or the number of an issue of a repository (`#148`, `owner/repo#148`).
+    pub id: String,
+    /// The address that opens the ticket in its tracker; set where the findings are known, never
+    /// read from the labels, and empty when none is known.
+    pub url: String,
+}
 
 /// What the model says of a session, once checked. Empty text means it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,13 +61,11 @@ pub struct Task {
     /// the labeller found none, and the session's folder stands for it.
     pub project: String,
     pub activity: String,
-    /// The ticket the work is for, when the person's messages about it, or the branch of its
-    /// session, name one: an id (`ABC-123`) or the number of an issue of a repository (`#148`,
-    /// `owner/repo#148`), or empty. A task without one takes the ticket of its session.
-    pub ticket: String,
-    /// The address that opens [`Task::ticket`] in its tracker; set where the findings are known,
-    /// never read from the labels, and empty when the task has no ticket of its own.
-    pub ticket_url: String,
+    /// The tickets the work is for, each once and at most [`MAX_TICKETS`]: those the person's
+    /// messages about it, or the branch of its session, name, and those the session created or
+    /// updated. The time of the task is shared by them equally. A task without one takes the
+    /// ticket of its session.
+    pub tickets: Vec<TaskTicket>,
     /// The epic the work belongs to, as the session names it; empty when it names none.
     pub epic: String,
     /// The story the work belongs to; empty when the session names none.
@@ -128,6 +138,30 @@ fn capitalized(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The tickets of an entry: its `ticket`, one id or a list of them. What is not in the form of an id
+/// is dropped, not trusted.
+fn tickets_of(entry: &Value) -> Vec<TaskTicket> {
+    let mut tickets: Vec<TaskTicket> = Vec::new();
+    let given = match entry.get("ticket") {
+        Some(Value::Array(list)) => list.as_slice(),
+        Some(one) => std::slice::from_ref(one),
+        None => &[],
+    };
+    for id in given
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(super::assign::task_ticket)
+    {
+        if tickets.len() < MAX_TICKETS && !tickets.iter().any(|t| t.id == id) {
+            tickets.push(TaskTicket {
+                id,
+                url: String::new(),
+            });
+        }
+    }
+    tickets
+}
+
 /// Reads the `tasks` of the findings. An entry without a tool and a session is left out.
 #[must_use]
 pub fn parse(root: &Value) -> Tasks {
@@ -163,13 +197,7 @@ pub fn parse(root: &Value) -> Tasks {
             name: text(entry, "name"),
             product: capitalized(&text(entry, "product")),
             project: text(entry, "project"),
-            // A ticket that is not in the form of an id is dropped, not trusted.
-            ticket: entry
-                .get("ticket")
-                .and_then(Value::as_str)
-                .and_then(super::assign::task_ticket)
-                .unwrap_or_default(),
-            ticket_url: String::new(),
+            tickets: tickets_of(entry),
             epic: text(entry, "epic"),
             story: text(entry, "story"),
             // A label that is none of the list and the types is a label the model was unsure of.
@@ -217,13 +245,26 @@ impl Task {
         format!("{} · {} · {ticket}", self.name_key(), self.product_key())
     }
 
-    /// The ticket a report groups by: the task's own, else the `session`'s; empty when neither.
+    /// The tickets a report groups by, each an id and its address: the task's own, else the
+    /// `session`'s one, which is empty when the session has none.
     #[must_use]
-    pub fn ticket_or<'a>(&'a self, session: &'a str) -> &'a str {
-        if self.ticket.is_empty() {
-            session
-        } else {
-            &self.ticket
+    pub fn tickets_or<'a>(&'a self, session: (&'a str, &'a str)) -> Vec<(&'a str, &'a str)> {
+        if self.tickets.is_empty() {
+            return vec![session];
+        }
+        self.tickets
+            .iter()
+            .map(|t| (t.id.as_str(), t.url.as_str()))
+            .collect()
+    }
+
+    /// The tickets as an entry of the labels has them: one as its id, several as a list.
+    #[must_use]
+    pub fn tickets_json(&self) -> Value {
+        match self.tickets.as_slice() {
+            [] => Value::from(""),
+            [one] => Value::from(one.id.as_str()),
+            several => several.iter().map(|t| t.id.as_str()).collect(),
         }
     }
 
@@ -322,8 +363,10 @@ mod tests {
             parse(&json!({ "tasks": [
                 { "tool": "t", "session": "s", "name": "n", "ticket": t, "activity": "Development" }
             ]}))[&("t".to_owned(), "s".to_owned())][0]
-                .ticket
-                .clone()
+                .tickets
+                .first()
+                .map(|t| t.id.clone())
+                .unwrap_or_default()
         };
         assert_eq!(ticket("ABC-123"), "ABC-123");
         assert_eq!(ticket(" ABC-123 "), "ABC-123");
@@ -339,7 +382,27 @@ mod tests {
         assert_eq!(ticket("owner/repo#148 and more"), "");
         assert_eq!(ticket("148"), "");
         let none = parse(&json!({ "tasks": [{ "tool": "t", "session": "s", "ticket": 5 }] }));
-        assert_eq!(none[&("t".to_owned(), "s".to_owned())][0].ticket, "");
+        assert!(
+            none[&("t".to_owned(), "s".to_owned())][0]
+                .tickets
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_task_keeps_each_of_its_tickets_once_up_to_the_cap() {
+        let of = |ticket: Value| {
+            let found = parse(&json!({ "tasks": [
+                { "tool": "t", "session": "s", "name": "n", "ticket": ticket }
+            ]}));
+            found[&("t".to_owned(), "s".to_owned())][0].clone()
+        };
+        let several = of(json!(["ABC-1", "a word", "ABC-1", 7, "#2"]));
+        assert_eq!(several.tickets_json(), json!(["ABC-1", "#2"]));
+        assert_eq!(of(json!(["ABC-1"])).tickets_json(), "ABC-1");
+        assert_eq!(of(json!([])).tickets_json(), "");
+        let many: Vec<String> = (1..=MAX_TICKETS + 5).map(|n| format!("ABC-{n}")).collect();
+        assert_eq!(of(json!(many)).tickets.len(), MAX_TICKETS);
     }
 
     #[test]
