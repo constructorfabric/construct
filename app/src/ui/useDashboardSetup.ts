@@ -1,6 +1,5 @@
 import { reads } from './queries/bridge';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { numbersOptions } from './queries/dashboard';
 import { currentClient } from './queries/client';
 import { useCommands } from './queries/commands';
 import { addDays, startOfDay } from 'date-fns';
@@ -12,6 +11,9 @@ import { dayBounds } from './dashboard-period';
 /** How often the page asks how far a run is. */
 const pollMs = 1000;
 const setupKey = ['dashboard', 'setup'];
+
+/** How often the page asks again while no run goes: a run started in the chat shows here too. */
+const idlePollMs = 3000;
 
 /** What the Settings page knows of the dashboard setup. */
 export type SetupView =
@@ -45,8 +47,8 @@ function periodDays(today: Date): ReturnType<typeof dayBounds>[] {
 
 /**
  * The setup of the dashboard: the state of the run as the agent keeps it, asked again each second
- * while a run goes, so a window opened in the middle of a run shows it. Before a run the page
- * also counts the sessions of the period.
+ * while a run goes and every few seconds otherwise, so a run started elsewhere, in the chat or in
+ * another window, shows here. Before a run the page also counts the sessions of the period.
  */
 export function useDashboardSetup(): DashboardSetup {
   const commands = useCommands();
@@ -64,14 +66,33 @@ export function useDashboardSetup(): DashboardSetup {
       if (!result.ok) throw new Error(result.error);
       return { status: result.status, unreachable: null };
     },
-    refetchInterval: (q) => (q.state.data && isRunning(q.state.data.status.state) ? pollMs : false),
+    refetchInterval: (q) => {
+      if (!q.state.data) return false;
+      return isRunning(q.state.data.status.state) ? pollMs : idlePollMs;
+    },
     refetchIntervalInBackground: true,
   });
   const status = data?.status;
-  const [days] = useState(() => periodDays(new Date()));
-  const { data: numbers } = useQuery({
-    ...numbersOptions({ days, sessions: 'all' }, null),
+  const running = !!status && isRunning(status.state);
+  // A run that started, here or in the chat, answers the refusal before it.
+  if (refused !== null && running) setRefused(null);
+  const { data: sessionCount } = useQuery({
+    queryKey: ['dashboard', 'setup-count'],
+    gcTime: 0,
+    queryFn: async () => {
+      // The days are taken at each count, so a page left open past midnight moves on with them.
+      const result = await reads().getDashboardNumbers({
+        days: periodDays(new Date()),
+        sessions: 'all',
+      });
+      // A count that fails keeps the last one on the page.
+      if (!result.ok) throw new Error(result.error);
+      return result.sessionCount;
+    },
     enabled: !!status,
+    // The sessions of the period change while no run goes, for example once collection is turned on.
+    refetchInterval: running ? false : idlePollMs,
+    refetchIntervalInBackground: true,
   });
   if (pending === 'cancel' && !busy.current && status && !isRunning(status.state)) setPending(null);
   const act = useCallback(
@@ -104,9 +125,10 @@ export function useDashboardSetup(): DashboardSetup {
     ? {
         kind: 'ready',
         status,
-        sessionsInPeriod: numbers?.ok ? numbers.sessionCount : null,
+        sessionsInPeriod: sessionCount ?? null,
         refused,
-        unreachable: error?.message ?? data?.unreachable ?? null,
+        // Only a run that goes says it cannot be asked: between runs a missed poll is silent.
+        unreachable: (running ? error?.message : undefined) ?? data?.unreachable ?? null,
         pending,
       }
     : error
