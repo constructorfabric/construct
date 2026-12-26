@@ -182,11 +182,13 @@ jobs:
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
-      # The debug test binaries of the agent fill the runner's disk: the linker dies with a bus error
-      # once the cache and the build leave no room. Drop software the build does not use.
-      - name: Free disk space
+      # Each Linux integration test links another copy of the agent's debug information.
+      # Omit it in this job to leave room for the linker. The test profile inherits dev
+      # settings and keeps debug assertions and overflow checks enabled.
+      - name: Make room for Linux test binaries
         if: runner.os == 'Linux'
         run: |
+          echo 'CARGO_PROFILE_DEV_DEBUG=0' >> "$GITHUB_ENV"
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
@@ -243,6 +245,9 @@ jobs:
       - name: Doc tests
         env: *postgresql-download
         run: cargo test --locked --workspace --doc
+      - name: Report remaining Linux disk space
+        if: always() && runner.os == 'Linux'
+        run: df -h /
 
   host-tests:
     name: Agent host tests

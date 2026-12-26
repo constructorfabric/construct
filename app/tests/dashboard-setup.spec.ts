@@ -27,6 +27,8 @@ type Phase = 'idle' | 'writing_files' | 'reading_and_building' | 'done' | 'faile
 /** What the stand-in agent answers, and what it has been asked. */
 interface Agent {
   phase: Phase;
+  /** The run waits for the sessions to be collected. */
+  loading: boolean;
   modelSet: boolean;
   /** The chosen answerer of the chat and the labels. */
   harness: 'model' | 'claude-code';
@@ -49,6 +51,7 @@ interface Agent {
 function newAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     phase: 'idle',
+    loading: false,
     modelSet: true,
     harness: 'model',
     sessions: 0,
@@ -81,6 +84,7 @@ function statusReply(agent: Agent, error?: string): string {
     text_bytes: agent.textBytes,
     sent: agent.sent,
     received: agent.received,
+    ...(agent.loading ? { loading: true } : {}),
     ...(agent.phase === 'failed' ? { error } : {}),
     ...(agent.phase === 'done' ? { report: agent.report } : {}),
   });
@@ -246,6 +250,19 @@ test('a press shows the steps and the sizes, then the report and a link to the d
   });
 });
 
+test('the first step says that the sessions load while the run waits for them', async ({
+  session,
+}) => {
+  const agent = newAgent({ phase: 'writing_files', loading: true });
+  await withAgent(session, agent, async (page) => {
+    const first = page.locator('[data-step="writing_files"]');
+    await expect(first).toContainText('Loading your sessions');
+    await expect(first).toHaveAttribute('data-state', 'running');
+    agent.loading = false;
+    await expect(first).toContainText('Writing the session files');
+  });
+});
+
 /** A report with a word longer than the window, a wide table and a long line of code. */
 const longReport = [
   '## Trackers',
@@ -367,7 +384,7 @@ test('a failure shows its reason, and Retry starts the run again', async ({ sess
   await withAgent(session, agent, async (page) => {
     await start(page).click();
     await expect(page.locator('#setup-failed')).toHaveText(
-      'The setup failed: there is no session to read in this period',
+      'The setup failed: there is no session to read in this period. Press Retry to start it again. It keeps its notes on the sessions it has read and goes on from there.',
     );
     await expect(start(page)).toHaveText('Retry');
     await shoot(page, 'setup-failed');

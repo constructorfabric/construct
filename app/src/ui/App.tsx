@@ -1,3 +1,6 @@
+import { events } from './queries/bridge';
+import { DashboardVisible } from './useRecommendations';
+import { useCommands } from './queries/commands';
 import {
   Alert,
   Button,
@@ -27,11 +30,13 @@ import {
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useContext, useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { TrayTarget } from '../agent-settings';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
+import { useNeedsMove, useTrayShow, useUserName } from './queries/shell';
+import { VaultCommand } from './queries/vault';
 import { ActiveVault } from './VaultSettings';
 import { AskBar, ChatDock, ChatTab, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
@@ -46,7 +51,7 @@ import { MenuItem } from './components/MenuItem';
 import { PageFrame } from './components/PageFrame';
 import { SidebarToggle } from './components/SidebarToggle';
 import { UpdateItem } from './UpdateItem';
-import { activeThread } from './chat-state';
+import { ChatProvider, useChatNavigation } from './ChatProvider';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
 import { GlasshousePage } from './GlasshousePage';
@@ -54,17 +59,17 @@ import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
-import { SettingsPage } from './SettingsPage';
+import { SettingsPage, openSettingsOn } from './SettingsPage';
 import { StartingConstruct } from './StartingConstruct';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
 import { useAgentStatus } from './useAgentStatus';
-import { useChat } from './useChat';
 import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 import { useNarrow } from './useNarrow';
-import { useSuggestions } from './useSuggestions';
+import { SuggestionAgent, useAgentOwner, type AgentReach } from './queries/suggestions';
+import { useSuggestions, type Suggestions } from './useSuggestions';
 import { WebBrowserPage } from './WebBrowserPage';
 import { useOnboarding } from './useOnboarding';
 
@@ -90,6 +95,54 @@ const pages = [
   { page: 'settings', icon: Settings, label: 'App.Settings' },
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
+// Drafts survive page changes. Typing in one only redraws the suggestion page,
+// while the workspace subscribes to the count used by the sidebar.
+const SuggestionDetails = createContext<Suggestions | null>(null);
+const ClearSuggestions = createContext<() => void>(() => {});
+const SuggestionCount = createContext(0);
+
+export function SuggestionProvider({
+  reach,
+  children,
+}: {
+  readonly reach: AgentReach;
+  readonly children: ReactNode;
+}): ReactNode {
+  const agent = useAgentOwner(reach);
+  const suggestions = useSuggestions(agent);
+  return (
+    <SuggestionAgent.Provider value={agent}>
+      <ClearSuggestions.Provider value={suggestions.clear}>
+        <SuggestionCount.Provider value={suggestions.newCount}>
+          <SuggestionDetails.Provider value={suggestions}>{children}</SuggestionDetails.Provider>
+        </SuggestionCount.Provider>
+      </ClearSuggestions.Provider>
+    </SuggestionAgent.Provider>
+  );
+}
+
+export function WorkspaceSuggestions({
+  onOpenThing,
+}: {
+  readonly onOpenThing: (id: string) => void;
+}): ReactNode {
+  const suggestions = useContext(SuggestionDetails);
+  if (!suggestions) throw new Error('Suggestions require a workspace');
+  return (
+    <SuggestionsPage
+      state={suggestions.state}
+      onDismiss={suggestions.dismiss}
+      onClose={suggestions.close}
+      onChoose={suggestions.choose}
+      onReply={suggestions.reply}
+      onInstruct={suggestions.instruct}
+      drafts={suggestions.drafts}
+      onDraft={suggestions.setDraft}
+      onOpenThing={onOpenThing}
+    />
+  );
+}
+
 export function App(): ReactNode {
   const vault = useContext(ActiveVault);
   const agent = useAgentStatus();
@@ -103,7 +156,15 @@ export function App(): ReactNode {
     if (!waiting) setStarted(true);
   }, [waiting]);
   if (vault && !started && waiting) return <StartingConstruct />;
-  return <Workspace agent={agent} consent={consent} />;
+  const reach =
+    status?.state === 'running' ? status.pid : status?.state === 'stopped' ? 'absent' : 'waiting';
+  return (
+    <SuggestionProvider reach={reach}>
+      <ChatProvider running={status?.state === 'running'}>
+        <Workspace agent={agent} consent={consent} />
+      </ChatProvider>
+    </SuggestionProvider>
+  );
 }
 
 function Workspace({
@@ -113,6 +174,7 @@ function Workspace({
   readonly agent: ReturnType<typeof useAgentStatus>;
   readonly consent: ReturnType<typeof useConsentQuestion>;
 }): ReactNode {
+  const commands = useCommands();
   // Unlock opens Memory with the sidebar expanded. Other platforms start on the
   // Browser page with the saved chat preference. Choosing a chat opens it as a page.
   const vault = useContext(ActiveVault);
@@ -149,7 +211,8 @@ function Workspace({
   }, [narrow, dockPrefs.open]);
   // Counts the times the chat was asked to take the cursor.
   const [focusToken, setFocusToken] = useState(0);
-  const [userName, setUserName] = useState('');
+  const userName = useUserName();
+  const vaultCommand = useContext(VaultCommand);
   // The Browser page and Glasshouse open with the sidebar collapsed each time, to give a web page
   // the room; the other pages keep the person's choice.
   const [collapsed, setCollapsed] = useState(false);
@@ -169,7 +232,7 @@ function Workspace({
     ? t('App.Chat')
     : t(pages.find((entry) => entry.page === page)?.label ?? 'App.Chat');
   useEffect(() => {
-    void window.constructAgent.setFeedbackPage(shownLabel);
+    void commands.setFeedbackPage(shownLabel);
   }, [shownLabel]);
   const openPage = (target: Page): void => {
     navigated.current = true;
@@ -195,7 +258,7 @@ function Workspace({
   };
   useEffect(
     () =>
-      window.constructAgent.onBrowserOpened(() => {
+      events().onBrowserOpened(() => {
         showOpenedAddress.current();
       }),
     [],
@@ -223,16 +286,27 @@ function Workspace({
     showChat(chatMode === 'closed' ? 'side' : chatMode);
   };
   const state = status?.state ?? 'unknown';
-  const chat = useChat(state === 'running');
-  // The list is dropped only when the agent is known to be stopped. Before the first status, and
-  // when one status call could not tell (`unknown`), the app keeps what it has and asks again
-  // when the next status says which.
-  const suggestions = useSuggestions(
-    status?.state === 'running' ? 'running' : status?.state === 'stopped' ? 'absent' : 'waiting',
-  );
+  const chat = useChatNavigation();
+  const newSuggestions = useContext(SuggestionCount);
   // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
   const threadPositions = useRef<ThreadPositions>(new Map());
-  const erasing = useErasing(chat.reload);
+  useEffect(() => {
+    const positions = threadPositions.current;
+    if (positions.size === 0) return;
+    const keep = new Set(chat.conversations.map(({ id }) => id));
+    keep.add(chat.active || chat.activeKey);
+    for (const id of positions.keys()) {
+      if (!keep.has(id) && !chat.answering.has(id)) positions.delete(id);
+    }
+  }, [chat.conversations, chat.active, chat.activeKey, chat.answering]);
+  const clearSuggestions = useContext(ClearSuggestions);
+  const clearChat = chat.clear;
+  const clearErased = useCallback(() => {
+    clearChat();
+    threadPositions.current.clear();
+    clearSuggestions();
+  }, [clearChat, clearSuggestions]);
+  const erasing = useErasing(chat.reload, clearErased);
   // A link of a chat answer opens beside the chat; the page stays while another page is open.
   const linkPanel = useLinkPanel();
   // Glasshouse is a page with a browser of its own, so its address goes to the page, not the panel.
@@ -249,7 +323,7 @@ function Workspace({
     } else if (target === null && !chatIsPage) {
       // With the chat as a column the browser is the page beside it: the address opens there, and
       // the chat stays on its right. With the chat as the page, the panel opens beside it.
-      void window.constructAgent.openInBrowser(address).then((opened) => {
+      void commands.openInBrowser(address).then((opened) => {
         if (opened) {
           openPage('browser');
         }
@@ -282,6 +356,8 @@ function Workspace({
     linkPanel.openAddress(address, true);
   };
   const ticketOpen = ticketOnPage && page === 'dashboard' && linkPanel.open && !chatIsPage;
+  // A closed chat leaves its bar over the foot of the page, or its tab beside a web page.
+  const chatClosed = chatMode === 'closed' && !ticketOpen;
   const closeTicket = (): void => {
     setTicketOnPage(false);
     linkPanel.close();
@@ -325,18 +401,7 @@ function Workspace({
         return;
     }
   };
-  useEffect(() => {
-    const stop = window.constructAgent.onTrayShow((target) => {
-      showFromTray.current(target);
-    });
-    // An item clicked while this page was loading waits for it to listen.
-    void window.constructAgent.trayListening().then((waiting) => {
-      if (waiting !== null) {
-        showFromTray.current(waiting);
-      }
-    });
-    return stop;
-  }, []);
+  useTrayShow(showFromTray);
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
@@ -360,13 +425,8 @@ function Workspace({
     status.construct === undefined ||
     status.construct.state === 'ready' ||
     (vault !== null && profileStarting);
-  const [needsMove, setNeedsMove] = useState(false);
+  const needsMove = useNeedsMove();
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
-  useEffect(() => {
-    void window.constructAgent.getNeedsMove().then(setNeedsMove);
-    // Without a name the greeting stays the plain question.
-    void window.constructAgent.getUserName().then(setUserName, () => undefined);
-  }, []);
   // ⌘J (Ctrl+J elsewhere) closes the chat and opens it again, from any page.
   const toggleChat = useRef<() => void>(() => undefined);
   toggleChat.current = () => {
@@ -454,7 +514,7 @@ function Workspace({
                     icon={<Lock />}
                     aria-label={t('Privacy.Sidebar')}
                     aria-keyshortcuts="Meta+Shift+L"
-                    onClick={() => void window.constructAgent.memoryVault({ action: 'lock' })}
+                    onClick={() => void vaultCommand({ action: 'lock' })}
                   />
                 }
               />
@@ -475,7 +535,7 @@ function Workspace({
                   id="chat-new"
                   icon={<Plus aria-hidden />}
                   label={t('ConversationList.New')}
-                  active={chatIsPage && activeThread(chat.state).conversation === ''}
+                  active={chatIsPage && chat.active === ''}
                   compact={compact}
                   onSelect={() => {
                     chat.newChat();
@@ -495,7 +555,7 @@ function Workspace({
                     label={t(label)}
                     active={!chatIsPage && page === target}
                     compact={compact}
-                    count={target === 'suggestions' ? suggestions.newCount : 0}
+                    count={target === 'suggestions' ? newSuggestions : 0}
                     onSelect={() => openPage(target)}
                   />
                 ))}
@@ -521,7 +581,7 @@ function Workspace({
                 label={t('Feedback.SidebarItem')}
                 compact={compact}
                 onSelect={() => {
-                  void window.constructAgent.openFeedback();
+                  void commands.openFeedback();
                 }}
               />
             )}
@@ -541,7 +601,8 @@ function Workspace({
         {chatIsPage ? null : (
           <div className={styles.pageArea}>
             <PageFrame
-              layout={page === 'glasshouse' || page === 'browser' ? 'chat' : 'page'}
+              layout={ofWeb ? 'chat' : 'page'}
+              underBar={chatClosed}
               spacing="normal"
               width={
                 page === 'dashboard' ||
@@ -567,15 +628,7 @@ function Workspace({
               ) : page === 'glasshouse' ? (
                 <GlasshousePage />
               ) : page === 'suggestions' ? (
-                <SuggestionsPage
-                  state={suggestions.state}
-                  onDismiss={suggestions.dismiss}
-                  onClose={suggestions.close}
-                  onChoose={suggestions.choose}
-                  onReply={suggestions.reply}
-                  onInstruct={suggestions.instruct}
-                  drafts={suggestions.drafts}
-                  onDraft={suggestions.setDraft}
+                <WorkspaceSuggestions
                   onOpenThing={(id) => {
                     openPage('memory');
                     setMemoryThing(id);
@@ -585,6 +638,10 @@ function Workspace({
                 <MemoryPage
                   starting={vault !== null && profileStarting}
                   onOpenSettings={() => openPage('settings')}
+                  onOpenSetup={() => {
+                    openSettingsOn('dashboard');
+                    openPage('settings');
+                  }}
                   thing={memoryThing}
                 />
               ) : (
@@ -611,9 +668,7 @@ function Workspace({
           width={dockPrefs.width}
           banner={banner}
           title={
-            chat.state.conversations.find(
-              (conversation) => conversation.id === activeThread(chat.state).conversation,
-            )?.title ?? ''
+            chat.conversations.find((conversation) => conversation.id === chat.active)?.title ?? ''
           }
           onExpand={() => {
             showChat('page');
@@ -630,17 +685,18 @@ function Workspace({
                 panel={linkPanel}
                 page={
                   (linkPanel.page ?? linkPanel.parked) === 'time-tracker' ? (
-                    <DashboardPage
-                      status={status}
-                      onOpenSettings={() => openPage('settings')}
-                      onOpenLink={openTicketInPanel}
-                    />
+                    <DashboardVisible.Provider value={linkPanel.page !== null}>
+                      <DashboardPage
+                        status={status}
+                        onOpenSettings={() => openPage('settings')}
+                        onOpenLink={openTicketInPanel}
+                      />
+                    </DashboardVisible.Provider>
                   ) : null
                 }
               />
             ) : null}
             <ChatPage
-              chat={chat}
               positions={threadPositions.current}
               modelSet={modelSet}
               profileAvailable={profileAvailable}
@@ -668,8 +724,8 @@ function Workspace({
           </div>
         </ChatDock>
         {/* A web page is drawn over the window, so the bar would be under it: a strip beside the page opens the chat there. */}
-        {chatMode === 'closed' && !ticketOpen ? (
-          page === 'glasshouse' || page === 'browser' ? (
+        {chatClosed ? (
+          ofWeb ? (
             <ChatTab onOpen={() => showChat('side')} />
           ) : (
             <AskBar onOpen={() => showChat('side')} />

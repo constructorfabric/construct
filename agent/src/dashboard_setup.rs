@@ -2,9 +2,10 @@
 //! setup session over them, keeps what the session found as facts and tells the activity time to
 //! use it. The window starts it and looks at it with `dashboard-setup-start`,
 //! `dashboard-setup-status` and `dashboard-setup-cancel`; the job runs on a thread of the agent,
-//! so it goes on when the window closes and its state is there when the window opens again.
+//! and its state is there when the window opens again.
 //!
-//! One run at a time. The steps of a run are `writing_files` (the session files of the period),
+//! One run at a time. The steps of a run are `writing_files` (the session files of the period; it
+//! waits first, and the status says `loading`, while the sessions are still being collected),
 //! `reading_and_building` (the session reads them and writes the findings, the report and the
 //! dashboard; the findings are then kept as facts and the activity time is told to read them) and
 //! the ends `done`, `failed` and `cancelled`. A run ends `cancelled` when the person cancels it and
@@ -14,11 +15,12 @@
 //! were before it. They are kept aside in the data directory while the run goes, so that a run the
 //! agent did not live to end is undone the same way at the next start, which also removes the
 //! session files. When the files cannot all be put back, the run is `failed` with that reason and
-//! the copy stays aside for the next start. A run that is `done` keeps what the person changed in
-//! the dashboard before it (see [`merge`]); the dashboard it leaves, kept in the data directory
-//! only when the run is `done`, is what the next run measures those changes from. The session writes the dashboard in place while it goes, so the page shows
-//! what is built so far, and a change the person makes meanwhile is not kept: the run rebuilds
-//! the page from the state at its start.
+//! the copy stays aside for the next start. A run that is `done` changes only the hidden projects and
+//! the names of the projects in the dashboard: the layout is as it was before the run, and what the
+//! person hid or named stays (see [`merge`]). The dashboard it leaves, kept in the data directory
+//! only when the run is `done`, is what the next run measures the person's changes from. The session
+//! writes the dashboard in place while it goes, so the page shows what is there so far, and a change
+//! the person makes meanwhile is not kept: the run rebuilds the page from the state at its start.
 //!
 //! The sessions are read for the patterns of the person (see [`crate::pattern_calls`]). A full read
 //! wipes the profile and reads every session of the period; a read after it takes only the sessions
@@ -34,6 +36,12 @@
 //! [`outbox`]) and sent first by the next run, which sends only them when it reads no new session.
 //! A full read drops them with the state, as the profile it builds starts from nothing. The status
 //! says how many wait and why the last sending ended.
+//!
+//! The run lives as long as the worker that holds the memory. A lock of the memory (the window
+//! closes, the screen locks, the computer sleeps) ends the worker, which stops the run first (see
+//! [`SetupJob::interrupt`]): the files are put back, the notes of the sessions read so far stay, and
+//! the state says that the run was going. The next worker starts it again (see
+//! [`SetupJob::resume`]), and it reads only what has no notes yet.
 //!
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
@@ -60,6 +68,7 @@ use crate::chat::{Chat, Counter, ToolCount};
 use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
 use crate::dashboard_document::MAX_BYTES;
 use crate::erase::OwnStore;
+use crate::follow::Stats;
 use crate::host::write_private;
 use crate::ipc::error_response;
 use crate::manage::Manager;
@@ -88,9 +97,12 @@ const MAX_FINDINGS: u64 = 1024 * 1024;
 const MAX_REPORT: u64 = 64 * 1024;
 /// How long a run waits for a tool call that is still running when the session has ended.
 const TOOLS_SETTLE: Duration = Duration::from_secs(10);
-/// How many times a run that the agent did not live to end starts again by itself. A lock of the
-/// memory replaces the worker, and the run with it; without a bound a run that brings the agent
-/// down would start over for ever.
+/// How long a run waits for the Construct host: a worker that has just started has none yet, and
+/// a run that it starts again needs the person's profile at once.
+const HOST_WAIT: Duration = Duration::from_secs(180);
+/// How many times a run that the agent did not live to end starts again by itself. Without a bound
+/// a run that brings the agent down would start over for ever. A run that a lock of the memory
+/// stopped is not one: it starts again however often that happens.
 const MAX_RESUMES: u32 = 3;
 /// How often the collection switch is looked at while the session runs.
 const WATCH_EVERY: Duration = Duration::from_millis(200);
@@ -156,6 +168,13 @@ struct Run {
     request: Option<Started>,
     /// How many times the run has started again after the agent stopped under it.
     resumes: u32,
+    /// The worker ended while the run was going, and stopped it: the next one starts it again.
+    interrupted: bool,
+    /// The profile of the person was wiped for a run, and no run has built it again since.
+    wiped: bool,
+    /// How many sessions of the read are read, of how many; not kept when it changes.
+    #[serde(skip)]
+    progress: Option<(u64, u64)>,
 }
 
 /// The period and kind of read a run was started with.
@@ -324,6 +343,13 @@ struct Inner {
     /// The count of the run that goes.
     meter: Mutex<Counter>,
     cancel: AtomicBool,
+    /// The worker is ending: the run stops, for the next worker to start it again.
+    interrupted: AtomicBool,
+    /// Held while the state is changed and written, so that the file never goes back to an older
+    /// state than the one in `run`.
+    saving: Mutex<()>,
+    /// How long a run waits for the Construct host.
+    host_wait: Duration,
     /// Called as each step begins; the tests hold a run there.
     on_step: Option<Arc<dyn Fn(Step) + Send + Sync>>,
     /// How long a run waits for a tool call that is still running when the session has ended.
@@ -338,6 +364,8 @@ struct Inner {
     /// Where the person's agents keep their rules, copied into the run's folder. Without it no
     /// rules are copied.
     rules: Option<crate::rules_files::Roots>,
+    /// How far the reader of the session files is with each tool.
+    scan: Option<Stats>,
     /// The run the agent did not live to end, to start again by [`SetupJob::resume`], with how many
     /// times it has started again.
     resume: Mutex<Option<(Started, u32)>>,
@@ -375,12 +403,16 @@ impl SetupJob {
                 run: Mutex::new(Run::default()),
                 meter: Mutex::new(Counter::default()),
                 cancel: AtomicBool::new(false),
+                interrupted: AtomicBool::new(false),
+                saving: Mutex::new(()),
+                host_wait: HOST_WAIT,
                 on_step: None,
                 tool_wait: TOOLS_SETTLE,
                 tools: ToolCount::default(),
                 active: AtomicBool::new(false),
                 notes: None,
                 rules: None,
+                scan: None,
                 resume: Mutex::new(None),
             }),
         };
@@ -397,11 +429,14 @@ impl SetupJob {
             }
             run.step = Step::Failed;
             run.error = Some("the agent stopped while the setup was running".into());
-            if let Some(request) = run.request
-                && run.resumes < MAX_RESUMES
-            {
-                *lock(&job.inner.resume) = Some((request, run.resumes));
+            if let Some(request) = run.request {
+                if run.interrupted {
+                    *lock(&job.inner.resume) = Some((request, run.resumes));
+                } else if run.resumes < MAX_RESUMES {
+                    *lock(&job.inner.resume) = Some((request, run.resumes + 1));
+                }
             }
+            run.interrupted = false;
             job.inner.save(&run);
         }
         *lock(&job.inner.run) = run;
@@ -411,19 +446,45 @@ impl SetupJob {
     /// Start again the run that the agent did not live to end, as the person started it: a lock of
     /// the memory replaces the agent's worker, and the run that went in the old one with it. Call
     /// it once the job has what its runs need (the feed, the facts, the notes). A run is started
-    /// again up to [`MAX_RESUMES`] times; after that, or when the start is refused (collection is
-    /// off), the run stays `failed` and the person starts it again. Answers whether a run started.
+    /// again whenever the old worker stopped it (see [`Self::interrupt`]), and up to
+    /// [`MAX_RESUMES`] times when the old worker died under it; after that, or when the start is
+    /// refused (collection is off), the run stays `failed` and the person starts it again. Answers
+    /// whether a run started.
     pub fn resume(&self) -> bool {
         let Some((request, resumes)) = lock(&self.inner.resume).take() else {
             return false;
         };
-        if let Err(reason) = self.inner.begin(request, resumes + 1) {
+        if let Err(reason) = self.inner.begin(request, resumes) {
             eprintln!("setup: the run was not started again: {reason}");
             return false;
         }
         let inner = Arc::clone(&self.inner);
         let days = request.days.and_then(NonZeroU32::new);
         std::thread::spawn(move || inner.execute(days, request.full));
+        true
+    }
+
+    /// The worker is ending: stop the run that goes, and keep it for the next worker to start again.
+    /// What the run needs (the runtime, the host, the database) goes with the worker, so call this
+    /// before any of them does, and [`Self::wait_ended`] after. No run starts from here on.
+    pub fn interrupt(&self) {
+        let inner = &self.inner;
+        inner.interrupted.store(true, Ordering::SeqCst);
+        // Kept at once: the worker may be killed before the run has ended.
+        inner.update(|run| run.interrupted = run.step.running());
+        let _ = inner.chat.stop(CONVERSATION);
+    }
+
+    /// Wait until no run is at work, at most `limit`. Answers whether none is.
+    #[must_use]
+    pub fn wait_ended(&self, limit: Duration) -> bool {
+        let end = std::time::Instant::now() + limit;
+        while self.inner.active.load(Ordering::SeqCst) {
+            if std::time::Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         true
     }
 
@@ -444,6 +505,16 @@ impl SetupJob {
     pub fn with_rules(mut self, roots: crate::rules_files::Roots) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.rules = Some(roots);
+        }
+        self
+    }
+
+    /// Wait, at the start of a run, until the reader of the session files has gone through the
+    /// tools the person chose (see [`Stats::loading`]). Without it a run reads what is stored.
+    #[must_use]
+    pub fn with_scan(mut self, scan: Stats) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.scan = Some(scan);
         }
         self
     }
@@ -549,6 +620,9 @@ impl SetupJob {
 impl Inner {
     /// Why a run may not start now, or the start of one.
     fn begin(&self, request: Started, resumes: u32) -> Result<(), &'static str> {
+        if self.interrupted.load(Ordering::SeqCst) {
+            return Err("Construct is closing the memory; start the setup when it is open again");
+        }
         if !self.settings.collects(crate::chat::SOURCE) {
             return Err("collection is off, so the setup does not run");
         }
@@ -558,6 +632,7 @@ impl Inner {
         {
             return Err("no model is set: save its address, name and key in the settings");
         }
+        let _saving = lock(&self.saving);
         let started = {
             let mut run = lock(&self.run);
             if run.step.running() {
@@ -578,6 +653,7 @@ impl Inner {
                 facts_error: why,
                 request: Some(request),
                 resumes,
+                wiped: run.wiped,
                 ..Run::default()
             };
             self.cancel.store(false, Ordering::SeqCst);
@@ -615,6 +691,23 @@ impl Inner {
                 .unwrap_or_default()
                 .into();
         }
+        if run.step == Step::WritingFiles && self.loading() {
+            reply["loading"] = true.into();
+        }
+        if let Some((read, total)) = run.progress
+            && run.step.running()
+        {
+            reply["progress"] = json!({ "read": read, "total": total });
+        }
+        if run.wiped {
+            // The profile is empty, or holds only what came in since: the window says so.
+            reply["memory"] = if run.step.running() {
+                "rebuilding"
+            } else {
+                "incomplete"
+            }
+            .into();
+        }
         if let Some(read) = &run.read {
             reply["read"] = json!({
                 "full": read.full,
@@ -645,6 +738,7 @@ impl Inner {
 
     /// Changes the state and keeps it in its file, outside the lock the answers wait for.
     fn update(&self, change: impl FnOnce(&mut Run)) {
+        let _saving = lock(&self.saving);
         let run = {
             let mut run = lock(&self.run);
             change(&mut run);
@@ -653,9 +747,58 @@ impl Inner {
         self.save(&run);
     }
 
-    /// Whether the run is to end: it was cancelled, or collection was switched off.
-    fn stopped(&self) -> bool {
+    /// Whether the person ended the run: it was cancelled, or collection was switched off.
+    fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst) || !self.settings.collects(crate::chat::SOURCE)
+    }
+
+    /// Whether the run is to end: the person ended it, or the worker is ending.
+    fn stopped(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst) || self.cancelled()
+    }
+
+    /// What `work` answers, or `None` once the run is to end.
+    fn unless_stopped<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let stopped = || self.stopped();
+        self.chat.handle().block_on(async {
+            tokio::select! {
+                biased;
+                () = session_notes::until_stopped(&stopped) => None,
+                out = work => Some(out),
+            }
+        })
+    }
+
+    /// Waits until the Construct host is up, for a run that a worker starts as it starts itself.
+    /// Without it the run would fail to wipe the profile, or lose what it reads for it. A host that
+    /// does not come up in time is told of where it is needed.
+    fn wait_for_host(&self) {
+        let Some(manager) = &self.facts else {
+            return;
+        };
+        let end = std::time::Instant::now() + self.host_wait;
+        while !manager.host_ready() && !self.stopped() && std::time::Instant::now() < end {
+            std::thread::sleep(WATCH_EVERY);
+        }
+    }
+
+    /// Whether the sessions of a tool the person chose are still being read into the store.
+    fn loading(&self) -> bool {
+        self.scan.as_ref().is_some_and(|scan| {
+            TOOLS
+                .into_iter()
+                .any(|tool| self.settings.collects(tool) && scan.loading(tool))
+        })
+    }
+
+    /// Waits until the sessions the run is to read are stored: right after the person allows a tool
+    /// its files are still being read, and a run would find no session, or only some of them. A tool
+    /// that cannot be read is not waited for. Answers `false` when the run is to end instead.
+    fn wait_for_sessions(&self) -> bool {
+        while self.loading() && !self.stopped() {
+            std::thread::sleep(WATCH_EVERY);
+        }
+        !self.stopped()
     }
 
     fn step(&self, step: Step) {
@@ -709,13 +852,16 @@ impl Inner {
         } else {
             // A panic must not leave the run `going` for ever, with nothing to end it.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if !self.wait_for_sessions() {
+                    return End::Cancelled;
+                }
                 self.work(days, full, before.findings.is_some(), &before)
             }));
             if result.is_err() {
                 // `work` did not get to wait for the tool calls of the session.
                 let _ = self.tools.wait(self.tool_wait);
             }
-            result.unwrap_or_else(|_| End::Failed("the run stopped unexpectedly".into()))
+            result.unwrap_or_else(|_| End::Failed("an error inside Construct stopped it".into()))
         };
         // A run that is done has nothing to put back.
         if matches!(end, End::Done) || before.restore_run(&self.workspace) {
@@ -740,9 +886,30 @@ impl Inner {
     /// Records how a run ended.
     fn finish(&self, end: &End) {
         let usage = lock(&self.meter).total();
+        // Whatever a run says of itself while its worker ends, a panic included, is the end of the
+        // worker: it is kept as a run that was going, for the next worker to start again.
+        if self.interrupted.load(Ordering::SeqCst) && !matches!(end, End::Done) && !self.cancelled()
+        {
+            self.update(|run| {
+                run.sent = usage.sent;
+                run.received = usage.received;
+                run.interrupted = true;
+            });
+            crate::diagnostics::Event::Setup("paused until the memory opens again").emit();
+            return;
+        }
+        // A read that was not kept, or whose facts wait, has not built the profile again.
+        let rebuilt = self
+            .workspace
+            .read_whole(pattern_calls::FILE, pattern_calls::MAX_FILE)
+            .is_ok();
         self.update(|run| {
             run.sent = usage.sent;
             run.received = usage.received;
+            run.interrupted = false;
+            if matches!(end, End::Done) && rebuilt && run.facts_waiting == 0 {
+                run.wiped = false;
+            }
             match end {
                 End::Done => run.step = Step::Done,
                 End::Cancelled => run.step = Step::Cancelled,
@@ -753,7 +920,7 @@ impl Inner {
             }
         });
         // The line says how it ended and nothing else.
-        crate::diagnostics::Event::Setup(lock(&self.run).step).emit();
+        crate::diagnostics::Event::Setup(lock(&self.run).step.as_str()).emit();
     }
 
     fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
@@ -801,6 +968,11 @@ impl Inner {
             }
         }
         if self.stopped() {
+            return End::Cancelled;
+        }
+        self.wait_for_host();
+        if self.stopped() {
+            let _ = files.close();
             return End::Cancelled;
         }
         if full && let Some(end) = self.wipe_for_full_read() {
@@ -892,7 +1064,8 @@ impl Inner {
             .map_err(|_| "the state of the last read could not be removed".to_owned())
             .and_then(|()| self.drop_waiting_facts())
             .and_then(|()| match &self.facts {
-                Some(manager) => manager.wipe_profile(&|| !self.stopped()),
+                Some(manager) => manager
+                    .wipe_profile(&|| self.update(|run| run.wiped = true), &|| !self.stopped()),
                 None => Ok(()),
             })
             .err()?;
@@ -911,16 +1084,19 @@ impl Inner {
     /// many sessions it read; `Err` is how the run ends instead of going on.
     fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>, full: bool) -> Result<u64, End> {
         let meter = lock(&self.meter).clone();
-        let read = self.chat.handle().block_on(pattern_calls::read_new(
+        let read = self.unless_stopped(pattern_calls::read_new(
             &self.workspace,
             files.listed(),
             ask,
             session_notes::Limits::default(),
-            &|| self.stopped(),
+            &Reading(self),
             &meter,
             // No profile is handed over yet: the rebuild of the profile supplies it.
             &crate::session_guesses::Guessing::default(),
         ));
+        let Some(read) = read else {
+            return Err(End::Cancelled);
+        };
         match read {
             Ok(report) if report.stopped => Err(End::Cancelled),
             Ok(report) => {
@@ -967,6 +1143,20 @@ impl Inner {
             self.chat
                 .setup_with(again, &meter, &self.tools, &|| self.stopped(), self)
         })
+    }
+}
+
+/// The read of the sessions of a run, which stops with it and tells it how far it is.
+struct Reading<'a>(&'a Inner);
+
+impl session_notes::Watch for Reading<'_> {
+    fn stop(&self) -> bool {
+        self.0.stopped()
+    }
+
+    fn progress(&self, read: usize, total: usize) {
+        // Not saved: the answers read it from here.
+        lock(&self.0.run).progress = Some((read as u64, total as u64));
     }
 }
 
@@ -1068,43 +1258,34 @@ impl Inner {
         Ok((text, document))
     }
 
-    /// Checks what the session wrote, and puts the person's changes of the dashboard into it.
-    /// Answers the text of the dashboard that is left.
+    /// Checks what the session wrote, and leaves the layout of the dashboard as it was before the
+    /// run (see [`merge::page`]). Answers the text of the dashboard that is left.
     fn check_and_keep(&self, before: &Before) -> Result<String, &'static str> {
         let (dashboard, document) = self.check_files().map_err(|(first, _)| first.reason())?;
         let baseline = fs::read_to_string(self.data_dir.join(BASELINE_FILE)).ok();
-        let kept = before.dashboard.as_deref().and_then(|now| {
-            // The widgets the person changed may not fit the page the session built: then they
-            // are the session's, and the hidden projects and the names are put back alone.
-            [true, false].into_iter().find_map(|with_widgets| {
-                merge::keep_changes(now, baseline.as_deref(), &document, with_widgets)
-                    .filter(|kept| validate_activity(kept).is_ok())
-            })
-        });
-        let text = if let Some(kept) = kept {
-            let mut text = serde_json::to_string_pretty(&kept)
-                .map_err(|_| "the dashboard could not be written")?;
-            text.push('\n');
-            if text.len() as u64 > MAX_BYTES {
-                return Err("the dashboard would be too long with the person's changes");
-            }
-            self.workspace
-                .write(ACTIVITY_FILE, &text)
-                .map_err(|_| "the dashboard could not be written")?;
-            // The run wrote this too: a later failure puts the old page back over it.
-            self.workspace.note_left(ACTIVITY_FILE);
-            text
-        } else {
-            dashboard
-        };
+        let page = merge::page(before.dashboard.as_deref(), baseline.as_deref(), &document);
+        if page == document {
+            return Ok(dashboard);
+        }
+        let mut text = serde_json::to_string_pretty(&page)
+            .map_err(|_| "the dashboard could not be written")?;
+        text.push('\n');
+        if text.len() as u64 > MAX_BYTES {
+            return Err("the dashboard would be too long with the person's changes");
+        }
+        self.workspace
+            .write(ACTIVITY_FILE, &text)
+            .map_err(|_| "the dashboard could not be written")?;
+        // The run wrote this too: a later failure puts the old page back over it.
+        self.workspace.note_left(ACTIVITY_FILE);
         Ok(text)
     }
 
     /// What a run that is done leaves is what the next run measures the person's changes from.
     /// A baseline that cannot be written is removed: an old one would tell the next run that what
-    /// the person changed is what the session wrote since. With none, the default dashboard is the
-    /// baseline, and the whole page of the last run counts as the person's, which keeps their
-    /// changes and freezes the session's earlier ones: the price of a missing baseline.
+    /// the person changed is what the session wrote since. With none, every project that is hidden
+    /// or named on the page of the last run counts as the person's, which keeps their changes and
+    /// freezes the session's earlier ones: the price of a missing baseline.
     fn keep_baseline(&self, dashboard: &str) {
         let file = self.data_dir.join(BASELINE_FILE);
         if let Err(e) = write_private(&file, dashboard.as_bytes()) {
@@ -1252,16 +1433,16 @@ impl Inner {
             .profile_kinds()
             .map_err(|reason| plain_reason(&reason))?;
         let meter = lock(&self.meter).clone();
-        self.chat
-            .handle()
-            .block_on(profile_build::build(
-                &self.workspace,
-                &guesses,
-                &existing,
-                ask.as_ref(),
-                &meter,
-            ))
-            .map_err(|_| "the profile could not be built from the notes".to_owned())
+        // A run that is stopped here is ended by the session, which does not start.
+        self.unless_stopped(profile_build::build(
+            &self.workspace,
+            &guesses,
+            &existing,
+            ask.as_ref(),
+            &meter,
+        ))
+        .ok_or_else(String::new)?
+        .map_err(|_| "the profile could not be built from the notes".to_owned())
     }
 }
 

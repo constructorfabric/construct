@@ -3,12 +3,17 @@
 
 use std::collections::HashSet;
 
-/// The names of the computer's user: the login and the name of the home folder.
+/// The names of the computer's user: the full name of the account, the login and the name of the
+/// home folder. The full name goes first, as it is what people call the person: a login is often
+/// the two names in one word, which no message says.
 #[must_use]
 pub fn computer_user() -> Vec<String> {
-    ["USER", "LOGNAME"]
-        .iter()
-        .filter_map(|key| std::env::var(key).ok())
+    std::iter::once(account_name())
+        .chain(
+            ["USER", "LOGNAME"]
+                .iter()
+                .filter_map(|key| std::env::var(key).ok()),
+        )
         .chain(
             std::env::home_dir()
                 .and_then(|home| home.file_name().map(|n| n.to_string_lossy().into_owned())),
@@ -16,6 +21,19 @@ pub fn computer_user() -> Vec<String> {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .collect()
+}
+
+/// The full name of the person's account, as the Mac's settings have it. It is read from this
+/// computer and needs no permission. Empty when the account has none.
+#[cfg(target_os = "macos")]
+fn account_name() -> String {
+    objc2_foundation::NSFullUserName().to_string()
+}
+
+/// No other system is asked: the windows are read only on a Mac.
+#[cfg(not(target_os = "macos"))]
+fn account_name() -> String {
+    String::new()
 }
 
 /// Every name the person goes by: the profile's, then the computer user's, none twice.
@@ -62,6 +80,20 @@ mod tests {
         assert!(!is_named(&names, "you"));
         assert!(!is_named(&names, ""));
         assert!(!is_named(&[], "Yehor"));
+    }
+
+    /// The login alone ("adalovelace") is no name a message says, so the full name is needed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_computers_user_goes_by_the_full_name_of_the_account_first() {
+        let told = std::process::Command::new("id").arg("-F").output().unwrap();
+        let full = String::from_utf8(told.stdout).unwrap().trim().to_owned();
+        if full.is_empty() {
+            return; // This account has none.
+        }
+        let names = computer_user();
+        assert_eq!(names.first(), Some(&full), "{names:?}");
+        assert!(names.len() > 1, "the login is still a name: {names:?}");
     }
 
     #[test]

@@ -207,9 +207,14 @@ def check_worker_log(public, agent_log, marker):
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
+            if b"reject-test-key" in body:
+                self.send_response(401)
+                self.end_headers()
+                return
             matches = marker in body
+            content = json.dumps({"matches": [{"kind": "project", "name": secret, "id": "1"}]})
             reply = json.dumps({
-                "choices": [{"message": {"role": "assistant", "content": secret}}],
+                "choices": [{"message": {"role": "assistant", "content": content}}],
                 "usage": {"prompt_tokens": 1234 if matches else 1, "completion_tokens": 56},
             }).encode()
             self.send_response(200)
@@ -232,11 +237,18 @@ def check_worker_log(public, agent_log, marker):
             assert request(public, "memory-match " + json.dumps(query))["state"] == "working"
             wait_for(lambda: b"model: tokens in=1234 out=56" in agent_log.read_bytes().splitlines(),
                      "Worker usage missing from the agent log")
+            wait_for(lambda: request(public, "memory-match " + json.dumps(query))["state"] == "done",
+                     "The worker did not cache the model response")
+            rejected = json.dumps(query).replace(secret, "reject-test-key")
+            assert request(public, "memory-match " + rejected)["state"] == "working"
+            wait_for(lambda: request(public, "status")["model_state"] == "key_rejected",
+                     "The worker did not register the rejected key")
         finally:
             server.shutdown()
             thread.join()
     assert marker not in agent_log.read_bytes(), "Private content reached the agent log"
     print("Model usage reached the supervisor log without private content", flush=True)
+    return query
 
 
 def install_test_claude(home):
@@ -435,7 +447,14 @@ def exercise(temp, agent):
         assert sum(path.read_bytes().count(marker)
                    for path in (profile / "records/codex").glob("*.jsonl")) == 1
         print("Locked Codex queue replayed once", flush=True)
-        check_worker_log(public, agent_log, marker)
+        query = check_worker_log(public, agent_log, marker)
+        lock()
+        unlock()
+        # The model server has stopped. A repeat must return the saved answer immediately.
+        assert request(public, "status")["model_state"] == "key_rejected"
+        answer = request(public, "memory-match " + json.dumps(query))
+        assert answer["state"] == "done" and answer["matches"][0]["id"] == "1"
+        print("Cached matches and rejected-key status survived locking", flush=True)
         cap = reach_spend_cap(public)
         lock()
         unlock()

@@ -1,8 +1,7 @@
 import english from '../en.json';
 import { t } from '../translation';
 import { fieldName } from './memory-model';
-import type { Space, Weeks } from './memory-model';
-import { trackerTime } from './time-tracker';
+import type { Space, Thing } from './memory-model';
 
 type Key = keyof typeof english;
 
@@ -26,10 +25,9 @@ export function tabLabel(kind: string, space: Space): string {
   return noun.endsWith('s') ? noun : `${noun}s`;
 }
 
-/** The time of each week, as the Time tracker's Week view shows it: "This week 2 h, last week 4 h". */
-export function weeksText(weeks: Weeks): string {
-  return t('MemoryPage.Weeks', {
-    thisWeek: trackerTime(weeks.thisWeek),
-    lastWeek: trackerTime(weeks.lastWeek),
-  });
+/** The list a thing's page belongs to: "Work · Products"; Memory while the thing is not known. */
+export function pathLabel(thing: Pick<Thing, 'kind' | 'space'> | undefined): string {
+  return thing === undefined
+    ? t('MemoryPage.Title')
+    : `${t(`MemoryPage.Space.${thing.space}`)} · ${tabLabel(thing.kind, thing.space)}`;
 }

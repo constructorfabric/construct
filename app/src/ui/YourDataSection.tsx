@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import { rosterOptions } from './queries/phones';
 import {
   Alert,
   AlertDialog,
@@ -13,7 +15,7 @@ import {
   Spinner,
 } from '@gears-frontx/ui-kit';
 import { Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import { reasonText } from './chat-reasons';
@@ -21,7 +23,7 @@ import styles from './app.module.css';
 import { ControlRow } from './components/ControlRow';
 import { Section } from './components/Section';
 import { OutcomeMessage } from './ModelSettingsForm';
-import type { Chat } from './useChat';
+import type { ChatNavigation } from './ChatProvider';
 import type { Erasing } from './useErasing';
 
 /**
@@ -33,22 +35,23 @@ export function YourDataSection({
   chat,
   erasure,
 }: {
-  readonly chat: Chat;
+  readonly chat: ChatNavigation;
   readonly erasure: Erasing;
 }): ReactNode {
   const [chatsError, setChatsError] = useState<string | null>(null);
   // Whether a phone is paired: the confirmation says the phones are emptied too. When the agent
   // cannot say, the line is left out rather than guessed.
-  const [phonePaired, setPhonePaired] = useState(false);
-  const readPhones = useCallback((): void => {
-    void window.constructAgent.listPhones(null).then(
-      (result) => setPhonePaired(result.ok && result.phones.length > 0),
-      () => setPhonePaired(false),
-    );
-  }, []);
-  useEffect(readPhones, [readPhones]);
+  const {
+    data: paired,
+    isError: phonesUnavailable,
+    refetch: readPhones,
+  } = useQuery({
+    ...rosterOptions(null),
+    select: (page) => page.phones.length > 0,
+  });
+  const phonePaired = !phonesUnavailable && paired === true;
   const busy = erasure.state.kind === 'asking' || erasure.state.kind === 'waiting';
-  const { conversations } = chat.state;
+  const { conversations } = chat;
 
   const deleteChats = async (): Promise<void> => {
     const reason = await chat.removeAll();
@@ -134,7 +137,7 @@ export function YourDataSection({
       >
         <AlertDialog
           onOpenChange={(open) => {
-            if (open) readPhones();
+            if (open) void readPhones({ cancelRefetch: false });
           }}
         >
           <AlertDialogTrigger

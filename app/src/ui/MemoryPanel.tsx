@@ -1,4 +1,5 @@
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@gears-frontx/ui-kit';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
@@ -48,6 +49,8 @@ export function Rows<T extends { readonly id: string }>({
         <Button
           variant="link"
           size="sm"
+          className={styles.showMore}
+          icon={all ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
           aria-expanded={all}
           onClick={() => {
             setAll(!all);

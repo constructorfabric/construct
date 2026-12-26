@@ -1,11 +1,17 @@
+import { reads } from './queries/bridge';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { numbersOptions } from './queries/dashboard';
+import { currentClient } from './queries/client';
+import { useCommands } from './queries/commands';
 import { addDays, startOfDay } from 'date-fns';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { isRunning, setupDays } from '../dashboard-setup-protocol';
 import type { SetupStatus } from '../dashboard-setup-protocol';
 import { dayBounds } from './dashboard-period';
 
 /** How often the page asks how far a run is. */
 const pollMs = 1000;
+const setupKey = ['dashboard', 'setup'];
 
 /** How often the page asks again while no run goes: a run started in the chat shows here too. */
 const idlePollMs = 3000;
@@ -46,150 +52,78 @@ function periodDays(today: Date): ReturnType<typeof dayBounds>[] {
  * another window, shows here. Before a run the page also counts the sessions of the period.
  */
 export function useDashboardSetup(): DashboardSetup {
-  const [view, setView] = useState<SetupView>({ kind: 'loading' });
-  const running = view.kind === 'ready' && isRunning(view.status.state);
+  const commands = useCommands();
+  const client = useQueryClient();
+  const [pending, setPending] = useState<'start' | 'cancel' | null>(null);
+  const busy = useRef(false);
+  const [refused, setRefused] = useState<string | null>(null);
 
-  const apply = useCallback((status: SetupStatus): void => {
-    setView((current) =>
-      current.kind === 'ready'
-        ? {
-            ...current,
-            status,
-            pending: null,
-            refused: isRunning(status.state) ? null : current.refused,
-          }
-        : {
-            kind: 'ready',
-            status,
-            sessionsInPeriod: null,
-            refused: null,
-            unreachable: null,
-            pending: null,
-          },
-    );
-  }, []);
-
-  const ready = view.kind === 'ready';
-
-  useEffect(() => {
-    let cancelled = false;
-    void window.constructAgent.getDashboardSetup().then((result) => {
-      if (cancelled) {
-        return;
-      }
-      if (!result.ok) {
-        setView({ kind: 'unavailable', reason: result.error });
-        return;
-      }
-      apply(result.status);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [apply]);
-
-  // The sessions of the period change while no run goes, for example once collection is turned on.
-  useEffect(() => {
-    if (!ready || running) {
-      return undefined;
-    }
-    let cancelled = false;
-    const count = (): void => {
-      void window.constructAgent
-        .getDashboardNumbers({ days: periodDays(new Date()), sessions: 'all' })
-        .then((numbers) => {
-          if (!cancelled && numbers.ok) {
-            setView((current) =>
-              current.kind === 'ready' && current.sessionsInPeriod !== numbers.sessionCount
-                ? { ...current, sessionsInPeriod: numbers.sessionCount }
-                : current,
-            );
-          }
-        });
-    };
-    count();
-    const timer = setInterval(count, idlePollMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [ready, running]);
-
-  useEffect(() => {
-    if (!ready) {
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setInterval(
-      () => {
-        void window.constructAgent.getDashboardSetup().then((result) => {
-          if (cancelled) {
-            return;
-          }
-          setView((current) => {
-            if (current.kind !== 'ready') {
-              return current;
-            }
-            // The run goes on in the agent: the page keeps showing it and says it cannot be asked.
-            if (!result.ok) {
-              return running ? { ...current, unreachable: result.error } : current;
-            }
-            const goes = isRunning(result.status.state);
-            return {
-              ...current,
-              status: result.status,
-              unreachable: null,
-              // A run that started, here or in the chat, answers the refusal before it.
-              refused: goes ? null : current.refused,
-              // A cancel is over once the run is.
-              pending: goes ? current.pending : null,
-            };
-          });
-        });
-      },
-      running ? pollMs : idlePollMs,
-    );
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [ready, running]);
-
-  const start = useCallback((): void => {
-    setView((current) =>
-      current.kind === 'ready' ? { ...current, pending: 'start', refused: null } : current,
-    );
-    void window.constructAgent.startDashboardSetup().then((result) => {
+  type SetupSnapshot = { status: SetupStatus; unreachable: string | null };
+  const { data, error } = useQuery<SetupSnapshot>({
+    queryKey: setupKey,
+    gcTime: 0,
+    queryFn: async () => {
+      const result = await reads().getDashboardSetup();
+      if (!result.ok) throw new Error(result.error);
+      return { status: result.status, unreachable: null };
+    },
+    refetchInterval: (q) => {
+      if (!q.state.data) return false;
+      return isRunning(q.state.data.status.state) ? pollMs : idlePollMs;
+    },
+    refetchIntervalInBackground: true,
+  });
+  const status = data?.status;
+  const running = !!status && isRunning(status.state);
+  // A run that started, here or in the chat, answers the refusal before it.
+  if (refused !== null && running) setRefused(null);
+  const [days] = useState(() => periodDays(new Date()));
+  const { data: numbers } = useQuery({
+    ...numbersOptions({ days, sessions: 'all' }, null),
+    enabled: !!status,
+    // The sessions of the period change while no run goes, for example once collection is turned on.
+    refetchInterval: running ? false : idlePollMs,
+    refetchIntervalInBackground: true,
+  });
+  if (pending === 'cancel' && !busy.current && status && !isRunning(status.state)) setPending(null);
+  const act = useCallback(
+    async (kind: 'start' | 'cancel') => {
+      if (busy.current) return;
+      busy.current = true;
+      setPending(kind);
+      setRefused(null);
+      const result = await (kind === 'start'
+        ? commands.startDashboardSetup()
+        : commands.cancelDashboardSetup());
+      busy.current = false;
+      if (!currentClient(client)) return;
       if (result.ok) {
-        apply(result.status);
-      } else {
-        setView((current) =>
-          current.kind === 'ready' ? { ...current, pending: null, refused: result.error } : current,
+        void client.cancelQueries({ queryKey: setupKey });
+        client.setQueryData<SetupSnapshot>(setupKey, { status: result.status, unreachable: null });
+        if (kind === 'cancel' && isRunning(result.status.state)) return;
+      } else if (kind === 'start') setRefused(result.error);
+      else
+        client.setQueryData<SetupSnapshot>(setupKey, (current) =>
+          current ? { ...current, unreachable: result.error } : current,
         );
+      setPending(null);
+    },
+    [client, commands],
+  );
+  const start = useCallback(() => void act('start'), [act]);
+  const cancel = useCallback(() => void act('cancel'), [act]);
+  const view: SetupView = status
+    ? {
+        kind: 'ready',
+        status,
+        sessionsInPeriod: numbers?.ok ? numbers.sessionCount : null,
+        refused,
+        // Only a run that goes says it cannot be asked: between runs a missed poll is silent.
+        unreachable: (running ? error?.message : undefined) ?? data?.unreachable ?? null,
+        pending,
       }
-    });
-  }, [apply]);
-
-  const cancel = useCallback((): void => {
-    setView((current) => (current.kind === 'ready' ? { ...current, pending: 'cancel' } : current));
-    void window.constructAgent.cancelDashboardSetup().then((result) => {
-      setView((current) => {
-        if (current.kind !== 'ready') {
-          return current;
-        }
-        // The run ends a moment after the press: the Cancel button waits until the agent says so. A
-        // run that ended before the press has nothing to cancel, and the next answer says how it ended.
-        return result.ok
-          ? {
-              ...current,
-              status: result.status,
-              unreachable: null,
-              pending: isRunning(result.status.state) ? 'cancel' : null,
-            }
-          : { ...current, pending: null, unreachable: result.error };
-      });
-    });
-  }, []);
-
+    : error
+      ? { kind: 'unavailable', reason: error.message }
+      : { kind: 'loading' };
   return { view, start, cancel };
 }

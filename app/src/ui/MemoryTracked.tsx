@@ -1,41 +1,26 @@
-import { Alert, Badge, Button, Text } from '@gears-frontx/ui-kit';
+import { Alert, Text } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { BackHeader } from './components/BackHeader';
-import type { TrackedLinks, TrackedPage, TrackedPart } from './memory-model';
-import { kindNoun, weeksText } from './memory-text';
+import type { Related, TrackedPage } from './memory-model';
+import { MemoryHeader } from './MemoryHeader';
 import { Panel, Rows } from './MemoryPanel';
+import { MemoryRelated } from './MemoryRelated';
 import { trackerTime } from './time-tracker';
 
-/** The title of the things of one kind a thing of the Time tracker links to. */
-export function linkedTitle(kind: TrackedLinks['kind']): string {
-  return kind === 'project'
-    ? t('MemoryPage.Tracked.Projects')
-    : kind === 'activity'
-      ? t('MemoryPage.Tracked.Activities')
-      : t('MemoryPage.Tracked.Products');
-}
-
-/** The tasks the Time tracker counted for a thing of `kind`, each with the other things it names. */
-export function TrackedTasks({
-  part,
-  kind,
-}: {
-  readonly part: TrackedPart;
-  readonly kind: string;
-}): ReactNode {
+/** The tasks the Time tracker counted for a thing, each with the other things it names. */
+function TrackedTasks({ page }: { readonly page: TrackedPage }): ReactNode {
   return (
     <Panel title={t('MemoryPage.Tracked.Tasks')}>
       <Rows
-        items={part.tasks.map((task, index) => ({ ...task, id: String(index) }))}
+        items={page.tasks.map((task, index) => ({ ...task, id: String(index) }))}
         row={(task) => (
           <>
             <span>{task.name}</span>
             <Text typography="meta" tone="muted" render={<span />}>
               {[
                 ...(['project', 'activity', 'product'] as const)
-                  .filter((other) => other !== kind)
+                  .filter((other) => other !== page.thing.kind)
                   .map((other) => task[other]),
                 task.ticket,
                 trackerTime(task.minutes),
@@ -51,95 +36,44 @@ export function TrackedTasks({
   );
 }
 
-/** The things the Time tracker links a thing to, a panel for each kind, each with its time. */
-export function TrackedLinked({
-  part,
-  onOpen,
-}: {
-  readonly part: TrackedPart;
-  readonly onOpen: (id: string) => void;
-}): ReactNode {
-  return part.linked.map(({ kind, links }) => (
-    <Panel key={kind} title={linkedTitle(kind)}>
-      <Rows
-        items={links.map((link) => ({ id: link.name, link }))}
-        row={({ link }) => (
-          <>
-            <span>
-              {link.id === null ? (
-                link.name
-              ) : (
-                <Button
-                  variant="link"
-                  size="sm"
-                  onClick={() => {
-                    if (link.id !== null) {
-                      onOpen(link.id);
-                    }
-                  }}
-                >
-                  {link.name}
-                </Button>
-              )}
-            </span>
-            <Text typography="meta" tone="muted" render={<span />}>
-              {trackerTime(link.minutes)}
-            </Text>
-          </>
-        )}
-      />
-    </Panel>
-  ));
-}
-
 /**
  * The page of a project, an activity or a product the Time tracker counted in its last days that
- * the profile does not hold: what those days counted for it, the things the schema links it to,
- * and its tasks.
+ * the profile does not hold: its tasks of those days and the things they link it to.
  */
 export function MemoryTracked({
   page,
+  related,
   onBack,
   onOpen,
 }: {
   /** `null` when those days no longer count it. */
   readonly page: TrackedPage | null;
+  readonly related: readonly Related[];
   readonly onBack: () => void;
   readonly onOpen: (id: string) => void;
 }): ReactNode {
   return (
     <>
-      <BackHeader
-        id="memory-back"
-        title={page?.thing.name}
-        typography="display"
-        description={
-          page === null ? undefined : (
-            <span className={styles.thingMeta}>
-              <Badge size="xs" variant="secondary">
-                {kindNoun(page.thing.kind, page.thing.space)}
-              </Badge>
-              <Text typography="meta" tone="muted" render={<span />}>
-                {t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) })}
-              </Text>
-            </span>
-          )
-        }
-        onBack={onBack}
-      />
+      <MemoryHeader thing={page?.thing} title={page?.thing.name} onBack={onBack} />
       {page === null ? (
         <Alert id="memory-tracked-gone">{t('MemoryPage.Tracked.Gone')}</Alert>
       ) : (
         <div id="memory-thing" data-source="time-tracker">
-          <Text id="memory-tracked-note" typography="meta" tone="muted" render={<p />}>
+          <Text
+            id="memory-tracked-note"
+            typography="meta"
+            tone="muted"
+            render={<p />}
+            className={styles.trackedNote}
+          >
             {t('MemoryPage.Tracked.Note')}
           </Text>
           <div className={styles.thingColumns}>
             <div className={styles.thingColumn}>
-              <TrackedTasks part={page} kind={page.thing.kind} />
+              <TrackedTasks page={page} />
             </div>
             <div className={styles.thingColumn}>
-              <TrackedLinked part={page} onOpen={onOpen} />
+              <MemoryRelated items={related} onOpen={onOpen} />
             </div>
           </div>
         </div>

@@ -77,9 +77,41 @@ Snapshot sources, screen capture and model processing wait for an open profile. 
 shows the supervisor’s status while locked and hides collection details. Quitting the desktop app
 removes its icon. The login agent can continue running independently.
 
+A dashboard setup that is running when memory closes is paused, not failed. The worker stops it
+before it shuts down the host and the database. The next worker starts it again once the Construct
+host is up, and it keeps its notes on the sessions it has read. This holds for every cause of a
+lock, however often it happens. A run that ends because the worker died is started again up to
+three times. The first setup empties the profile before it reads, so Memory says when a setup has
+not finished filling it again.
+
+The app reads the lock status every second. A late answer while memory is open does not close it.
+Three late answers in a row do, and so does an agent that is gone.
+
 System links received while locked wait for the unlocked workspace. Private browser views and
 feedback windows close on lock. An MCP connection is bound to one worker and must reconnect
 after a new unlock.
+
+## Background work across locks
+
+Before a normal lock, the worker saves unfinished work in `.worker-state-v1` at the root of the
+encrypted volume. Each component writes a private file and consumes it once after unlock. The
+supervisor receives no screen text, suggestion inputs or cached answers from these files.
+
+- Suggestions resume with eligible inputs from the current local day, including batches waiting
+  for an answer. Newer reads of the same window supersede older ones.
+- Screen text keeps its pending lines, delivery IDs and retry deadlines. The worker checks
+  collection and window permissions again. Time locked does not count toward giving up on a
+  missing host.
+- Activity labels retain per-session failures and the time of the next pass. Memory matching
+  and recommendations reuse completed answers and honor the original retry delays.
+- Claude Code remembers unavailable models per flow. A rejected API key is recognized by the
+  identity and modification time of the settings file. The handoff contains no copy of the key.
+  A successful request can still clear the rejection.
+
+Changing the model configuration clears model history and cached answers. Erasing memory also
+clears pending work. A full agent restart discards these temporary files on the next open.
+The handoff is best effort. A crash or forced shutdown can lose unfinished work, and a model
+request interrupted by locking may run again.
 
 ## Hourly spending cap
 
@@ -103,10 +135,18 @@ a bug report.
 - A Claude Code attempt with a result emits `model: usage` with the flow, input, cache writes,
   cache reads, output, cost in USD and elapsed milliseconds. Recognized Claude model IDs can have
   individual costs. An unknown model ID is omitted and its cost still counts toward the total.
+
 - A successful compatible API response that reports usage emits `model: tokens` with input and
   output counts. The memory check reads both formats, including cache tokens in the prompt count.
+
 - Other records cover prompt sizes, retry outcomes, API status, changes in cap state, setup progress and aggregate
   counts for labels, suggestions, recommendations and memory matching.
+
+- `memory closed:` says in fixed words why a session ended, such as `the app asked for it` or
+  `the screen is locked or off`.
+
+- `panic at` names the source file and line of a panic in the worker. The panic's message can quote
+  private data and stays out of the log.
 
 The worker sends selected events over a private connection to the supervisor. Ordinary worker
 output, tracing and tool output stay disconnected from the log. Diagnostics are best effort.
@@ -124,7 +164,8 @@ verifies that private output and forged records stay out.
 - Build with `cargo build --locked -p construct-agent` on macOS. Run `python3 scripts/test-memory-service-mac.py`
   to exercise real encrypted storage with disposable credentials, including cancellation, automatic opening,
   queued records, worker cleanup and recovery from a supervisor crash. The test sends a request to
-  a local model fixture and checks that private content stays out of the log. It verifies that the
+  a local model fixture and checks that private content stays out of the log. After the fixture
+  stops, a lock and unlock must preserve the cached match and rejected-key status. It verifies that the
   cap and its original release time survive both a lock and a worker crash. Run it on an awake,
   unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
 - From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,

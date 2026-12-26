@@ -1,3 +1,6 @@
+import { events } from './queries/bridge';
+import { useProgressListener } from './queries/settings';
+import { useCommands } from './queries/commands';
 import { Alert, Button } from '@gears-frontx/ui-kit';
 import { Check, Plug, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -60,6 +63,8 @@ export function ModelSettingsForm({
   readonly settings: ModelSettings;
   readonly onSettings: (settings: ModelSettings) => void;
 }): ReactNode {
+  const track = useProgressListener();
+  const commands = useCommands();
   const [values, setValues] = useState<FormValues>(() => formValues(settings));
   // A field shows its error once it was edited, left, or a Save was tried.
   const [touched, setTouched] = useState<ReadonlySet<Required>>(new Set());
@@ -89,7 +94,7 @@ export function ModelSettingsForm({
     setBusy('saving');
     setOutcome(null);
     setRows(null);
-    const result = await window.constructAgent.saveModel(modelInput(values));
+    const result = await commands.saveModel(modelInput(values));
     setBusy(null);
     if (result.ok) {
       // The typed key leaves the form here; the window keeps only "a key is set".
@@ -106,12 +111,14 @@ export function ModelSettingsForm({
     setBusy('testing');
     setOutcome(null);
     setRows(null);
-    const stopListening = window.constructAgent.onTestProgress((progress) => {
-      setRows((current) => withProgress(current ?? [], progress));
-    });
+    const stopListening = track(
+      events().onTestProgress((progress) => {
+        setRows((current) => withProgress(current ?? [], progress));
+      }),
+    );
     let result: ModelTestResult;
     try {
-      result = await window.constructAgent.testModel(modelInput(values));
+      result = await commands.testModel(modelInput(values));
     } finally {
       stopListening();
     }
@@ -127,7 +134,7 @@ export function ModelSettingsForm({
     setBusy('removing');
     setOutcome(null);
     setRows(null);
-    const result = await window.constructAgent.removeKey();
+    const result = await commands.removeKey();
     setBusy(null);
     if (result.ok) {
       setValues((current) => ({ ...current, apiKey: '' }));

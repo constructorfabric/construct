@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{
     Answer, Ask, Known, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome,
-    PER_PASS, Profile, profile_known, read_answer,
+    PER_PASS, Profile, profile_known, read_answer, system_text,
 };
 use construct_agent::activity::rules::{
     Day, Grouping, Kind, PARTS_PER_MINUTE, SessionMinutes, calculate_named, minute_number,
@@ -145,6 +145,24 @@ impl Rig {
                 branch: branch.into(),
                 role: Role::User,
                 author,
+                text: text.into(),
+                tools: Vec::new(),
+            }))
+            .unwrap();
+        self.sink.flush_session("claude-code", session).unwrap();
+    }
+
+    /// A turn of the assistant.
+    fn answer(&mut self, session: &str, time: &str, text: &str) {
+        self.sink
+            .append(&Record::Turn(Turn {
+                tool: "claude-code".into(),
+                session: session.into(),
+                time: time.into(),
+                folder: self.root.join("repo").to_str().unwrap().into(),
+                branch: String::new(),
+                role: Role::Assistant,
+                author: Author::Unknown,
                 text: text.into(),
                 tools: Vec::new(),
             }))
@@ -787,7 +805,7 @@ async fn the_same_refusal_for_session_after_session_charges_none_and_ends_the_pa
 #[tokio::test]
 async fn a_secret_in_the_branch_is_hidden_and_a_long_header_does_not_pass_the_cap() {
     let mut rig = Rig::new();
-    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(7_000));
+    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(10_000));
     for minute in 0..12 {
         rig.say_on(
             "wide",
@@ -824,8 +842,9 @@ async fn a_labels_file_that_cannot_be_written_labels_nothing_and_counts_nothing(
     // A folder where the file goes: the save fails.
     rig.workspace.write("labels.json/x", "x").unwrap();
     let model = Arc::new(Fake::default());
-    let outcome = rig.labeller(model.clone()).pass(now()).await;
-    assert_eq!(outcome, Outcome::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
     assert_eq!(model.users().len(), 1);
 }
 
@@ -1524,6 +1543,67 @@ async fn answers_under_the_list_before_stand_for_a_session_with_no_window_and_no
         Outcome::default()
     );
     assert_eq!(model.users().len(), asked);
+}
+
+#[tokio::test]
+async fn a_session_whose_assistant_names_a_ticket_is_asked_again_and_gets_all_it_created() {
+    let mut rig = Rig::new();
+    for session in ["filed", "plain"] {
+        rig.say(
+            session,
+            "2026-11-10T09:00:00Z",
+            Author::Person,
+            "write down what we found",
+        );
+    }
+    rig.answer(
+        "filed",
+        "2026-11-10T09:05:00Z",
+        "I created WEB-41 and WEB-42.",
+    );
+    rig.answer("plain", "2026-11-10T09:05:00Z", "I wrote the notes.");
+    rig.workspace
+        .write(
+            LABELS_FILE,
+            r#"{"tasks":[{"tool":"claude-code","session":"filed","name":"Old name","activity":"Development"},{"tool":"claude-code","session":"plain","name":"Old name","activity":"Development"}],"sessions":[{"tool":"claude-code","session":"filed","last":"2026-11-10T09:05:00Z","list":6},{"tool":"claude-code","session":"plain","last":"2026-11-10T09:05:00Z","list":6}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    model.answers(Answer::Text(
+        r#"[{"name":"File bugs","activity":"Development","ticket":["WEB-41","WEB-42"]}]"#.into(),
+    ));
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    let users = model.users();
+    assert_eq!(users.len(), 1);
+    assert!(users[0].contains("session: filed"));
+    assert!(users[0].contains("I created WEB-41 and WEB-42."));
+    let labels: serde_json::Value =
+        serde_json::from_str(&rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap()).unwrap();
+    let ticket_of = |session: &str| {
+        let tasks = labels["tasks"].as_array().unwrap();
+        tasks.iter().find(|t| t["session"] == session).unwrap()["ticket"].clone()
+    };
+    assert_eq!(ticket_of("filed"), serde_json::json!(["WEB-41", "WEB-42"]));
+    assert_eq!(ticket_of("plain"), "");
+    // Once is enough, also in a new process.
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), 1);
+}
+
+#[test]
+fn the_instruction_takes_the_tickets_a_session_made_and_none_it_only_mentions() {
+    let system = system_text();
+    for rule in [
+        "created or updated in the session",
+        "also when only the assistant names it",
+        "a list of them",
+        "only mentioned",
+    ] {
+        assert!(system.contains(rule), "{rule}");
+    }
 }
 
 /// A profile, or none while it cannot be read; it can change between passes.

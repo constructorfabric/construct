@@ -1,19 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { reads } from './queries/bridge';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import type { AgentStatus } from '../agent-status';
-import { startStatusPoller } from '../status-poller';
-import type { StatusPoller } from '../status-poller';
 
-/** The agent's latest status, `null` until the first answer, and a way to ask again now. */
+const refreshMs = 3000;
+
+/** The agent's latest status, null until the first answer, and a way to ask again now. */
 export function useAgentStatus(): { status: AgentStatus | null; refresh: () => void } {
-  const [status, setStatus] = useState<AgentStatus | null>(null);
-  const poller = useRef<StatusPoller | null>(null);
-  useEffect(() => {
-    const started = startStatusPoller(() => window.constructAgent.getStatus(), setStatus);
-    poller.current = started;
-    return started.stop;
-  }, []);
+  const { data, refetch } = useQuery({
+    queryKey: ['agent', 'status'],
+    queryFn: (): Promise<AgentStatus> =>
+      reads()
+        .getStatus()
+        .catch(() => ({
+          state: 'unknown',
+          reason: 'unreachable',
+          startAtLogin: 'unknown',
+        })),
+    refetchInterval: refreshMs,
+    // Status belongs to the workspace and detects an agent restart even while hidden.
+    refetchIntervalInBackground: true,
+    staleTime: refreshMs,
+    refetchOnWindowFocus: true,
+  });
   const refresh = useCallback(() => {
-    poller.current?.refresh();
-  }, []);
-  return { status, refresh };
+    void refetch({ cancelRefetch: false });
+  }, [refetch]);
+  return { status: data ?? null, refresh };
 }

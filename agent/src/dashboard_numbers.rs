@@ -1096,6 +1096,75 @@ mod tests {
         );
     }
 
+    /// The task, the ticket and the minutes of each line of a session with these labels, by ticket.
+    fn lines_of(tasks: &Value, minutes: &[i64]) -> Vec<(String, String, f64)> {
+        let labels = crate::activity::tasks::parse(&json!({ "tasks": tasks }));
+        let mut one = SessionMinutes {
+            tasks: labels[&("t".to_owned(), "s".to_owned())].clone(),
+            ..session("/w/shop", minutes)
+        };
+        crate::activity::tidy::tidy(&mut one);
+        let (answer, lines) =
+            tracker(&[one], &[day("d", 0, 100_000)], &[], &BTreeMap::new()).unwrap();
+        assert!((lines.iter().map(|l| l.minutes).sum::<f64>() - answer.total_minutes).abs() < 1e-3);
+        let mut rows: Vec<_> = lines
+            .into_iter()
+            .map(|l| (l.name, l.ticket, (l.minutes * 100.0).round() / 100.0))
+            .collect();
+        rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        rows
+    }
+
+    fn row(name: &str, ticket: &str, minutes: f64) -> (String, String, f64) {
+        (name.to_owned(), ticket.to_owned(), minutes)
+    }
+
+    #[test]
+    fn a_task_of_several_tickets_has_a_line_for_each_and_no_more_time_than_another_task() {
+        let rows = lines_of(
+            &json!([
+                { "tool": "t", "session": "s", "name": "File bugs", "activity": "Development",
+                  "ticket": ["WEB-1", "WEB-2", "not an id", "WEB-2", "#3"] },
+                { "tool": "t", "session": "s", "name": "Write notes", "activity": "Development" }
+            ]),
+            &(0..60).collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            rows,
+            [
+                row("File bugs", "#3", 10.0),
+                row("File bugs", "WEB-1", 10.0),
+                row("File bugs", "WEB-2", 10.0),
+                row("Write notes", "No ticket", 30.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_task_that_goes_on_keeps_the_tickets_of_each_part_of_the_session() {
+        let part = |ticket: Value, from: i64, to: i64| {
+            json!({ "tool": "t", "session": "s", "name": "File bugs", "activity": "Development",
+                    "ticket": ticket, "from": from, "to": to })
+        };
+        let rows = lines_of(
+            &json!([
+                part(json!(["WEB-1", "WEB-2"]), 0, 60),
+                part(json!("WEB-3"), 60, 80),
+                part(json!(""), 80, 100)
+            ]),
+            &(0..100).collect::<Vec<_>>(),
+        );
+        // The part that names none is of the tickets most of the task's time is for.
+        assert_eq!(
+            rows,
+            [
+                row("File bugs", "WEB-1", 40.0),
+                row("File bugs", "WEB-2", 40.0),
+                row("File bugs", "WEB-3", 20.0),
+            ]
+        );
+    }
+
     #[test]
     fn a_minute_is_whole_only_in_utc() {
         assert_eq!(whole_minute("1970-01-01T00:01:00Z"), Some(1));

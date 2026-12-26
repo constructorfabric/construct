@@ -1,4 +1,4 @@
-import { isCount, parseLine, replyError } from './agent-json';
+import { isCount, isRecord, parseLine, replyError } from './agent-json';
 
 /** Where a setup run is, as the agent names it. `idle`: no run has been started yet. */
 export type SetupState =
@@ -27,10 +27,19 @@ export interface SetupStatus {
   /** The bytes sent to the model and received from it so far. */
   readonly sent: number;
   readonly received: number;
+  /** The run waits, before its first step, until the sessions of the chosen tools are collected. */
+  readonly loading?: true;
   /** A plain reason, when the run failed. */
   readonly error?: string;
   /** What the run found, in Markdown, when it is done. */
   readonly report?: string;
+  /** How many sessions of the read are read, of how many, while a run reads them. */
+  readonly progress?: { readonly read: number; readonly total: number };
+  /**
+   * A setup emptied Memory to build it again: a run does it now (`rebuilding`), or none has finished
+   * since (`incomplete`). Missing when Memory is whole.
+   */
+  readonly memory?: 'rebuilding' | 'incomplete';
 }
 
 export type SetupResult =
@@ -59,6 +68,16 @@ function isSetupState(value: unknown): value is SetupState {
   return setupStates.some((state) => state === value);
 }
 
+/** How far the read is; anything but two counts that fit each other is none. */
+function parseProgress(value: unknown): SetupStatus['progress'] {
+  if (!isRecord(value) || !isCount(value.read) || !isCount(value.total)) {
+    return undefined;
+  }
+  return value.total > 0 && value.read <= value.total
+    ? { read: value.read, total: value.total }
+    : undefined;
+}
+
 /** Turns a reply of one of the three setup commands into a result; anything else is an error. */
 export function parseSetupReply(line: string): SetupResult {
   const reply = parseLine(line);
@@ -78,12 +97,17 @@ export function parseSetupReply(line: string): SetupResult {
     throw new Error('the agent reply is not the state of a setup run');
   }
   const status: SetupStatus = { state, sessions, textBytes, sent, received };
+  const progress = parseProgress(reply.progress);
+  const { memory } = reply;
   return {
     ok: true,
     status: {
       ...status,
+      ...(reply.loading === true ? { loading: true } : {}),
       ...(typeof reply.error === 'string' ? { error: reply.error } : {}),
       ...(typeof reply.report === 'string' ? { report: reply.report } : {}),
+      ...(progress === undefined ? {} : { progress }),
+      ...(memory === 'rebuilding' || memory === 'incomplete' ? { memory } : {}),
     },
   };
 }
@@ -95,6 +119,20 @@ export const setupProgress = {
   reading_and_building: 66,
   done: 100,
 } as const;
+
+/** How far a run is, in percent: while it reads the sessions, the share that is read counts. */
+export function setupPercent(
+  state: keyof typeof setupProgress,
+  progress: SetupStatus['progress'],
+): number {
+  if (state !== 'reading_and_building' || progress === undefined) {
+    return setupProgress[state];
+  }
+  const from = setupProgress.writing_files;
+  // What is left after the last session is read is the building of the dashboard.
+  const to = 90;
+  return Math.round(from + ((to - from) * progress.read) / progress.total);
+}
 
 /** Whether a run goes now. */
 export function isRunning(state: SetupState): boolean {

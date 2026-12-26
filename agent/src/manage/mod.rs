@@ -1090,12 +1090,13 @@ impl Manager {
     ///
     /// The host answers the erasure at once and erases in the background, so this waits until the
     /// host says it is done, and nothing is written before. An erasure leaves personalization off
-    /// in the host: when it was on before, it is turned on again. `go` is asked while waiting, and
-    /// the wait ends when it answers `false`.
+    /// in the host: when it was on before, it is turned on again. `begun` is called once the host
+    /// may erase, before it is asked to; `go` is asked while waiting, and the wait ends when it
+    /// answers `false`.
     ///
     /// # Errors
     /// A plain reason; the profile may be half erased then, and the host finishes the erasure.
-    pub fn wipe_profile(&self, go: &dyn Fn() -> bool) -> Result<(), String> {
+    pub fn wipe_profile(&self, begun: &dyn Fn(), go: &dyn Fn() -> bool) -> Result<(), String> {
         let _held = lock(&self.inner.person);
         let connection = self
             .inner
@@ -1103,6 +1104,7 @@ impl Manager {
             .get()
             .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
         let before = person::read(&connection)?;
+        begun();
         if !before.erasure_in_progress {
             person::request_erasure(&connection)?;
         }
@@ -1124,6 +1126,12 @@ impl Manager {
             person::turn_personalization_on(&connection)?;
         }
         Ok(())
+    }
+
+    /// Whether the Construct host is up: a worker that has just started has none yet.
+    #[must_use]
+    pub fn host_ready(&self) -> bool {
+        self.inner.link.get().is_some()
     }
 
     /// The names of the node kinds of the person's profile now.

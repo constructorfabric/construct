@@ -132,6 +132,9 @@ pub fn worker_root() -> Option<&'static Path> {
 pub mod macos;
 
 #[cfg(unix)]
+pub(crate) mod checkpoint;
+
+#[cfg(unix)]
 pub mod queue;
 
 #[cfg(unix)]

@@ -32,7 +32,7 @@ pub const MIN_SAVING: u32 = 5;
 pub const MAX_RECOMMENDATIONS: usize = 3;
 
 /// What a change to the work does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Category {
     /// A model or a script writes the draft; the person reviews it.
     Automate,

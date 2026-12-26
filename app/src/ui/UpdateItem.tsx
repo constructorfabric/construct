@@ -1,31 +1,21 @@
+import { events, reads } from './queries/bridge';
+import { useCommands } from './queries/commands';
 import { Download, RefreshCw, RotateCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useSnapshot } from './queries/snapshot';
 import type { ReactNode } from 'react';
-import type { UpdateState } from '../app-update-protocol';
+
 import { t } from '../translation';
 import { MenuItem } from './components/MenuItem';
 
-function check(): void {
-  void window.constructAgent.checkForUpdate();
-}
-
 /** The sidebar's item for the app's update; nothing when the build does not update. */
 export function UpdateItem({ compact }: { readonly compact: boolean }): ReactNode {
-  const [state, setState] = useState<UpdateState>({ kind: 'off' });
-  useEffect(() => {
-    let current = true;
-    const stop = window.constructAgent.onUpdateState(setState);
-    void window.constructAgent.getUpdateState().then((read) => {
-      if (current) {
-        setState(read);
-      }
-    });
-    return () => {
-      current = false;
-      stop();
-    };
-  }, []);
-
+  const commands = useCommands();
+  const check = (): void => {
+    void commands.checkForUpdate();
+  };
+  const state = useSnapshot('update', reads().getUpdateState, events().onUpdateState) ?? {
+    kind: 'off' as const,
+  };
   const common = { id: 'sidebar-update', compact };
   switch (state.kind) {
     case 'off':
@@ -37,7 +27,7 @@ export function UpdateItem({ compact }: { readonly compact: boolean }): ReactNod
           icon={<RotateCw aria-hidden />}
           label={t('Update.Restart')}
           onSelect={() => {
-            void window.constructAgent.installUpdate();
+            void commands.installUpdate();
           }}
         />
       );

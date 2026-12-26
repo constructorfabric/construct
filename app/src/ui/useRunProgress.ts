@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { reads } from './queries/bridge';
+import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import type { AgentOwner, AgentReach } from './queries/suggestions';
 import { mergeProgress } from '../suggestions-protocol';
 import type { RunProgress } from '../suggestions-protocol';
 
@@ -7,6 +10,25 @@ export const progressPollMs = 2000;
 
 /** What an agent that does not have the command answers with. */
 const unknownCommand = 'unknown command';
+
+function progressOptions(owner: AgentReach, id: string) {
+  const queryKey = ['suggestions', owner, 'progress', id] as const;
+  return queryOptions<RunProgress | null>({
+    queryKey,
+    gcTime: 15_000,
+    refetchInterval: (query) => (query.state.data === null ? false : progressPollMs),
+    queryFn: async ({ client }): Promise<RunProgress | null> => {
+      const have = client.getQueryData<RunProgress | null>(queryKey);
+      if (have === null) return null;
+      const next = await reads().getSuggestionProgress(id, have?.last ?? 0);
+      if (!next.ok) {
+        if (next.error === unknownCommand) return null;
+        throw new Error(next.error);
+      }
+      return mergeProgress(have ?? null, next);
+    },
+  });
+}
 
 /** What the page knows of the steps of the runs. */
 export interface RunProgressFeed {
@@ -27,77 +49,35 @@ export interface RunProgressFeed {
 export function useRunProgress(
   going: readonly string[],
   opened: { readonly id: string; readonly running: boolean } | null,
+  { owner, asking }: AgentOwner,
 ): RunProgressFeed {
-  const [steps, setSteps] = useState<Readonly<Record<string, RunProgress>>>({});
-  const [supported, setSupported] = useState(true);
-  // What the asks that start now say they have: each is made after the latest entry known.
-  const have = useRef<Readonly<Record<string, RunProgress>>>({});
+  const client = useQueryClient();
+  const finished = opened && !opened.running ? opened.id : null;
+  const ids = finished === null ? going : [...going, finished];
+  const queries = useQueries({
+    queries: ids.map((id) => ({
+      ...progressOptions(owner, id),
+      enabled: asking && id !== finished,
+    })),
+  });
+  // The same query may already be observed when a running detail finishes.
+  // Make one last read with its current cursor, then leave only a passive observer.
   useEffect(() => {
-    have.current = steps;
-  }, [steps]);
-
-  const read = async (id: string, alive: () => boolean): Promise<void> => {
-    const result = await window.constructAgent
-      .getSuggestionProgress(id, have.current[id]?.last ?? 0)
-      .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }));
-    if (!alive()) {
-      return;
-    }
-    if (!result.ok) {
-      if (result.error === unknownCommand) {
-        setSupported(false);
-      }
-      return;
-    }
-    setSteps((current) => {
-      const known = current[id];
-      // Nothing came and nothing changed: the page is not drawn again.
-      if (
-        known !== undefined &&
-        known.session === result.session &&
-        known.last === result.last &&
-        known.running === result.running &&
-        result.entries.length === 0
-      ) {
-        return current;
-      }
-      return { ...current, [id]: mergeProgress(known ?? null, result) };
+    if (finished === null || !asking) return;
+    let active = true;
+    const options = progressOptions(owner, finished);
+    void client.cancelQueries({ queryKey: options.queryKey, exact: true }).then(() => {
+      if (active && client.getQueryState(options.queryKey)) void client.prefetchQuery(options);
     });
-  };
-
-  const key = going.join(',');
-  useEffect(() => {
-    if (!supported || key === '') {
-      return;
-    }
-    const ids = key.split(',');
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async (): Promise<void> => {
-      await Promise.all(ids.map((id) => read(id, () => current)));
-      if (current) {
-        timer = setTimeout(() => void tick(), progressPollMs);
-      }
-    };
-    void tick();
     return () => {
-      current = false;
-      clearTimeout(timer);
+      active = false;
     };
-  }, [key, supported]);
-
-  const openedId = opened?.id ?? null;
-  const openedRunning = opened?.running ?? false;
-  useEffect(() => {
-    if (!supported || openedId === null || openedRunning) {
-      return;
-    }
-    let current = true;
-    void read(openedId, () => current);
-    return () => {
-      current = false;
-    };
-  }, [openedId, openedRunning, supported]);
-
-  return { steps, supported };
+  }, [client, owner, asking, finished]);
+  const steps: Record<string, RunProgress> = {};
+  for (const [index, id] of ids.entries()) {
+    const progress = queries[index]?.data;
+    if (progress === null) return { steps: {}, supported: false };
+    if (progress) steps[id] = progress;
+  }
+  return { steps, supported: true };
 }

@@ -78,6 +78,14 @@ export class AgentSilentError extends Error {
   }
 }
 
+/** The agent took the call, or may have, and gave no answer before the deadline of the call. */
+export class AgentTimeoutError extends Error {
+  constructor() {
+    super('the agent did not answer in time');
+    this.name = 'AgentTimeoutError';
+  }
+}
+
 export interface AgentStream {
   /** Closes the socket. Nothing is reported after it. */
   readonly close: () => void;
@@ -241,7 +249,7 @@ export function callSocket(socketPath: string, line: string, limits: CallLimits)
     const deadline = setTimeout(() => {
       settle(() => {
         stream.close();
-        reject(new Error('the agent did not answer in time'));
+        reject(new AgentTimeoutError());
       });
     }, limits.deadlineMs);
   });

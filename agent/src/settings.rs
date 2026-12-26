@@ -843,6 +843,14 @@ impl Settings {
         crate::sync::lock(&self.data)
     }
 
+    /// The settings file is atomically replaced on save. A different file or
+    /// modification time invalidates an old refusal after a worker handoff.
+    pub(crate) fn file_identity(&self) -> Option<(u64, std::time::SystemTime)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.path.metadata().ok()?;
+        Some((meta.ino(), meta.modified().ok()?))
+    }
+
     /// The current model, key included. For the model client only; never to the socket.
     #[must_use]
     pub fn model(&self) -> Model {
@@ -1044,6 +1052,9 @@ impl Settings {
             eprintln!("could not save the settings: {}", e.kind());
             Error::Storage
         })?;
+        let model_changed = next.model != data.model
+            || next.chat.models != data.chat.models
+            || next.chat.harness != data.chat.harness;
         let reads_changed = next.reads != data.reads;
         // A reason belongs to the pause it was told for: none, or a different time, drops it.
         if next.collection.resume_at.is_none()
@@ -1053,6 +1064,9 @@ impl Settings {
         }
         *data = next;
         drop(data);
+        if model_changed {
+            crate::vault::checkpoint::model_changed();
+        }
         if reads_changed && let Some(observer) = self.reads_observer.0.get() {
             observer();
         }
