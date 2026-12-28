@@ -117,6 +117,15 @@ impl Records for SharedSink {
         lock(&self.0).flush_session(source, session)
     }
 
+    fn replace_session(
+        &mut self,
+        source: &str,
+        session: &str,
+        records: &[Record],
+    ) -> io::Result<()> {
+        lock(&self.0).replace_session(source, session, records)
+    }
+
     fn delete_source(&mut self, source: &str) -> io::Result<()> {
         lock(&self.0).delete_source(source)
     }

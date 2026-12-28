@@ -238,6 +238,13 @@ pub trait External: Send + Sync {
 
     /// Answer `turn`, reporting every step; return once it has ended, and leave nothing running.
     fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a>;
+
+    /// Remove what the harness keeps of `sessions`, whether it answers now or not: they belong to
+    /// a deleted conversation. A session it does not have is no error.
+    ///
+    /// # Errors
+    /// When what it keeps of one cannot be removed.
+    fn forget(&self, sessions: &[String]) -> io::Result<()>;
 }
 
 /// What the requests of one answer share: the model, the stop and the count of bytes.
@@ -1575,8 +1582,9 @@ impl Chat {
             if running.is_empty() {
                 // The guard is held to the end: no answer starts while the files go.
                 lock(&self.inner.clock).clear();
-                return lock(&self.inner.sink)
-                    .delete_source(SOURCE)
+                return self
+                    .forget_sessions()
+                    .and_then(|()| lock(&self.inner.sink).delete_source(SOURCE))
                     .map_err(|_| "the conversations could not be removed".to_owned());
             }
             for call in running.iter() {
@@ -1591,8 +1599,8 @@ impl Chat {
     }
 
     /// The JSON line for `chat-delete` of one conversation or `all`: the conversations are marked
-    /// deleted now (see [`handoff::DELETED`]); only [`Chat::erase_all`] removes the files. A
-    /// conversation that is answering is not deleted.
+    /// deleted now and their text is removed (see [`handoff::DELETED`]); only [`Chat::erase_all`]
+    /// removes the files. A conversation that is answering is not deleted.
     #[must_use]
     pub fn delete(&self, which: &str) -> String {
         // The guard is held on purpose, to the end: no answer can start for the conversation
@@ -1649,12 +1657,14 @@ impl Chat {
             .map_err(|_| "cannot delete")
     }
 
-    /// Stores the delete mark of a conversation that is not deleted yet. With no `at` the time is
-    /// now. `false` when there was nothing to mark: it was deleted already, or it is not here and
+    /// Stores the delete mark of a conversation that is not deleted yet, then removes its text
+    /// (see [`Chat::remove_text`]), also of one deleted before. With no `at` the time is now.
+    /// `false` when there was nothing to mark: it was deleted already, or it is not here and
     /// `unknown_too` is not set. The caller holds the `running` guard.
     fn mark_deleted(&self, id: &str, at: Option<&str>, unknown_too: bool) -> io::Result<bool> {
         let records = self.read(id)?;
         if handoff::deleted_at(&records).is_some() || (records.is_empty() && !unknown_too) {
+            self.remove_text(id)?;
             return Ok(false);
         }
         let mut last = records.iter().filter_map(|r| millis(r.time())).max();
@@ -1666,15 +1676,48 @@ impl Chat {
             &handoff::deleted_arguments(&time),
             handoff::DELETED_RESULT,
         )?;
+        self.remove_text(id)?;
         Ok(true)
     }
 
-    /// Marks every conversation that is not deleted, now. How many were. The caller holds the
+    /// Removes the text of the deleted conversation `id` from its records (see
+    /// [`handoff::without_text`]) and the sessions the harness kept of it. A conversation that is
+    /// not deleted is left as it is. The caller holds the `running` guard.
+    fn remove_text(&self, id: &str) -> io::Result<()> {
+        let records = self.read(id)?;
+        if handoff::deleted_at(&records).is_none() {
+            return Ok(());
+        }
+        let kept = handoff::without_text(&records);
+        if kept != records {
+            lock(&self.inner.sink).replace_session(SOURCE, id, &kept)?;
+        }
+        match &self.inner.external {
+            Some(external) => external.forget(&handoff::sessions(id, &kept)),
+            None => Ok(()),
+        }
+    }
+
+    /// Removes the sessions the harness kept of every conversation. The caller holds the
     /// `running` guard.
+    fn forget_sessions(&self) -> io::Result<()> {
+        let Some(external) = &self.inner.external else {
+            return Ok(());
+        };
+        let sessions = lock(&self.inner.sink).list_sessions(SOURCE)?;
+        for session in sessions {
+            let records = self.read(&session.session)?;
+            external.forget(&handoff::sessions(&session.session, &records))?;
+        }
+        Ok(())
+    }
+
+    /// Marks every conversation that is not deleted, now, and removes the text of every one,
+    /// those deleted before included. How many were marked. The caller holds the `running` guard.
     fn mark_all_deleted(&self) -> io::Result<usize> {
         let sessions = lock(&self.inner.sink).list_sessions(SOURCE)?;
         let mut marked = 0;
-        for session in sessions.iter().filter(|s| s.deleted_at.is_none()) {
+        for session in &sessions {
             if self.mark_deleted(&session.session, None, false)? {
                 marked += 1;
             }

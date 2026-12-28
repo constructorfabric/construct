@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use connectors::{Record, Role, ToolCall};
+use connectors::{Mark, Record, Role, ToolCall, ToolResult, minute_of};
 use serde_json::Value;
 
 use crate::recall;
@@ -33,8 +33,9 @@ pub const ORIGIN_RESULT: &str = "noted";
 /// is the one place that tells what a delete is, and the docs of the delete elsewhere point here.
 ///
 /// Its arguments hold the `time` of the delete (UTC, with a `Z`); the earliest mark counts, so a
-/// delete that comes again changes nothing. The records of the conversation stay, so what was
-/// counted or learned from them is kept. The mark takes the conversation out of the list and out of
+/// delete that comes again changes nothing. With the mark the text of the conversation goes: only
+/// what [`without_text`] keeps stays, so the minutes it was active still count, and the sessions a
+/// harness kept of it are removed. The mark takes the conversation out of the list and out of
 /// every read and send, and no later sync from either side brings it back: a push for it stores
 /// nothing. A conversation the computer does not have is marked too, so what a phone sends of it
 /// later is refused. Only the erasure of every conversation removes the mark, with the files.
@@ -89,6 +90,64 @@ pub fn deleted_at(records: &[Record]) -> Option<String> {
         let value: Value = serde_json::from_str(&call.arguments).ok()?;
         Some(value.get("time")?.as_str()?.to_owned())
     })
+}
+
+/// What is kept of a deleted conversation: the marks of its delete, of where it was started and of
+/// the sessions a harness used for it, and one [`Mark`] for each minute it was active, the time of
+/// its first record included. No text of a turn, a call or a result is kept.
+#[must_use]
+pub fn without_text(records: &[Record]) -> Vec<Record> {
+    let notes: HashSet<&str> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::ToolCall(c) if is_own_call(&c.name) => Some(c.call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut minutes = HashSet::new();
+    let mut kept = Vec::new();
+    for record in records {
+        match record {
+            Record::Turn(t) => {
+                if minutes.insert(minute_of(&t.time).to_owned()) {
+                    kept.push(Record::Mark(Mark {
+                        tools: Vec::new(),
+                        ..t.mark()
+                    }));
+                }
+            }
+            Record::Mark(m) => {
+                if minutes.insert(minute_of(&m.time).to_owned()) {
+                    kept.push(record.clone());
+                }
+            }
+            Record::ToolCall(ToolCall { call_id, .. })
+            | Record::ToolResult(ToolResult { call_id, .. })
+                if notes.contains(call_id.as_str()) =>
+            {
+                kept.push(record.clone());
+            }
+            Record::ToolCall(_) | Record::ToolResult(_) | Record::ScreenText(_) => {}
+        }
+    }
+    kept
+}
+
+/// The sessions a harness may have kept of the conversation `conversation`: its first session,
+/// which has the id of the conversation, and every session a marker in `records` names.
+#[must_use]
+pub fn sessions(conversation: &str, records: &[Record]) -> Vec<String> {
+    let mut sessions = vec![conversation.to_owned()];
+    for record in records {
+        if let Record::ToolCall(c) = record
+            && c.name == SEEN
+            && let Some(session) = marked_session(&c.arguments)
+            && !sessions.contains(&session)
+        {
+            sessions.push(session);
+        }
+    }
+    sessions
 }
 
 /// The arguments of the marker for `session`.

@@ -414,6 +414,41 @@ impl ClaudeSession {
         crate::claude_code::find(search).map(|found| found.path)
     }
 
+    /// Removes the files Claude Code keeps of `sessions` it ran in the folder: their logs and the
+    /// folders next to them. Only an id made of hexadecimal digits and hyphens names a file; a
+    /// session that has none is passed over.
+    pub(crate) fn forget(&self, sessions: &[String]) -> std::io::Result<()> {
+        let Ok(folder) = std::fs::canonicalize(&self.cwd) else {
+            // No turn ever ran in a folder that is not there.
+            return Ok(());
+        };
+        let search = self.search.clone().unwrap_or_else(Search::from_env);
+        let env = crate::claude_code::scrubbed_env(&search);
+        let var = |name: &str| {
+            env.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        let Some(home) = var("HOME").map(PathBuf::from).or(search.home) else {
+            return Ok(());
+        };
+        let config_dir = var("CLAUDE_CONFIG_DIR");
+        for session in sessions
+            .iter()
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        {
+            let [log, beside] =
+                connectors::ClaudeCode::session_paths(&home, config_dir.clone(), &folder, session);
+            for removed in [std::fs::remove_file(log), std::fs::remove_dir_all(beside)] {
+                match removed {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `claude` and the checked folder, or the plain reason a turn cannot start.
     pub(crate) fn ready(&self) -> Result<Ready, String> {
         let search = self.search.clone().unwrap_or_else(Search::from_env);
@@ -710,6 +745,10 @@ impl External for ClaudeChat {
 
     fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a> {
         Box::pin(self.turn(turn, step))
+    }
+
+    fn forget(&self, sessions: &[String]) -> std::io::Result<()> {
+        self.session.forget(sessions)
     }
 }
 
