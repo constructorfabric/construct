@@ -805,7 +805,7 @@ async fn the_same_refusal_for_session_after_session_charges_none_and_ends_the_pa
 #[tokio::test]
 async fn a_secret_in_the_branch_is_hidden_and_a_long_header_does_not_pass_the_cap() {
     let mut rig = Rig::new();
-    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(10_000));
+    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(MAX_SESSION));
     for minute in 0..12 {
         rig.say_on(
             "wide",
@@ -1565,7 +1565,7 @@ async fn a_session_whose_assistant_names_a_ticket_is_asked_again_and_gets_all_it
     rig.workspace
         .write(
             LABELS_FILE,
-            r#"{"tasks":[{"tool":"claude-code","session":"filed","name":"Old name","activity":"Development"},{"tool":"claude-code","session":"plain","name":"Old name","activity":"Development"}],"sessions":[{"tool":"claude-code","session":"filed","last":"2026-11-10T09:05:00Z","list":6},{"tool":"claude-code","session":"plain","last":"2026-11-10T09:05:00Z","list":6}]}"#,
+            r#"{"tasks":[{"tool":"claude-code","session":"filed","name":"Old name","activity":"Development"},{"tool":"claude-code","session":"plain","name":"Old name","activity":"Development"}],"sessions":[{"tool":"claude-code","session":"filed","last":"2026-11-10T09:05:00Z","list":7},{"tool":"claude-code","session":"plain","last":"2026-11-10T09:05:00Z","list":7}]}"#,
         )
         .unwrap();
     let model = Arc::new(Fake::default());

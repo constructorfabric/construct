@@ -12,7 +12,7 @@
 //! the labels of a folder that names no project ([`SAME_FOR_A_REPOSITORY`]) leaves the answers for
 //! a repository or a chat app as they are, and one that changes only how a long part is cut
 //! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are; one that changes
-//! only what is taken for the ticket of a task ([`TICKETS_FROM`]) leaves the answers for a session
+//! only what is taken for, or told of, the tickets of a task ([`TICKETS_FROM`]) leaves the answers for a session
 //! whose assistant names no ticket.
 //!
 //! The time follows the labels only as far as they say when: a task of a whole session takes
@@ -67,7 +67,7 @@ pub const LABELS_FILE: &str = "labels.json";
 /// The most sessions one pass asks about, so a first run over a week does not hold the model.
 pub const PER_PASS: usize = 40;
 /// The most characters of a session sent to the model.
-pub const MAX_SESSION: usize = 15_000;
+pub const MAX_SESSION: usize = 17_500;
 /// Refusals in a row that end a pass without charging any session.
 const MAX_REFUSED_IN_A_ROW: usize = 3;
 /// Unreadable answers a session gets before it is left alone until the agent starts again.
@@ -78,10 +78,10 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 7;
+pub const LIST_VERSION: u64 = 8;
 /// The earliest list whose answers still stand for a session in a repository or a chat app: the
 /// lists after it changed only the labels of a folder that names no project, how a long part is cut
-/// ([`WINDOWS_FROM`]), and what is taken for the ticket of a task ([`TICKETS_FROM`]).
+/// ([`WINDOWS_FROM`]), and what is taken for, or told of, the tickets of a task ([`TICKETS_FROM`]).
 const SAME_FOR_A_REPOSITORY: u64 = 4;
 /// The earliest list whose answers still stand for a session in a folder that names no project:
 /// the one that began to label such a folder's work by a project of its own.
@@ -91,10 +91,10 @@ const NO_PROJECT_FROM: u64 = 5;
 /// part is the same as before when it is not cut, and the time of a part that is has to be asked
 /// again.
 const WINDOWS_FROM: u64 = 6;
-/// The list that began to take the tickets a session created or updated, also when only the
-/// assistant names them, and several for one task. An answer under an earlier one stands only for a
-/// session whose assistant names no ticket: the model was not told of any.
-const TICKETS_FROM: u64 = 7;
+/// The list that began to tell the model of every ticket the assistant names, where before it was
+/// told of those of six turns at most (and before that, of none). An answer under an earlier one
+/// stands only for a session whose assistant names no ticket: the model was not told of them all.
+const TICKETS_FROM: u64 = 8;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
