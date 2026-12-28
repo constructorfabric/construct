@@ -35,6 +35,23 @@ impl ClaudeCode {
     fn root_in(home: &Path, config_dir: Option<OsString>) -> PathBuf {
         root_under(home, config_dir, ".claude", "projects")
     }
+
+    /// Where Claude Code keeps the session `session` it ran in `folder` (its working directory,
+    /// with links resolved, as Claude Code names it): the log, and the folder next to it that holds
+    /// the logs of its subagents. `config_dir` is the `CLAUDE_CONFIG_DIR` it ran with.
+    #[must_use]
+    pub fn session_paths(
+        home: &Path,
+        config_dir: Option<OsString>,
+        folder: &Path,
+        session: &str,
+    ) -> [PathBuf; 2] {
+        let project = Self::root_in(home, config_dir).join(project_dir_name(folder));
+        [
+            project.join(format!("{session}.jsonl")),
+            project.join(session),
+        ]
+    }
 }
 
 /// The name Claude Code gives the project folder of a session run in `folder`: every

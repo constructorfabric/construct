@@ -51,6 +51,8 @@ struct Options {
     /// The app has its Browser page open to the chat: an endpoint file, a port that answers as a
     /// debugging port, and an `npx` to run the server with.
     browser: bool,
+    /// `claude` runs with this folder of the rig as its home, in place of the person's.
+    home: Option<&'static str>,
 }
 
 impl Rig {
@@ -106,6 +108,18 @@ impl Rig {
         };
         if let Some(idle) = options.idle {
             harness = harness.with_idle(idle);
+        }
+        if let Some(home) = options.home {
+            let mut env: Vec<_> = std::env::vars_os()
+                .filter(|(name, _)| name != "HOME" && name != "CLAUDE_CONFIG_DIR")
+                .collect();
+            env.push(("HOME".into(), base.join(home).into()));
+            harness = harness.with_search(Search {
+                path: Some(base.join("bin").into()),
+                home: None,
+                system: false,
+                env,
+            });
         }
         if options.browser {
             harness = harness
@@ -1058,6 +1072,57 @@ fn turns_a_model_answered_reach_the_next_session_and_a_seen_conversation_is_resu
     let bodies = bodies.lock().unwrap();
     assert_eq!(bodies.len(), 2);
     assert!(bodies.iter().all(|b| !b.contains("claude_session")));
+}
+
+/// The shell that keeps the message of a turn in the session's files, where Claude Code keeps
+/// them: `<home>/.claude/projects/<working folder, with every character that is not a letter or
+/// a digit as ->/<session>.jsonl`, and the log of a subagent in the folder next to it.
+const KEEPS_SESSIONS: &str = r#"s=""; prev=""
+for a in "$@"; do case "$prev" in --session-id|--resume) s="$a";; esac; prev="$a"; done
+p="$HOME/.claude/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$p/$s/subagents"
+printf '%s\n' "$message" >> "$p/$s.jsonl"
+printf '%s\n' "$message" > "$p/$s/subagents/agent-a.jsonl"
+"#;
+
+#[test]
+fn delete_removes_the_sessions_the_chat_ran_in_claude_code_and_no_other() {
+    let rig = Rig::with(
+        &format!("{KEEPS_SESSIONS}{}", echo(&[delta("noted"), success()])),
+        &Options {
+            home: Some("home"),
+            ..Options::default()
+        },
+    );
+    let _bodies = model(&rig);
+    let id = conversation_of(&rig.send("", MESSAGE));
+    // A turn the model answers, so that the next one starts a second session.
+    harness(&rig, "model");
+    rig.send(&id, "a model turn");
+    harness(&rig, "claude-code");
+    rig.send(&id, "the green key");
+    let second = after(&rig.args(), "--session-id").to_owned();
+    assert_ne!(second, id);
+    let home = rig.base.join("home");
+    let log = common::files_with(&home, &format!("{id}.jsonl"));
+    assert_eq!(log.len(), 1, "{log:?}");
+    let project = log[0].parent().unwrap().to_owned();
+    // The second session is given the conversation so far: the first message is in it too.
+    assert_eq!(common::files_with(&home, MESSAGE).len(), 4);
+    assert_eq!(common::files_with(&home, "the green key").len(), 2);
+    // The person's own session, and one of the setup in the workspace folder, are not the chat's.
+    let own = home.join(".claude/projects/-Users-me-work/7e0c5e8a-own.jsonl");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, MESSAGE).unwrap();
+    let setup = project.join("5e7a0c1d-setup.jsonl");
+    fs::write(&setup, "the setup").unwrap();
+
+    assert_eq!(rig.chat.delete("all"), r#"{"deleted":1}"#);
+    assert_eq!(common::files_with(&home, MESSAGE), [own]);
+    assert!(common::files_with(&home, "the green key").is_empty());
+    assert!(!project.join(&id).exists() && !project.join(&second).exists());
+    assert!(setup.exists());
+    assert!(common::files_with(&rig.base.join("data"), MESSAGE).is_empty());
 }
 
 /// The time of the last turn of the conversation, as a phone that copied it has it.

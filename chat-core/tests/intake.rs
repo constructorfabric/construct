@@ -68,6 +68,15 @@ impl Records for Looking {
         self.inner.flush_session(source, session)
     }
 
+    fn replace_session(
+        &mut self,
+        source: &str,
+        session: &str,
+        records: &[Record],
+    ) -> io::Result<()> {
+        self.inner.replace_session(source, session, records)
+    }
+
     fn delete_source(&mut self, source: &str) -> io::Result<()> {
         self.inner.delete_source(source)
     }
@@ -176,6 +185,10 @@ impl External for Harness {
             Outcome::Done
         })
     }
+
+    fn forget(&self, _: &[String]) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A harness that says something, calls a tool, gets its result and says more, then ends.
@@ -202,6 +215,10 @@ impl External for Working {
             step(Step::Text("it says so"));
             Outcome::Done
         })
+    }
+
+    fn forget(&self, _: &[String]) -> io::Result<()> {
+        Ok(())
     }
 }
 

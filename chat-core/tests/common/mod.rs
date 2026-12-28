@@ -172,6 +172,18 @@ impl Records for Memory {
         Ok(())
     }
 
+    fn replace_session(
+        &mut self,
+        _: &str,
+        session: &str,
+        records: &[Record],
+    ) -> std::io::Result<()> {
+        let mut stored = self.0.lock().unwrap();
+        stored.retain(|r| r.session() != session);
+        stored.extend_from_slice(records);
+        Ok(())
+    }
+
     fn delete_source(&mut self, _: &str) -> std::io::Result<()> {
         self.0.lock().unwrap().clear();
         Ok(())
