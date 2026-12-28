@@ -29,6 +29,32 @@ pub(super) fn read(connection: &Connection) -> Result<Gear, String> {
     answer(sent, 200)
 }
 
+/// Whether the host says that it holds nothing of the person: no profile, which also holds what it
+/// waits to hear again, and a schema that was never changed. An answer that does not say so for
+/// sure, or none, is `false`.
+pub(super) fn has_nothing(connection: &Connection) -> bool {
+    let Ok(facts) = get(connection, "facts?limit=1") else {
+        return false;
+    };
+    let no_profile = facts["items"].as_array().is_some_and(Vec::is_empty)
+        && facts.get("version").is_some_and(Value::is_null);
+    no_profile && get(connection, "schema").is_ok_and(|schema| schema["version"] == 0)
+}
+
+/// The JSON of a route of the person.
+fn get(connection: &Connection, route: &str) -> Result<Value, String> {
+    let sent = loopback_agent(TIMEOUT)
+        .get(&connection.subject_url(route))
+        .header("Authorization", format!("Bearer {}", connection.token))
+        .call();
+    let text = checked(sent, 200)?
+        .body_mut()
+        .read_to_string()
+        .map_err(|_| "the Construct host sent an unreadable answer".to_string())?;
+    serde_json::from_str(&text)
+        .map_err(|_| "the Construct host sent an unreadable answer".to_string())
+}
+
 /// Turn personalization on in the host.
 pub(super) fn turn_personalization_on(connection: &Connection) -> Result<(), String> {
     set_personalization(connection, true)
@@ -59,17 +85,7 @@ pub(super) fn request_erasure(connection: &Connection) -> Result<(), String> {
 
 /// The names of the node kinds the person's schema holds now.
 pub(super) fn read_kinds(connection: &Connection) -> Result<Vec<String>, String> {
-    let sent = loopback_agent(TIMEOUT)
-        .get(&connection.subject_url("schema"))
-        .header("Authorization", format!("Bearer {}", connection.token))
-        .call();
-    let mut response = checked(sent, 200)?;
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|_| "the Construct host sent an unreadable answer".to_string())?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "the Construct host sent an unreadable answer".to_string())?;
+    let value = get(connection, "schema")?;
     value["schema"]["nodes"]
         .as_array()
         .map(|nodes| {
