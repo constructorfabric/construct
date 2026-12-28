@@ -44,7 +44,7 @@ type TrayDeps = Omit<TrayModelDeps, 'render'> & {
   /** Opens the system's pane of a permission the person has not given. */
   readonly openPane: (grant: string) => void;
   /** Opens the window on a page. */
-  readonly openPage: (page: 'status' | 'settings' | 'tracker') => void;
+  readonly openPage: (page: 'status' | 'settings' | 'model' | 'tracker') => void;
   readonly quit: () => void;
 };
 
@@ -161,6 +161,9 @@ function startSession(
         return;
       case 'open-settings':
         deps.openPage('settings');
+        return;
+      case 'open-model':
+        deps.openPage('model');
         return;
       case 'open-tracker':
         deps.openPage('tracker');

@@ -447,8 +447,17 @@ test('the page says when the collection is off, with a link to Settings', async 
     const off = page.locator('#dashboard-screen-off');
     await expect(off).toContainText('Apps and websites are not collected');
     await screenshotBothThemes(page, 'dashboard-screen-off');
+    // Settings was left on another tab.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+    await choose(page, 'On screen');
     await off.getByRole('button', { name: 'Open Settings' }).click();
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Connection', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
 

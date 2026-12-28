@@ -218,7 +218,7 @@ describe('trayProblems', () => {
     });
     expect(trayProblems('on', status)).toEqual(
       listed
-        ? [problem('chat', 'The chat has nothing to run on', 'open-settings', 'Set a model…')]
+        ? [problem('chat', 'The chat has nothing to run on', 'open-model', 'Set a model…')]
         : [],
     );
   });

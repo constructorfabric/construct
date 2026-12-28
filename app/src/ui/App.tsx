@@ -59,7 +59,8 @@ import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
-import { SettingsPage, openSettingsOn } from './SettingsPage';
+import { SettingsPage, showSettingsTab } from './SettingsPage';
+import type { SettingsTab } from './SettingsPage';
 import { StartingConstruct } from './StartingConstruct';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
@@ -251,6 +252,11 @@ function Workspace({
     }
     setChatMode((mode) => (narrow ? 'closed' : mode === 'page' ? 'side' : mode));
   };
+  /** Shows Settings on the tab that the button or the item pressed is about. */
+  const openSettings = (tab: SettingsTab): void => {
+    showSettingsTab(tab);
+    openPage('settings');
+  };
   // A web address that the system handed to the app opened in the Browser page: show it.
   const showOpenedAddress = useRef<() => void>(() => undefined);
   showOpenedAddress.current = () => {
@@ -392,7 +398,10 @@ function Workspace({
         openPage('status');
         return;
       case 'settings':
-        openPage('settings');
+        openSettings('collection');
+        return;
+      case 'model':
+        openSettings('model');
         return;
       case 'tracker':
         openPage('dashboard');
@@ -628,7 +637,7 @@ function Workspace({
               ) : page === 'dashboard' ? (
                 <DashboardPage
                   status={status}
-                  onOpenSettings={() => openPage('settings')}
+                  onOpenSettings={() => openSettings('collection')}
                   onOpenLink={openTicketOnPage}
                 />
               ) : page === 'browser' ? (
@@ -645,11 +654,8 @@ function Workspace({
               ) : page === 'memory' ? (
                 <MemoryPage
                   starting={vault !== null && profileStarting}
-                  onOpenSettings={() => openPage('settings')}
-                  onOpenSetup={() => {
-                    openSettingsOn('dashboard');
-                    openPage('settings');
-                  }}
+                  onOpenSettings={() => openSettings('collection')}
+                  onOpenSetup={() => openSettings('dashboard')}
                   thing={memoryThing}
                 />
               ) : (
@@ -697,7 +703,7 @@ function Workspace({
                     <DashboardVisible.Provider value={linkPanel.page !== null}>
                       <DashboardPage
                         status={status}
-                        onOpenSettings={() => openPage('settings')}
+                        onOpenSettings={() => openSettings('collection')}
                         onOpenLink={openTicketInPanel}
                       />
                     </DashboardVisible.Provider>
@@ -716,7 +722,7 @@ function Workspace({
                 consent.sources === null ? null : (
                   <Onboarding
                     onboarding={onboarding}
-                    onOpenSettings={() => openPage('settings')}
+                    onOpenSettings={() => openSettings('model')}
                     status={status}
                     onOpenMemory={openMemory}
                     onOpenTracker={openTracker}
@@ -726,9 +732,7 @@ function Workspace({
               }
               onScreen={chatMode !== 'closed' && !ticketOpen}
               onOpenLink={openLink}
-              onOpenSettings={() => {
-                openPage('settings');
-              }}
+              onOpenSettings={() => openSettings('model')}
             />
           </div>
         </ChatDock>

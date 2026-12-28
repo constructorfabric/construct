@@ -50,6 +50,7 @@ export type TrayAction =
   | 'open'
   | 'open-status'
   | 'open-settings'
+  | 'open-model'
   | 'open-tracker'
   | 'allow-accessibility'
   | 'allow-automation'
@@ -156,7 +157,7 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
     problems.push({
       kind: 'chat',
       text: t('Tray.Problem.Chat'),
-      action: 'open-settings',
+      action: 'open-model',
       actionLabel: t('Tray.Fix.Settings'),
     });
   }

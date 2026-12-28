@@ -260,6 +260,19 @@ describe('startCollectionTray', () => {
     started.stop();
   });
 
+  it('opens the model settings when the model refuses its key', async () => {
+    const { started, calls, item, ready } = start('darwin', settingsResult(true), undefined, {
+      ...running,
+      state: 'running',
+      chat: { harness: 'model', label: 'my model' },
+      modelState: 'key_rejected',
+    });
+    await ready('Construct: Collecting. The chat has nothing to run on');
+    item('Set a model…')?.click?.();
+    expect(calls).toEqual(['page model']);
+    started.stop();
+  });
+
   it('pauses for an hour from the submenu', async () => {
     const { started, calls, item, ready } = start('darwin', settingsResult(true));
     await ready('Construct: Collecting');
