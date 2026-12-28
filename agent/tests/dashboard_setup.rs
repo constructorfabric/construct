@@ -2497,7 +2497,8 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
     );
     assert_eq!(used["pays"], "plan", "{done}");
     assert_eq!(used["plan"], "Team", "{done}");
-    // It is kept with the state of the run.
+    // It is kept with the state of the run, whose file is written after the status says it.
+    wait_for("the state to be kept", || saved(&stand)["step"] == "done");
     assert_eq!(stand.rig.open_job(None).status()["used"], *used);
 }
 
