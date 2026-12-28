@@ -7,8 +7,9 @@
 //! real run on Opus: 59 sessions in 41 minutes for about 48 dollars at API prices, of which 43 were
 //! the calls that read the sessions. How much text it read was not kept. The reading alone was
 //! measured once more, on ten sessions with 0.4 MB of text: 12 calls of 14 seconds on average, for 3
-//! dollars. The log line of a run that ends has its sizes, so that these numbers can be drawn
-//! closer.
+//! dollars. The same ten were then set up whole, once with each model reading: 14 minutes and 12.66
+//! dollars with Opus, 12 minutes and 8.82 dollars with Sonnet, most of it after the reading. The
+//! log line of a run that ends has its sizes, so that these numbers can be drawn closer.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,10 +27,11 @@ const CLAUDE_AT_ONCE: f64 = 2.0;
 const TEXT_USD: Range = Range(0.4, 1.1);
 /// The bytes of text [`TEXT_USD`] is for.
 const TEXT_BYTES: f64 = 100_000.0;
-/// What comes after the reading, whatever was read: the profile and the dashboard.
-const BUILD_MINUTES: Range = Range(2.0, 10.0);
-const BUILD_USD: Range = Range(1.0, 8.0);
-const BUILD_TOKENS: Range = Range(100_000.0, 2_000_000.0);
+/// What comes after the reading, whatever was read: the profile, the dashboard and the writing of
+/// the facts to the profile.
+const BUILD_MINUTES: Range = Range(2.0, 15.0);
+const BUILD_USD: Range = Range(1.0, 10.0);
+const BUILD_TOKENS: Range = Range(100_000.0, 3_000_000.0);
 /// How many bytes of text a token is, the most and the least.
 const TOKEN_BYTES: Range = Range(4.5, 3.0);
 /// The most tokens the list of the guesses adds to a call.
@@ -213,6 +215,30 @@ mod tests {
             low <= 362_000.0 + BUILD_TOKENS.0 && 362_000.0 < high,
             "{told}"
         );
+    }
+
+    /// The same ten sessions, set up whole with the real host: the reading, the dashboard and the
+    /// writing of the facts, in seconds, dollars and tokens.
+    #[test]
+    fn the_range_holds_the_whole_setups_that_were_measured() {
+        let read = Ahead {
+            batches: 6,
+            bytes: 398_902,
+        };
+        for (model, seconds, usd, tokens) in [
+            (ClaudeModelName::Opus, 841.0, 12.66, 2_657_069.0),
+            (ClaudeModelName::Sonnet, 721.0, 8.82, 2_339_808.0),
+        ] {
+            let told = estimate(read, Runner::Claude(model));
+            for (what, took) in [
+                ("minutes", seconds / 60.0),
+                ("usd", usd),
+                ("tokens", tokens),
+            ] {
+                let (low, high) = ends(&told[what]);
+                assert!(low < took && took < high, "{model:?} {what}: {took} {told}");
+            }
+        }
     }
 
     #[test]

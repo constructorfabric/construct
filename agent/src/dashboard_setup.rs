@@ -252,6 +252,13 @@ struct Counting {
     /// The bytes counted when the session began on the person's own model, which does not say how
     /// many tokens it took.
     own_from: Option<Usage>,
+    /// What the planner of the host had used when the run began to send its facts, which the
+    /// planner writes to the profile (see [`crate::spend::Spend::planner`]); `None` while it sends
+    /// none. A prompt of the person that is planned meanwhile is counted with them, as the host
+    /// does not say which call was for what.
+    facts_from: Option<Used>,
+    /// What the facts it has sent used.
+    facts: Used,
 }
 
 /// The estimate that was asked for last.
@@ -760,6 +767,8 @@ impl Inner {
                 calls: self.setup_calls(),
                 session: Used::default(),
                 own_from: None,
+                facts_from: None,
+                facts: Used::default(),
             });
             self.cancel.store(false, Ordering::SeqCst);
             self.workspace.forget_left();
@@ -874,6 +883,29 @@ impl Inner {
             .unwrap_or_default()
     }
 
+    /// What the planner of the host has used since the agent started.
+    fn planner_calls(&self) -> Used {
+        self.models
+            .as_ref()
+            .map(|models| models.spend().planner())
+            .unwrap_or_default()
+    }
+
+    /// Runs `work`, which sends facts of the run to the host, and counts what the planner uses for
+    /// them with the run, while it goes too.
+    fn counting_facts<T>(&self, work: impl FnOnce() -> T) -> T {
+        if let Some(counting) = lock(&self.counting).as_mut() {
+            counting.facts_from = Some(self.planner_calls());
+        }
+        let done = work();
+        if let Some(counting) = lock(&self.counting).as_mut()
+            && let Some(from) = counting.facts_from.take()
+        {
+            counting.facts = counting.facts.plus(self.planner_calls().since(from));
+        }
+        done
+    }
+
     /// What the run that goes has used so far, its pauses left out; `None` when none goes.
     fn spent_now(&self) -> Option<Spent> {
         let counting = lock(&self.counting);
@@ -882,7 +914,11 @@ impl Inner {
             .before
             .used
             .plus(self.setup_calls().since(counting.calls))
-            .plus(counting.session);
+            .plus(counting.session)
+            .plus(counting.facts);
+        if let Some(from) = counting.facts_from {
+            used = used.plus(self.planner_calls().since(from));
+        }
         if let Some(from) = counting.own_from {
             let now = lock(&self.meter).total();
             used = used.plus(Used {
@@ -1683,7 +1719,7 @@ impl Inner {
         };
         let waited = waiting.count();
         waiting.add(corrections, lines);
-        let sent = waiting.send(manager, &|| !self.stopped());
+        let sent = self.counting_facts(|| waiting.send(manager, &|| !self.stopped()));
         // Read once: a run that was stopped is undone, and leaves what waited as it was.
         let stopped = self.stopped();
         let mut forget = problem.is_some();

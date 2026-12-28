@@ -2443,6 +2443,48 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
 }
 
 #[test]
+fn what_writing_the_facts_used_is_counted_with_the_run() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let state = signed_in(&stand, TEAM);
+    // The planner of the host is called for each message; the first waits to be looked at.
+    let (planned, seen) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let spend = state.spend().clone();
+    *stand.rig.host.on_call.lock().unwrap() = Some(Box::new(move |_| {
+        spend.add_planner(CALL);
+        let _ = planned.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(10));
+    }));
+    // What the planner used for the person's own prompts is not the run's: before it, or while it
+    // reads.
+    state.spend().add_planner(CALL);
+    let job = stand
+        .rig
+        .job_with_notes(Paid::new(&state))
+        .with_model_state(state.clone());
+    stand.hold().at(Step::ReadingAndBuilding);
+    let _ = job.start("");
+    wait_for_job(&job, "reading_and_building");
+    state.spend().add_planner(CALL);
+    stand.hold().release();
+
+    seen.recv_timeout(Duration::from_secs(20)).unwrap();
+    let writing = job.status();
+    assert_eq!(writing["state"], "reading_and_building", "{writing}");
+    let before = writing["used"]["calls"].as_u64().unwrap() - 1;
+    drop(go_on);
+    let done = wait_for_job(&job, "done");
+    let messages = stand.rig.host.count() as u64;
+    assert!(messages > 0, "{done}");
+    assert_eq!(done["used"]["calls"], before + messages, "{done}");
+    // The notes, the guesses and the profile; the session on the own model counts as one call.
+    assert_eq!(before, 3 + 1, "{done}");
+    // What the planner does for the person after the run is not the run's either.
+    state.spend().add_planner(CALL);
+    assert_eq!(job.status()["used"], done["used"]);
+}
+
+#[test]
 fn what_a_run_used_stands_still_from_the_moment_it_has_ended() {
     let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
     let state = signed_in(&stand, TEAM);
