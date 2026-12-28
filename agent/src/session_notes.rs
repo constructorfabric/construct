@@ -136,8 +136,8 @@ struct Unit {
 
 /// Reads the sessions of `listed` in rounds and writes their notes; those a notes file of the
 /// folder lists already are left. `watch` is asked for a stop before each round and while one runs:
-/// a stop drops the calls that are in flight. It is told how many sessions are read at the start
-/// and after each round. `meter` counts the bytes sent and received.
+/// a stop drops the calls that are in flight. It is told how many sessions are read at the start,
+/// those of an earlier reading included, and after each round. `meter` counts the bytes sent and received.
 ///
 /// With `guessing` each call also checks the guesses against its sessions (see
 /// [`crate::session_guesses`]): the rules files of the folder are read first, in rounds of their
@@ -164,10 +164,23 @@ pub async fn read_in_rounds(
     let mut order: Vec<&Listed> = listed.iter().collect();
     // Oldest first; a stable sort keeps the order of the files for sessions that began together.
     order.sort_by(|a, b| connectors::compare_times(&a.first, &b.first));
+    // The sessions an earlier reading finished are counted as read before the first round.
+    if !done.is_empty() {
+        let mut unread = Vec::new();
+        for session in order {
+            let mut finished = Report::default();
+            if units_of(workspace, session, limits.call, &done, &mut finished)?.is_empty() {
+                report.skipped += finished.skipped;
+            } else {
+                unread.push(session);
+            }
+        }
+        order = unread;
+    }
 
+    watch.progress(listed.len() - order.len(), listed.len());
     let mut sessions = order.into_iter();
     let mut ended = false;
-    watch.progress(0, listed.len());
     while !ended {
         if watch.stop() {
             report.stopped = true;
@@ -967,6 +980,50 @@ mod tests {
             }
         );
         assert!(third.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reading_that_goes_on_counts_the_sessions_read_before_it_from_the_start() {
+        #[derive(Default)]
+        struct Told(Mutex<Vec<(usize, usize)>>);
+        impl Watch for Told {
+            fn stop(&self) -> bool {
+                false
+            }
+            fn progress(&self, read: usize, total: usize) {
+                self.0.lock().unwrap().push((read, total));
+            }
+        }
+        let stand = Stand::new("counted");
+        let listed: Vec<Listed> = (0..6)
+            .map(|n| stand.session(&format!("s{n}"), n, &"x".repeat(100)))
+            .collect();
+        let limits = Limits {
+            call: 300,
+            round: 2,
+        };
+        let first = Fake {
+            fail_from: Some(2),
+            ..Fake::default()
+        };
+        assert_eq!(
+            stand.read(&listed, &first, limits).await,
+            Err(Error::Unavailable)
+        );
+
+        let told = Told::default();
+        read_in_rounds(
+            &stand.workspace,
+            &listed,
+            &Fake::default(),
+            limits,
+            &told,
+            &Counter::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(told.0.into_inner().unwrap(), [(2, 6), (4, 6), (6, 6)]);
     }
 
     #[tokio::test]

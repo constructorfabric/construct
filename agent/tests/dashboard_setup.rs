@@ -1449,6 +1449,53 @@ fn a_run_stopped_with_its_worker_ends_at_once_and_goes_on_however_often_that_hap
 }
 
 #[test]
+fn a_run_started_again_after_a_pause_keeps_the_counts_of_before_it() {
+    // The sessions are read, and the session that builds the dashboard waits for the model when
+    // the memory is locked.
+    let open = Arc::new(AtomicBool::new(false));
+    let mut turns = vec![Turn::Gated(Arc::clone(&open), Box::new(Turn::Text("done")))];
+    turns.extend(run_of(&dashboard(&["lab"], &json!({}))));
+    let stand = Stand::new(turns);
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes.clone());
+    let _ = job.start("");
+    wait_for("the first request", || !stand.rig.bodies().is_empty());
+    let before = job.status();
+    assert_eq!(before["progress"], json!({ "read": 3, "total": 3 }));
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(5)));
+    open.store(true, Ordering::SeqCst);
+
+    let next = stand.rig.job_with_notes(notes);
+    assert!(next.resume());
+    let resumed = next.status();
+    for key in ["sessions", "text_bytes", "progress"] {
+        assert_eq!(resumed[key], before[key], "{key}: {resumed}");
+    }
+    assert!(
+        resumed["sent"].as_u64() >= before["sent"].as_u64(),
+        "{resumed}"
+    );
+    assert!(
+        resumed["received"].as_u64() >= before["received"].as_u64(),
+        "{resumed}"
+    );
+    let done = wait_for_job(&next, "done");
+    // The run asked for the dashboard again, so it sent more than the part before the pause.
+    assert!(done["sent"].as_u64() > before["sent"].as_u64(), "{done}");
+
+    // A run the person starts counts from nothing.
+    let _ = next.start("");
+    let fresh = next.status();
+    assert!(fresh["sent"].as_u64() < done["sent"].as_u64(), "{fresh}");
+    let _ = next.cancel();
+    wait_for_job(&next, "cancelled");
+}
+
+#[test]
 fn a_run_the_person_cancelled_is_not_started_again_by_the_next_worker() {
     let stand = Stand::new(Vec::new());
     let silent = Arc::new(Silent::default());
