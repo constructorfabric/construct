@@ -7,6 +7,11 @@ struct SuggestionsActions {
     let showGroup: (SuggestionGroup) -> Void
     let open: (String) -> Void
     let closeCard: () -> Void
+    /// A press on one of the card's options ("Do it"), on Close and on Dismiss: each is written down on the phone
+    /// and goes to the computer at the next sync.
+    let run: (String) -> Void
+    let closeSuggestion: () -> Void
+    let dismissSuggestion: () -> Void
 }
 
 /// Owns the holder of the Suggestions page and the scope its reads run in, and closes the scope with the page. The
@@ -29,7 +34,10 @@ final class SuggestionsModel: ObservableObject {
             refresh: holder.refresh,
             showGroup: holder.showGroup,
             open: holder.open,
-            closeCard: holder.closeCard
+            closeCard: holder.closeCard,
+            run: holder.run,
+            closeSuggestion: holder.close,
+            dismissSuggestion: holder.dismiss
         )
     }
 
