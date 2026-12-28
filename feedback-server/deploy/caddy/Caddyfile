@@ -11,7 +11,7 @@ feedback.cfabric.org {
 	}
 	handle @send {
 		@small_only file {
-			root /deploy/state
+			root /state
 			try_files small-only
 		}
 		request_body @small_only {
