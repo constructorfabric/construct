@@ -1495,6 +1495,86 @@ fn a_run_started_again_after_a_pause_keeps_the_counts_of_before_it() {
     wait_for_job(&next, "cancelled");
 }
 
+/// The state of a paused run that had counted far more than a run of the stand can.
+fn leave_paused_run(stand: &Stand) {
+    let state = json!({
+        "step": "reading_and_building",
+        "request": { "days": 30, "full": false },
+        "interrupted": true,
+        "sessions": 100,
+        "text_bytes": 1_000_000_000,
+        "sent": 1_000_000_000,
+        "received": 1_000_000_000,
+    });
+    std::fs::write(stand.rig.data.join(STATE_FILE), state.to_string()).unwrap();
+}
+
+#[test]
+fn a_resumed_run_adds_its_traffic_to_what_was_counted_before_the_pause() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    leave_paused_run(&stand);
+    let job = stand.rig.open_job(None);
+    assert!(job.resume());
+    let done = wait_for_job(&job, "done");
+    for key in ["sent", "received"] {
+        assert!(done[key].as_u64() > Some(1_000_000_000), "{key}: {done}");
+    }
+}
+
+#[test]
+fn a_run_paused_again_while_it_writes_the_session_files_keeps_the_counts() {
+    let stand = Stand::new(Vec::new());
+    leave_paused_run(&stand);
+    let job = Arc::new(std::sync::OnceLock::<
+        construct_agent::dashboard_setup::SetupJob,
+    >::new());
+    let paused = Arc::clone(&job);
+    let next = stand.rig.open_job(None).with_step_hook(move |_| {
+        if let Some(job) = paused.get() {
+            job.interrupt();
+        }
+    });
+    let job = job.get_or_init(|| next);
+    assert!(job.resume());
+    assert!(job.wait_ended(Duration::from_secs(5)));
+    let left = saved(&stand);
+    assert_eq!(left["sessions"], 100, "{left}");
+    assert_eq!(left["text_bytes"], 1_000_000_000, "{left}");
+}
+
+/// A model that holds the thread of the run in its first call until it is let go.
+#[derive(Default)]
+struct Held {
+    asked: AtomicBool,
+    released: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Held {
+    async fn ask(&self, _: &str, _: &str) -> construct_agent::activity::label::Answer {
+        self.asked.store(true, Ordering::SeqCst);
+        while !self.released.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn a_pause_saves_the_counts_before_the_run_has_ended() {
+    // The worker may be killed before the run ends.
+    let stand = Stand::new(Vec::new());
+    let model = Arc::new(Held::default());
+    let job = stand.rig.job_with_notes(model.clone());
+    let _ = job.start("");
+    wait_for("a call", || model.asked.load(Ordering::SeqCst));
+    job.interrupt();
+    let left = saved(&stand);
+    model.released.store(true, Ordering::SeqCst);
+    assert!(left["sent"].as_u64() > Some(0), "{left}");
+    assert!(job.wait_ended(Duration::from_secs(5)));
+}
+
 #[test]
 fn a_run_the_person_cancelled_is_not_started_again_by_the_next_worker() {
     let stand = Stand::new(Vec::new());
