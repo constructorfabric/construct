@@ -516,7 +516,7 @@
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
 }
 
 .grantName {
@@ -532,13 +532,17 @@
   min-width: 0;
 }
 
+/* The browsers of a grant take a line of their own under its state, set in from its name. */
 .grantBrowsers {
+  box-sizing: border-box;
   display: flex;
+  flex: 1 0 100%;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   list-style: none;
   margin: 0;
   padding: 0;
+  padding-inline-start: var(--space-4);
 }
 
 .grantBrowser {

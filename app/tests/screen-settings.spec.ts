@@ -14,7 +14,11 @@ interface Agent {
   supported: boolean;
   enabled: boolean;
   screen: boolean;
-  grants: { name: string; state: GrantState }[];
+  grants: {
+    name: string;
+    state: GrantState;
+    browsers?: { name: string; state: GrantState }[];
+  }[];
   reads: StandInReads;
   readonly lines: string[];
 }
@@ -245,6 +249,56 @@ test('a permission row wraps in a narrow place and keeps its text wide', async (
     // The text keeps most of the row, and the button stays inside it.
     expect(box.text).toBeGreaterThan(box.row * 0.6);
     expect(box.buttonRight).toBeLessThanOrEqual(box.rowRight + 1);
+  });
+});
+
+test('the browsers of the automation grant are listed in its row, under its state', async ({
+  session,
+}) => {
+  const grants = [
+    { name: 'accessibility', state: 'granted' as const },
+    {
+      name: 'automation',
+      state: 'granted' as const,
+      browsers: [
+        { name: 'Chrome', state: 'granted' as const },
+        { name: 'Safari', state: 'denied' as const },
+      ],
+    },
+  ];
+  await withAgent(session, newAgent({ screen: true, grants }), async (page) => {
+    const list = page.locator('#screen-grant-automation-browsers');
+    await expect(grantState(page, 'automation')).toHaveText('Allowed');
+    await expect(list.locator('li')).toHaveText(['ChromeAllowed', 'SafariNot allowed']);
+    for (const width of ['none', '22rem']) {
+      const box = await page.locator('#screen-grant-automation').evaluate((row, maxWidth) => {
+        (row.parentElement as HTMLElement).style.maxWidth = maxWidth;
+        const bounds = (selector: string) =>
+          (row.querySelector(selector) as HTMLElement).getBoundingClientRect();
+        return {
+          row: row.getBoundingClientRect(),
+          name: bounds('p'),
+          state: bounds('#screen-grant-automation-state'),
+          list: bounds('#screen-grant-automation-browsers'),
+          browser: bounds('#screen-grant-automation-browsers li'),
+        };
+      }, width);
+      // The row's own state stays on the line of its name, and the browsers come after it.
+      expect(box.state.bottom).toBeLessThanOrEqual(box.list.top);
+      expect(box.browser.left).toBeGreaterThan(box.name.left);
+      expect(box.list.right).toBeLessThanOrEqual(box.row.right + 1);
+      expect(box.list.bottom).toBeLessThanOrEqual(box.row.bottom + 1);
+    }
+    const row = page.locator('#screen-grant-automation');
+    await row.evaluate((element) => {
+      (element.parentElement as HTMLElement).style.maxWidth = 'none';
+    });
+    // The section opens with an animation, so the row is scrolled to again until it shows whole.
+    await expect(async () => {
+      await row.scrollIntoViewIfNeeded();
+      await expect(row).toBeInViewport({ ratio: 1, timeout: 500 });
+    }).toPass();
+    await screenshotBothThemes(page, 'screen-settings-automation-browsers');
   });
 });
 
