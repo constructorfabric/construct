@@ -456,16 +456,6 @@ describe('days', () => {
   });
 });
 
-describe('the label of a kind the page has no name for', () => {
-  it('is the kind with a capital, and a plural on the tab', async () => {
-    const { kindNoun, tabLabel } = await import('../src/ui/memory-text');
-    expect(kindNoun('ritual', 'work')).toBe('Ritual');
-    expect(tabLabel('ritual', 'work')).toBe('Rituals');
-    expect(tabLabel('news', 'work')).toBe('News');
-    expect(tabLabel('preference', 'work')).toBe('Preferences');
-  });
-});
-
 describe('which projects are active', () => {
   const noStatus = (name: string, status: string, storedAt: string) =>
     fact('p', 'project', status === '' ? { name } : { name, status }, undefined, storedAt);

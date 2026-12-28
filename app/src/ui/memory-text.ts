@@ -21,7 +21,16 @@ export function tabLabel(kind: string, space: Space): string {
   if (known(key)) {
     return t(key);
   }
-  const noun = fieldName(kind);
+  return plural(fieldName(kind));
+}
+
+function plural(noun: string): string {
+  if (/[^aeiou]y$/i.test(noun)) {
+    return `${noun.slice(0, -1)}ies`;
+  }
+  if (/(?:ss|zz|x|ch|sh)$/i.test(noun)) {
+    return `${noun}es`;
+  }
   return noun.endsWith('s') ? noun : `${noun}s`;
 }
 
