@@ -344,6 +344,17 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       'aria-selected',
       'true',
     );
+    // The link names the tab, so it opens it also when Settings was left on another one.
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
+    await openMemory(page).click();
+    await card(page, 'Construct onboarding')
+      .getByRole('button', { name: 'Construct onboarding', exact: true })
+      .click();
+    await learned.getByRole('button').click();
+    await expect(page.getByRole('tab', { name: 'Connection' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
 
