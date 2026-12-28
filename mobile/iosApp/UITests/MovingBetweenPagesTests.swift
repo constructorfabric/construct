@@ -223,4 +223,21 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat has no composer")
         XCTAssertEqual(composer.value as? String, "About “Construct onboarding”: ")
     }
+
+    /// The menu of a thing's page has Ask Construct too: it closes and opens a chat about the thing.
+    func testAskConstructInTheMenuOfAThingOpensAChatAboutIt() {
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
+        projectRow.tap()
+        let more = app.buttons["thing-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "the page has no menu")
+        more.tap()
+        let ask = app.buttons["thing-menu-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the menu has no Ask Construct")
+        ask.tap()
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "the menu did not open Chat")
+        XCTAssertEqual(composer.value as? String, "About “Construct onboarding”: ")
+        XCTAssertFalse(ask.exists, "the menu is still on screen")
+    }
 }

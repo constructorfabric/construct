@@ -38,17 +38,21 @@ internal object MemorySample {
         val today = now.toLocalDateTime(zone).date
         val things = workThings + personalThings
         val facts = things.flatMap { it.facts(now, today) }
-        return MemoryFacts(facts, VERSION, links(things), things.flatMap { it.learned() })
+        return MemoryFacts(facts, VERSION, links(things, today), things.flatMap { it.learned() })
     }
 
     /** Who works on what, with their task; then one link for each related pair that no link joins yet. */
-    private fun links(things: List<SampleThing>): List<MemoryLink> {
+    private fun links(
+        things: List<SampleThing>,
+        today: LocalDate,
+    ): List<MemoryLink> {
         val working =
             things.flatMap { thing ->
                 thing.working.map { work ->
                     val fields =
                         buildJsonObject {
                             put("task", work.task)
+                            put("since", today.after(work.since).toString())
                             work.ticket?.let { put("ticket", it) }
                         }
                     MemoryLink(work.who, WORKS_ON, thing.id, fields)
@@ -129,6 +133,8 @@ private class SampleMetric(
 private class SampleWork(
     val who: String,
     val task: String,
+    /** The day they started, in days from today. */
+    val since: Int,
     val ticket: String? = null,
 )
 
@@ -376,10 +382,10 @@ private val workThings: List<SampleThing> =
                 ),
             working =
                 listOf(
-                    SampleWork("c-priya", "Loader and “Ready!” screen designs"),
-                    SampleWork("c-daniel", "Reading tools in the background after connect", "CB-233"),
-                    SampleWork("c-tom", "Test plan for the beta build", "CB-245"),
-                    SampleWork("c-maria", "Sprint scope for the beta"),
+                    SampleWork("c-priya", "Loader and “Ready!” screen designs", -2),
+                    SampleWork("c-daniel", "Reading tools in the background after connect", -4, "CB-233"),
+                    SampleWork("c-tom", "Test plan for the beta build", -1, "CB-245"),
+                    SampleWork("c-maria", "Sprint scope for the beta", -3),
                 ),
             related = listOf("pr-browser", "pr-glasshouse", "t-browser", "a-interviews", "p-permissions"),
             sources = listOf("Claude Code" to 18, "Zulip" to 42, "Outlook" to 9, "YouTrack" to 12),
@@ -449,8 +455,8 @@ private val workThings: List<SampleThing> =
             questions = listOf(SampleQuestion("Should a VM keep running when the tab is closed?", "Daniel Kim", -6)),
             working =
                 listOf(
-                    SampleWork("c-daniel", "Faster VM start-up", "GH-61"),
-                    SampleWork("c-tom", "Testing the Fabric Pass sign-in", "GH-60"),
+                    SampleWork("c-daniel", "Faster VM start-up", -5, "GH-61"),
+                    SampleWork("c-tom", "Testing the Fabric Pass sign-in", -1, "GH-60"),
                 ),
             related = listOf("pr-glasshouse", "pr-fabric-pass", "t-platform", "pa-northwind"),
             sources = listOf("Zulip" to 27, "Outlook" to 6, "VS Code" to 4),
@@ -484,7 +490,7 @@ private val workThings: List<SampleThing> =
                 listOf(
                     SampleQuestion("Should drafts written without asking need a separate switch?", "Maria Lopez", -1),
                 ),
-            working = listOf(SampleWork("c-priya", "Final icons for all tools")),
+            working = listOf(SampleWork("c-priya", "Final icons for all tools", -2)),
             related = listOf("p-onboarding", "pr-browser"),
             sources = listOf("Claude Code" to 5, "Zulip" to 8),
         ),
@@ -518,8 +524,8 @@ private val workThings: List<SampleThing> =
             metrics = listOf(SampleMetric("Tasks matched to a ticket", "72%", "Goal 85%")),
             working =
                 listOf(
-                    SampleWork("c-daniel", "YouTrack API: logging work items", "CB-201"),
-                    SampleWork("c-lena", "Grouping sessions into tasks", "CB-199"),
+                    SampleWork("c-daniel", "YouTrack API: logging work items", -6, "CB-201"),
+                    SampleWork("c-lena", "Grouping sessions into tasks", -10, "CB-199"),
                 ),
             related = listOf("pr-agent", "pa-youtrack", "cu-helix"),
             sources = listOf("YouTrack" to 7, "Zulip" to 11),

@@ -262,7 +262,9 @@ fun Badge(
     compact: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val (back, fore) = badgeColors(tone)
+    val (back, toned) = badgeColors(tone)
+    // The small text of a plain compact badge is darker than a regular one's, as in the design.
+    val fore = if (compact && tone == Tone.Neutral) scheme.onSurface else toned
     val textSize = if (compact) compactSize else smallSize
     val line =
         if (tone == Tone.Outline) {
@@ -288,6 +290,7 @@ fun Badge(
             lineHeight = if (compact) textSize * BADGE_LINE else TextUnit.Unspecified,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -703,6 +706,7 @@ fun DesignSearch(
     onChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector = DesignIcons.search,
 ) {
     val scheme = MaterialTheme.colorScheme
     androidx.compose.foundation.text.BasicTextField(
@@ -728,7 +732,7 @@ fun DesignSearch(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
             ) {
                 Icon(
-                    DesignIcons.search,
+                    icon,
                     contentDescription = null,
                     Modifier.size(18.dp),
                     tint = scheme.onSurfaceVariant,

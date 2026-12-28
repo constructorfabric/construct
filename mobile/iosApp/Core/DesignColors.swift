@@ -1,3 +1,4 @@
+import ConstructShared
 import SwiftUI
 import UIKit
 
@@ -13,6 +14,8 @@ enum DesignColor {
     case track
     /// The second surface: a box set into a card.
     case surface2
+    /// The surface of a card, its text from the strongest to the quietest, and the line round and in it.
+    case surface, ink, ink2, quiet, line
     case catBlue, catPurple, catTeal, catBrown
     /// The slice of a time chart that has no ticket.
     case noTicket
@@ -35,6 +38,11 @@ enum DesignColor {
         case .infoText: (0x1D4ED8, 0x93C5FD)
         case .track: (0xEEF2F7, 0x1E293B)
         case .surface2: (0xF8FAFC, 0x131C2E)
+        case .surface: (0xFFFFFF, 0x172135)
+        case .ink: (0x0F172A, 0xF1F5F9)
+        case .ink2: (0x334155, 0xCBD5E1)
+        case .quiet: (0x64748B, 0x94A3B8)
+        case .line: (0xE2E8F0, 0x2A3850)
         case .catBlue: (0x4E79A7, 0x4E79A7)
         case .catPurple: (0xB07AA1, 0xB07AA1)
         case .catTeal: (0x499894, 0x499894)
@@ -62,6 +70,11 @@ extension ConstructTheme {
     /// The colour of the slice at [index] of a time chart; it starts over after the last.
     static func slice(_ index: Int) -> Color {
         Color(uiColor: rgb(slices[index % slices.count]))
+    }
+
+    /// The colour the design gives a tool, the same in both appearances; both apps share the list.
+    static func tool(_ name: String) -> Color {
+        Color(uiColor: rgb(Int(ToolColorsKt.toolColorOf(tool: name))))
     }
 
     private static func rgb(_ number: Int) -> UIColor {

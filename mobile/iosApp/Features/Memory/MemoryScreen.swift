@@ -73,7 +73,8 @@ struct MemoryContent: View {
                     results
                     learnsFrom
                 }
-                .padding(.vertical, ConstructTheme.Space.small)
+                .padding(.top, ConstructTheme.Space.medium)
+                .padding(.bottom, ConstructTheme.Space.extraLarge)
             }
         }
     }
@@ -96,16 +97,11 @@ struct MemoryContent: View {
 
     /// Where what the page lists comes from, and the way to Settings to choose it.
     private var learnsFrom: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
-            SectionNote(MemoryText.learnsFrom)
-            Button(MemoryText.chooseWhatItReads, action: actions.openSettings)
-                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
-                .foregroundColor(ConstructTheme.color(.linkForeground))
-                .padding(.horizontal, ConstructTheme.Space.extraSmall)
-                .frame(minHeight: ConstructTheme.ControlSize.touch)
-                .accessibilityIdentifier("memory-choose-what-it-reads")
-        }
-        .padding(.horizontal, ConstructTheme.Space.large)
+        SettingsNote(
+            before: MemoryText.learnsFrom + " ", link: MemoryText.chooseWhatItReads, openSettings: actions.openSettings
+        )
+        .padding(.horizontal, ConstructTheme.Space.large + ConstructTheme.Space.extraSmall)
+        .accessibilityIdentifier("memory-choose-what-it-reads")
     }
 
     /// The chips: All, then one for each kind with how many things it has. The chip of the kind shown alone gives All.
@@ -113,10 +109,10 @@ struct MemoryContent: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: ConstructTheme.Space.small) {
-                    DesignChip(title: MemoryText.all, selected: state.kind == nil) { actions.chooseKind(nil) }
+                    MemoryChip(title: MemoryText.all, selected: state.kind == nil) { actions.chooseKind(nil) }
                         .id(Self.allChip)
                     ForEach(state.tabs, id: \.kind) { tab in
-                        DesignChip(
+                        MemoryChip(
                             title: MemoryText.tab(tab.kind),
                             count: Int(tab.count),
                             selected: tab.kind == state.kind
@@ -125,6 +121,7 @@ struct MemoryContent: View {
                     }
                 }
                 .padding(.horizontal, ConstructTheme.Space.large)
+                .padding(.vertical, MemorySize.chips)
             }
             .onChange(of: state.kind) { proxy.scrollTo($0 ?? Self.allChip, anchor: .center) }
         }
@@ -137,17 +134,18 @@ struct MemoryContent: View {
         if state.sections.isEmpty {
             empty(title: MemoryText.nothingFound, text: MemoryText.nothingFoundText(state.search))
         } else {
-            LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+            LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large + ConstructTheme.Space.extraSmall) {
                 ForEach(state.sections, id: \.kind) { section in
                     VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
-                        SectionLabel(label(of: section))
-                        VStack(spacing: ConstructTheme.Card.stack) {
+                        GroupLabel(label(of: section))
+                        VStack(spacing: MemorySize.cards) {
                             ForEach(section.rows, id: \.id) { MemoryCard(row: $0, open: actions.open) }
                         }
                     }
                 }
             }
             .padding(.horizontal, ConstructTheme.Space.large)
+            .padding(.top, ConstructTheme.Space.extraSmall)
             .accessibilityIdentifier("memory-rows")
         }
     }
@@ -158,17 +156,11 @@ struct MemoryContent: View {
 
     private func empty(title: String, text: String) -> some View {
         VStack(spacing: ConstructTheme.Space.small) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: ConstructTheme.ControlSize.iconLarge - ConstructTheme.Space.small))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: ConstructTheme.TextSize.lead, weight: .semibold))
-                .foregroundColor(ConstructTheme.color(.foreground))
-            Text(text)
-                .font(.system(size: ConstructTheme.TextSize.body))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-                .multilineTextAlignment(.center)
+            FeatureIcon("MemorySearch", size: MemorySize.emptyIcon)
+                .foregroundColor(ConstructTheme.design(.ink2))
+                .padding(.bottom, ConstructTheme.Space.extraSmall)
+            Text(title).memoryText(.title)
+            Text(text).memoryText(.text, .quiet).multilineTextAlignment(.center)
         }
         .padding(.horizontal, ConstructTheme.Space.extraLarge)
         .padding(.vertical, ConstructTheme.Space.extraExtraLarge)
@@ -199,22 +191,22 @@ private struct MemorySearchField: View {
 
     var body: some View {
         HStack(spacing: ConstructTheme.Space.small) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-                .accessibilityHidden(true)
-            TextField(placeholder, text: $text)
+            FeatureIcon("MemorySearch", size: MemorySize.icon)
+                .foregroundColor(ConstructTheme.design(.quiet))
+            TextField(
+                "", text: $text, prompt: Text(placeholder).foregroundColor(ConstructTheme.design(.quiet))
+            )
                 .font(.system(size: ConstructTheme.TextSize.body))
+                .foregroundColor(ConstructTheme.design(.ink))
+                .accessibilityLabel(placeholder)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityIdentifier("memory-search")
         }
-        .padding(.horizontal, ConstructTheme.Space.medium)
+        .padding(.horizontal, MemorySize.boxSide)
         .frame(height: ConstructTheme.ControlSize.search)
-        .background(
-            ConstructTheme.color(.secondary),
-            in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-        )
+        .background(ConstructTheme.design(.track), in: RoundedRectangle(cornerRadius: MemorySize.searchRadius))
         .padding(.horizontal, ConstructTheme.Space.large)
         .onAppear { text = heldText }
         .onChange(of: text) { if $0 != heldText { search($0) } }

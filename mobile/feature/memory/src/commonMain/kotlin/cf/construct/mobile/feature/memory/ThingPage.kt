@@ -26,6 +26,11 @@ data class PageCommitment(
     /** Days from today to [due]: negative when it is past. */
     val dueInDays: Int? = null,
     val done: Boolean = false,
+    val details: PageDetails = PageDetails(),
+    /** The day a done item was finished (`YYYY-MM-DD`): the day the profile stored it as done. Null for an open one. */
+    val doneOn: String? = null,
+    /** Whether [doneOn] is today. */
+    val doneToday: Boolean = false,
 )
 
 data class PageDecision(
@@ -33,6 +38,7 @@ data class PageDecision(
     val text: String,
     /** The day it was decided (`YYYY-MM-DD`); the day it was stored when the profile has no date. */
     val date: String,
+    val details: PageDetails = PageDetails(),
 )
 
 data class PageQuestion(
@@ -42,6 +48,7 @@ data class PageQuestion(
     val askedAt: String,
     /** The answer, or the empty text while the question is open. */
     val answer: String,
+    val details: PageDetails = PageDetails(),
 )
 
 data class PageMetric(
@@ -69,6 +76,10 @@ data class PageWorking(
     val name: String,
     val what: String,
     val mark: ThingMark = markOf(name),
+    /** The day they started on it (`YYYY-MM-DD`), or null when the profile does not say. */
+    val since: String? = null,
+    /** The ticket of the work, or the empty text. */
+    val ticket: String = "",
 )
 
 /** A linked thing that has a page of its own. */
@@ -142,7 +153,9 @@ private fun neighbours(
         val fields = link.fields as? JsonObject
         if (link.link == WORKS_ON && !outgoing && other.entityKind == "person") {
             val what = fields.text("task").ifEmpty { fields.text("role") }
-            working += PageWorking(other.factId, other.displayText(), what)
+            val since = day(fields.text("since"))?.toString()
+            val ticket = fields.text("ticket")
+            working += PageWorking(other.factId, other.displayText(), what, since = since, ticket = ticket)
         } else if (other.isThing()) {
             val space = other.spaceOfThing()
             val name = other.displayText()
@@ -205,7 +218,13 @@ internal fun thingPage(
     val learned = profile.learned
     val today = now.toLocalDateTime(zone).date
     val owned = facts.filter { it.owner == thing.factId && !it.isThing() }
-    val urgent = urgency(owned.filter { it.entityKind == "commitment" }.mapNotNull { commitmentOf(it, today) })
+    val names = Names(facts)
+    val urgent =
+        urgency(
+            owned.filter { it.entityKind == "commitment" }.mapNotNull { fact ->
+                commitmentOf(fact, today)?.let { (item, at) -> item.detailed(fact, names, today, zone) to at }
+            },
+        )
     val stamps = owned.map { it.storedAt } + thing.storedAt
     val times = stamps.mapNotNull { runCatching { Instant.parse(it) }.getOrNull() }
     val changed = times.maxOrNull()
@@ -232,12 +251,12 @@ internal fun thingPage(
         decisions =
             owned
                 .filter { it.entityKind == "decision" }
-                .mapNotNull(::decisionOf)
+                .mapNotNull { decisionOf(it, names) }
                 .sortedByDescending { it.date },
         questions =
             owned
                 .filter { it.entityKind == "question" }
-                .mapNotNull(::questionOf)
+                .mapNotNull { questionOf(it, names) }
                 .sortedWith(compareBy<PageQuestion> { it.answer.isNotEmpty() }.thenByDescending { it.askedAt }),
         metrics = owned.filter { it.entityKind == "metric" }.mapNotNull(::metricOf),
         working = working,

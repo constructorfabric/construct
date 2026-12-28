@@ -248,7 +248,7 @@ class ThingPageTest {
             assertEquals(
                 listOf(
                     PageWorking("c2", "Aaron Lee", "Engineer"),
-                    PageWorking("c1", "Priya Shah", "Design the onboarding"),
+                    PageWorking("c1", "Priya Shah", "Design the onboarding", since = "2025-11-23"),
                 ),
                 page.working,
             )
