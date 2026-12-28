@@ -7,6 +7,7 @@ import {
   Badge,
   Card,
   CardContent,
+  FieldDescription,
   Input,
   Item,
   ItemActions,
@@ -377,9 +378,9 @@ export function CollectionSettingsForm({
             }}
           />
           {!answered && (
-            <Text id="collection-unanswered" tone="muted" render={<p />}>
+            <FieldDescription id="collection-unanswered">
               {t('CollectionSettingsForm.Unanswered')}
-            </Text>
+            </FieldDescription>
           )}
           {resume !== null && (
             <Text id="collection-resume" tone="muted" render={<p />}>

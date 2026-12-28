@@ -252,6 +252,16 @@ test('before the answer Settings shows every source off, and its switch asks the
     const master = page.getByRole('switch', { name: 'Collect from my coding tools' });
     await expect(master).not.toBeChecked();
     await expect(page.locator('#collection-unanswered')).toBeVisible();
+    const looks = (selector: string): Promise<string[]> =>
+      page.locator(selector).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [style.fontSize, style.lineHeight, style.fontWeight, style.color];
+      });
+    expect(await looks('#collection-unanswered')).toEqual(await looks('#collection-enabled-hint'));
+    await page
+      .locator('#collection-unanswered')
+      .evaluate((line) => line.scrollIntoView({ block: 'center' }));
+    await screenshotBothThemes(page, 'collection-unanswered');
     for (const name of ['Claude Code', 'Codex', 'ChatGPT']) {
       await expect(page.getByRole('switch', { name })).not.toBeChecked();
     }
