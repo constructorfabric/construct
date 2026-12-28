@@ -23,7 +23,6 @@ export const readMethods = [
   'getDashboardSummary',
   'getDashboardSessions',
   'getDashboardSetup',
-  'getFirstReadCost',
   'getRecommendations',
   'getSuggestions',
   'getSuggestionProgress',

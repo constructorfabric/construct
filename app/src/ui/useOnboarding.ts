@@ -69,7 +69,7 @@ export function useOnboarding(
     });
     setSaving(false);
     if (result.ok) {
-      refreshSettings(client);
+      refreshSettings(client, result);
       const collecting = allow && Object.values(chosen).some(Boolean);
       setError(null);
       setStage(collecting ? 'read' : 'declined');

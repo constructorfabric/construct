@@ -306,7 +306,11 @@ export function trayView(input: TrayInput): TrayView {
             ),
           ]
         : []),
-      ...(reading && firstReadCost !== null ? [text(firstReadCostText(firstReadCost))] : []),
+      // What it counts before it has used anything is the earlier prompts, which this read does not
+      // send: their estimate, or that there are none, says nothing of what the read will cost.
+      ...(reading && firstReadCost?.kind === 'used'
+        ? [text(firstReadCostText(firstReadCost))]
+        : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]
         : []),

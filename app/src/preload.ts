@@ -81,8 +81,6 @@ import {
   SETUP_STATUS_CHANNEL,
 } from './dashboard-setup-protocol';
 import type { SetupResult } from './dashboard-setup-protocol';
-import { FIRST_READ_COST_CHANNEL } from './first-read-cost-protocol';
-import type { FirstReadCostResult } from './first-read-cost-protocol';
 import {
   MEMORY_CLIENT_CONNECT_CHANNEL,
   MEMORY_CLIENT_DISCONNECT_CHANNEL,
@@ -335,8 +333,6 @@ const api: ConstructAgentApi = {
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,
-  getFirstReadCost: () =>
-    ipcRenderer.invoke(FIRST_READ_COST_CHANNEL) as Promise<FirstReadCostResult>,
   getMemoryClient: (target) =>
     ipcRenderer.invoke(MEMORY_CLIENT_GET_CHANNEL, target) as Promise<MemoryClientResult>,
   connectMemoryClient: (target) =>

@@ -1,7 +1,7 @@
 import { reads, unavailable } from './bridge';
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import type { SettingsResult } from '../../agent-settings';
+import type { LoadedSettings, SettingsResult } from '../../agent-settings';
 import { currentClient } from './client';
 import { useShownError } from './failure';
 
@@ -25,9 +25,11 @@ export function readSettings(client: QueryClient): Promise<SettingsResult> {
     );
 }
 
-export function refreshSettings(client: QueryClient) {
+/** Reads the settings again. `saved` is what a change just answered: it is shown until then. */
+export function refreshSettings(client: QueryClient, saved?: LoadedSettings) {
   if (!currentClient(client)) return;
   void client.cancelQueries({ queryKey: settingsOptions.queryKey });
+  if (saved !== undefined) client.setQueryData(settingsOptions.queryKey, saved);
   void client.invalidateQueries({ queryKey: settingsOptions.queryKey });
   void client.invalidateQueries({ queryKey: ['dashboard', 'frame'] });
 }

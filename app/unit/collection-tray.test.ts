@@ -432,6 +432,18 @@ describe('trayView first read and today', () => {
     expect(labels(idle).some((label) => label.includes('Used so far'))).toBe(false);
   });
 
+  it.each([
+    { kind: 'nothing' },
+    { kind: 'estimate', prompts: 126, tokensIn: 3_024_000, tokensOut: 56_700, usd: 7.56 },
+  ] as const)(
+    'says nothing of the $kind of the earlier prompts while the setup reads the sessions',
+    (firstReadCost) => {
+      const view = trayView(input('on', { firstRead: read('writing_files'), firstReadCost }));
+      expect(labels(view)).toContain('(Reading your history: 33%)');
+      expect(labels(view).some((label) => /costs nothing|Estimate/.test(label))).toBe(false);
+    },
+  );
+
   it.each(['idle', 'done'] as const)('shows nothing of a first read that is %s', (state) => {
     const view = trayView(input('on', { firstRead: read(state), todayMinutes: 200 }));
     expect(labels(view).some((label) => label.includes('history'))).toBe(false);
