@@ -1,7 +1,8 @@
 //! When the agent listens for phones, and what the app may ask about them.
 //!
 //! The agent opens no port before the first pairing. It listens while a pairing is open, and
-//! from the first phone that paired on, also after a restart, until the last phone is unpaired.
+//! from the first phone that paired on, also after a restart. Removing a phone, the last one
+//! too, does not close the port: a removed phone that was away learns of it only by connecting.
 //! The app asks through the local protocol (see `ipc`): `phone-pairing-open` answers the QR
 //! payload and the short code, `phone-pairing-status` checks whether it is still usable, and
 //! `phone-pairing-close` closes it. `phone-list` answers the phones and `phone-unpair` removes
@@ -79,7 +80,7 @@ impl Service {
             sync: std::sync::Mutex::new(None),
             handle: Handle::current(),
         }));
-        if !service.0.paired.is_empty() {
+        if !service.0.paired.is_empty() || service.0.paired.has_unpaired() {
             let mut slot = service.0.endpoint.lock().await;
             if let Err(e) = service.listen(&mut slot).await {
                 eprintln!("phones: {e}");
@@ -151,8 +152,8 @@ impl Service {
         self.0.paired.list()
     }
 
-    /// Unpair the phone with this id: its open channels end at once. The port closes when it was
-    /// the last phone and no pairing is open. `false` when there is no such phone.
+    /// Unpair the phone with this id: its open channels end at once. The port stays open, so that
+    /// the phone can still be told. `false` when there is no such phone.
     ///
     /// # Errors
     /// Fails when the phones' file cannot be written; then the phone stays paired.
@@ -178,13 +179,15 @@ impl Service {
         }
     }
 
-    /// Close the port when no phone is paired and no pairing is open.
+    /// Close the port when no phone is paired or was removed, and no pairing is open.
     async fn settle(&self) {
         let mut slot = self.0.endpoint.lock().await;
         let idle = slot
             .as_ref()
             // Check pairing first: a redemption can finish and store a phone between checks.
-            .is_some_and(|e| !e.pairing_is_busy() && self.0.paired.is_empty());
+            .is_some_and(|e| {
+                !e.pairing_is_busy() && self.0.paired.is_empty() && !self.0.paired.has_unpaired()
+            });
         if idle && let Some(endpoint) = slot.take() {
             endpoint.stop().await;
         }
