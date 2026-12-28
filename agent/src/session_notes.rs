@@ -161,22 +161,8 @@ pub async fn read_in_rounds(
     let mut read_any = !done.is_empty();
     let mut report = Report::default();
     let mut carried = rules_first(workspace, limits.call, guessing.is_some(), &mut done);
-    let mut order: Vec<&Listed> = listed.iter().collect();
-    // Oldest first; a stable sort keeps the order of the files for sessions that began together.
-    order.sort_by(|a, b| connectors::compare_times(&a.first, &b.first));
     // The sessions an earlier reading finished are counted as read before the first round.
-    if !done.is_empty() {
-        let mut unread = Vec::new();
-        for session in order {
-            let mut finished = Report::default();
-            if units_of(workspace, session, limits.call, &done, &mut finished)?.is_empty() {
-                report.skipped += finished.skipped;
-            } else {
-                unread.push(session);
-            }
-        }
-        order = unread;
-    }
+    let order = to_read(workspace, listed, limits.call, &done, &mut report)?;
 
     watch.progress(listed.len() - order.len(), listed.len());
     let mut sessions = order.into_iter();
@@ -275,6 +261,34 @@ pub async fn read_in_rounds(
         tell_progress(watch, listed.len(), sessions.len(), &carried);
     }
     Ok(report)
+}
+
+/// The sessions of `listed` that have a unit left to read, oldest first; the units of the others
+/// count as skipped.
+fn to_read<'a>(
+    workspace: &Workspace,
+    listed: &'a [Listed],
+    call: usize,
+    done: &BTreeSet<String>,
+    report: &mut Report,
+) -> Result<Vec<&'a Listed>, Error> {
+    let mut order: Vec<&Listed> = listed.iter().collect();
+    // A stable sort keeps the order of the files for sessions that began together.
+    order.sort_by(|a, b| connectors::compare_times(&a.first, &b.first));
+    // With nothing read yet no file has to be opened to know that all are to be read.
+    if done.is_empty() {
+        return Ok(order);
+    }
+    let mut left = Vec::new();
+    for session in order {
+        let mut finished = Report::default();
+        if units_of(workspace, session, call, done, &mut finished)?.is_empty() {
+            report.skipped += finished.skipped;
+        } else {
+            left.push(session);
+        }
+    }
+    Ok(left)
 }
 
 /// Tells `watch` how many of the `total` sessions are read, when `left` are not begun and `carried`

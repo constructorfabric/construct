@@ -637,9 +637,9 @@ impl SetupJob {
 }
 
 impl Inner {
-    /// Why a run may not start now, or the start of one. A run that is `resumed` goes on with the
-    /// counts of the last one.
-    fn begin(&self, request: Started, resumes: u32, resumed: bool) -> Result<(), &'static str> {
+    /// Why a run may not start now, or the start of one. A run that `goes_on` from the last one
+    /// takes its counts.
+    fn begin(&self, request: Started, resumes: u32, goes_on: bool) -> Result<(), &'static str> {
         if self.interrupted.load(Ordering::SeqCst) {
             return Err("Construct is closing the memory; start the setup when it is open again");
         }
@@ -667,7 +667,7 @@ impl Inner {
             } else {
                 None
             };
-            let last = if resumed { run.clone() } else { Run::default() };
+            let last = if goes_on { run.clone() } else { Run::default() };
             *run = Run {
                 step: Step::WritingFiles,
                 sessions: last.sessions,
@@ -952,10 +952,9 @@ impl Inner {
         crate::diagnostics::Event::Setup(lock(&self.run).step.as_str()).emit();
     }
 
-    fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
-        if let Some(hook) = &self.on_step {
-            hook(Step::WritingFiles);
-        }
+    /// Writes the session files of the period and counts them for the status; `Err` is how the run
+    /// ends instead of going on.
+    fn write_sessions(&self, days: Option<NonZeroU32>) -> Result<SessionFiles<'_>, End> {
         let sources: Vec<&str> = TOOLS
             .into_iter()
             .filter(|tool| self.settings.collects(tool))
@@ -985,13 +984,26 @@ impl Inner {
         );
         let files = match written {
             Ok(Some(files)) => files,
-            Ok(None) => return End::Cancelled,
-            Err(_) => return End::Failed("the session files could not be written".into()),
+            Ok(None) => return Err(End::Cancelled),
+            Err(_) => {
+                return Err(End::Failed("the session files could not be written".into()));
+            }
         };
         {
             let mut run = lock(&self.run);
             (run.sessions, run.text_bytes) = count;
         }
+        Ok(files)
+    }
+
+    fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
+        if let Some(hook) = &self.on_step {
+            hook(Step::WritingFiles);
+        }
+        let files = match self.write_sessions(days) {
+            Ok(files) => files,
+            Err(end) => return end,
+        };
         if files.sessions() == 0 {
             return End::Failed(
                 "there is no session to read in this period: sessions nobody typed in (scripts, jobs of agents) are left out"
