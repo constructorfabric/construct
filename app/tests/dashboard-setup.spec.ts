@@ -425,6 +425,61 @@ test('a run started in the chat replaces the refusal on the page, with no Retry'
   });
 });
 
+const endedBetweenPolls: {
+  readonly name: string;
+  readonly end: (agent: Agent) => void;
+  readonly outcome: string;
+  readonly text: string;
+  readonly button: string;
+}[] = [
+  {
+    name: 'finished',
+    end: finish,
+    outcome: '#setup-done',
+    text: 'The dashboard is built.',
+    button: 'Rebuild my dashboard',
+  },
+  {
+    name: 'failed',
+    end: (agent) => {
+      agent.phase = 'failed';
+    },
+    outcome: '#setup-failed',
+    text: 'The setup failed: there is no session to read in this period.',
+    button: 'Retry',
+  },
+  {
+    name: 'was cancelled',
+    end: (agent) => {
+      agent.phase = 'cancelled';
+    },
+    outcome: '#setup-cancelled',
+    text: 'The setup was cancelled.',
+    button: 'Enable my dashboard',
+  },
+];
+
+for (const { name, end, outcome, text, button } of endedBetweenPolls) {
+  test(`a run that ${name} between two polls replaces the refusal on the page`, async ({
+    session,
+  }) => {
+    const agent = newAgent({ refuseNext: 'collection is off, so the setup does not run' });
+    await withAgent(session, agent, async (page) => {
+      await start(page).click();
+      await expect(page.locator('#setup-failed')).toContainText(
+        'collection is off, so the setup does not run',
+      );
+
+      // A run started in the chat ends before the page asks again: the page never sees it going.
+      end(agent);
+      await expect(page.locator(outcome)).toContainText(text);
+      await expect(page.getByText('collection is off, so the setup does not run')).toHaveCount(0);
+      await expect(start(page)).toHaveText(button);
+      expect(agent.lines.filter((line) => line === 'dashboard-setup-start')).toHaveLength(1);
+    });
+  });
+}
+
 test('Rebuild my dashboard starts a second run', async ({ session }) => {
   const agent = newAgent();
   finish(agent);
