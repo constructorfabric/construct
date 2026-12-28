@@ -1,0 +1,16 @@
+feedback.cfabric.org {
+	handle /deploy-hook* {
+		reverse_proxy webhook:9000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@api path /feedback/* /healthz
+	handle @api {
+		reverse_proxy app:8080
+	}
+
+	handle {
+		respond 404
+	}
+}
