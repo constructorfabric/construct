@@ -1,0 +1,97 @@
+# Production stack of feedback-server.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    # The major version feedback-server/docker-compose.yml develops and tests against.
+    image: postgres:17
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: feedback
+      POSTGRES_USER: feedback
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    # The service opens one pool per gear, up to 10 connections each.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=50
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U feedback -d feedback"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Run one instance only: the migration runner takes no lock.
+  app:
+    image: ghcr.io/constructorfabric/construct/feedback-server:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      APP__DATABASE__SERVERS__PG__DSN: postgres://feedback:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/feedback
+      FEEDBACK_ADMIN_TOKEN: ${FEEDBACK_ADMIN_TOKEN:?set it in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8080"
+    # The image has no curl; bash can open the port itself.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 200'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: ["caddy", "run", "--config", "/deploy/Caddyfile", "--adapter", "caddyfile"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # The whole directory, not single files: a single-file mount goes stale when the file is replaced.
+      - .:/deploy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+      - webhook
+
+  webhook:
+    build: ./webhook
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:?set it in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/deploy:ro
+    expose:
+      - "9000"
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

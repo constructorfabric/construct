@@ -113,3 +113,8 @@ docker compose -f feedback-server/docker-compose.yml up --build
 
 The `feedback-server image` workflow builds it on pull requests that change the crate, and a push to
 `main` publishes it to `ghcr.io/constructorfabric/construct/feedback-server` as `latest` and the commit sha.
+
+## Production
+
+The service runs at `https://feedback.cfabric.org` on its own VM. `deploy/` holds its Docker Compose files:
+copy `deploy/.env.example` to `deploy/.env`, fill it in, and never commit `.env`.
