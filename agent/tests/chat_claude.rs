@@ -361,6 +361,8 @@ fn the_tools_are_confined_by_rules() {
     // The person's own Claude Code stays around the chat: their servers are not shut out.
     assert!(!args.iter().any(|a| a == "--strict-mcp-config"));
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+    // The chat runs on the model the person has in their Claude Code.
+    assert!(!args.iter().any(|a| a == "--model"), "{args:?}");
     // The person's own settings (where their servers and plugins are), and no project or local
     // settings: a `.claude` written into the workspace would open folders outside it.
     assert_eq!(after(&args, "--setting-sources"), "user");

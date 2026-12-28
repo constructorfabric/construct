@@ -649,7 +649,7 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
 
 /// Whether an error result says the model asked for does not exist or the account may not use
 /// it: the API does not find the model (`not_found_error`), or Claude Code says so.
-fn model_unavailable(result: &Value) -> bool {
+pub(crate) fn model_unavailable(result: &Value) -> bool {
     result["api_error_type"] == "not_found_error"
         || result["result"]
             .as_str()

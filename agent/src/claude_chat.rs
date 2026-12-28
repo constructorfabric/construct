@@ -34,6 +34,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::browser_endpoint::{Live, SERVER_NAME};
 use crate::claude_code::Search;
 use crate::claude_stream::{Event, Reader, Steps, signed_out};
+use crate::model::ClaudeModelName;
 use crate::settings::{Harness, Settings};
 
 /// How long after the interrupt the turn may take to end by itself. With the kill and the wait
@@ -329,6 +330,8 @@ pub(crate) struct SessionTurn<'a> {
     /// Continue the session `id`, or start it.
     pub(crate) resume: bool,
     pub(crate) id: &'a str,
+    /// The model asked for; with none, the default of the person's account.
+    pub(crate) model: Option<ClaudeModelName>,
     /// The content blocks of the message.
     pub(crate) content: Vec<serde_json::Value>,
     /// The Browser page, when the turn has it.
@@ -514,6 +517,9 @@ impl ClaudeSession {
                 session,
             ),
         );
+        if let Some(model) = turn.model {
+            command.args(["--model", model.as_str()]);
+        }
         if crate::vault::worker_root().is_some() {
             command.arg("--no-session-persistence");
         }
@@ -550,6 +556,10 @@ impl ClaudeSession {
             };
         let attempt = match driven {
             Driven::Ended(_) | Driven::Closed if wrong_session && !stopped => Attempt::WrongSession,
+            // Claude Code says so in a text of its own, so the turn did produce something.
+            Driven::Ended(_) if turn.model.is_some() && reader.model_unavailable() && !stopped => {
+                Attempt::ModelUnavailable
+            }
             Driven::Ended(outcome) => Attempt::Ended(outcome),
             Driven::Closed => Attempt::Ended(Outcome::Failed(closed_reason(&said))),
         };
@@ -737,6 +747,8 @@ impl ClaudeChat {
             let attempt = SessionTurn {
                 resume,
                 id,
+                // The chat is the person's own Claude Code, on the model they have there.
+                model: None,
                 content: content(&turn, resume, &page, self.session.standing()),
                 browser: browser.as_ref(),
                 cancel: turn.cancel,
@@ -745,6 +757,10 @@ impl ClaudeChat {
                 Attempt::Ended(outcome) => return outcome,
                 // The session is not where it was thought to be: try the other way once.
                 Attempt::WrongSession => resume = !resume,
+                // It asked for none.
+                Attempt::ModelUnavailable => {
+                    return Outcome::Failed("Claude Code could not answer".into());
+                }
             }
         }
         Outcome::Failed("Claude Code could not open the conversation".into())
@@ -801,6 +817,8 @@ pub(crate) fn claude_command(
 pub(crate) enum Attempt {
     Ended(Outcome),
     WrongSession,
+    /// The account cannot use the model the turn asked for.
+    ModelUnavailable,
 }
 
 enum Driven {
