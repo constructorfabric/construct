@@ -1036,6 +1036,23 @@ async fn every_flow_adds_its_cost_and_the_calls_a_person_waits_on_go_on_over_the
     assert!((spent(&rig) - 2.4).abs() < 1e-9);
 }
 
+#[tokio::test]
+async fn the_calls_of_the_setup_are_counted_apart() {
+    let rig = Rig::new(&costing("notes", 0.6), SECOND);
+    for flow in [Flow::SessionNotes, Flow::Planner, Flow::SessionNotes] {
+        let response = rig
+            .gateway_for(flow)
+            .proxy_request(SecurityContext::anonymous(), request(&plain()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{flow:?}");
+    }
+    let used = rig.state.spend().setup();
+    assert_eq!((used.calls, used.prompt, used.answer), (2, 2, 2));
+    assert!((used.usd - 1.2).abs() < 1e-9);
+    assert_eq!(rig.state.spend().planner().calls, 1);
+}
+
 /// The person's "now" for the suggester: only a turn of the same day is read.
 const THE_PERSONS_NOW: &str = "2026-12-06T23:00:00+02:00";
 

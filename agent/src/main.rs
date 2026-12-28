@@ -990,7 +990,9 @@ fn with_setup_job(
     let job =
         SetupJob::open(settings.clone(), chat.clone(), workspace, dir).with_feed(activity.clone());
     // The first read of the session files may still go on when the person starts the setup.
-    let job = job.with_scan(scan.clone());
+    let job = job
+        .with_scan(scan.clone())
+        .with_model_state(model_state.clone());
     let job = match manage {
         Some(manage) => job.with_facts(manage.clone()),
         None => job,

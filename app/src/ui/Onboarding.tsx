@@ -34,7 +34,6 @@ import {
 } from '@gears-frontx/ui-kit';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Clock } from 'lucide-react';
-import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { LoadedSettings } from '../agent-settings';
 import type { AgentStatus } from '../agent-status';
@@ -45,8 +44,10 @@ import { connectorName } from './connector-name';
 import { OutcomeMessage } from './ModelSettingsForm';
 import { settingsOptions } from './queries/settings';
 import type { OnboardingState } from './useOnboarding';
+import { SetupEstimateText, SetupUsedText } from './SetupCost';
 import { SetupLeft } from './SetupLeft';
 import { useDashboardSetup } from './useDashboardSetup';
+import { canStart, useSetupEstimate } from './useSetupEstimate';
 import { ScreenGrants } from './ScreenGrants';
 
 /**
@@ -405,9 +406,9 @@ function Connect({
 }
 
 /**
- * The first read. The person has agreed by now, so it starts by itself; the agent waits in it until
- * the sessions of the chosen tools are loaded. The card shows how far it is, and the end says it is
- * ready and offers the pages it filled.
+ * The first read. It says what it takes and who pays, counted from the sessions of the chosen tools
+ * once they are loaded, and starts when the person presses Start. The card then shows how far it is
+ * and what it has used, and the end says it is ready and offers the pages it filled.
  */
 function Read({
   onOpenMemory,
@@ -418,15 +419,11 @@ function Read({
 }): ReactNode {
   const { view, start } = useDashboardSetup();
   const state = view.kind === 'ready' ? view.status.state : null;
-  const started = useRef(false);
-  useEffect(() => {
-    if (!started.current && view.kind === 'ready' && view.status.state === 'idle') {
-      started.current = true;
-      start();
-    }
-  }, [view, start]);
+  const estimate = useSetupEstimate(state);
   const running = state !== null && isRunning(state);
   const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
+  // Nothing is read by a model before the person knows what it takes and starts it.
+  const asks = state === 'idle' || state === 'failed' || state === 'cancelled';
   const sessions = view.kind === 'ready' ? view.status.sessions : 0;
   const progress = view.kind === 'ready' ? view.status.progress : undefined;
   const loading = view.kind === 'ready' && view.status.loading === true;
@@ -448,6 +445,13 @@ function Read({
           {t('DashboardSetup.Failed', { reason: view.status.error ?? '' })}{' '}
           {t('DashboardSetup.FailedHelp')}
         </Alert>
+      ) : null}
+      {asks ? (
+        <Card size="sm">
+          <CardContent>
+            <SetupEstimateText id="onboarding-estimate" estimate={estimate} />
+          </CardContent>
+        </Card>
       ) : null}
       {shown ? (
         <Card size="sm" id="onboarding-read-card">
@@ -484,6 +488,9 @@ function Read({
                 className={styles.setupText}
               />
             ) : null}
+            {view.kind === 'ready' ? (
+              <SetupUsedText id="onboarding-used" status={view.status} />
+            ) : null}
           </CardContent>
         </Card>
       ) : null}
@@ -514,13 +521,14 @@ function Read({
           <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
             {t('Onboarding.Read.Skip')}
           </Button>
-          {state === 'failed' || state === 'cancelled' ? (
+          {asks && view.kind === 'ready' ? (
             <Button
               id="onboarding-start-read"
-              disabled={view.kind !== 'ready' || running || view.pending === 'start'}
+              disabled={!canStart(estimate) || view.pending === 'start'}
+              aria-describedby="onboarding-estimate"
               onClick={start}
             >
-              {t('DashboardSetup.Retry')}
+              {state === 'idle' ? t('Onboarding.Read.Start') : t('DashboardSetup.Retry')}
             </Button>
           ) : null}
         </div>

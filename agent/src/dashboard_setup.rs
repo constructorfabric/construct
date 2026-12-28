@@ -4,6 +4,11 @@
 //! `dashboard-setup-status` and `dashboard-setup-cancel`; the job runs on a thread of the agent,
 //! and its state is there when the window opens again.
 //!
+//! `dashboard-setup-estimate` says, before a run, what it would take: how many sessions it would
+//! read, how long, what it would cost and who pays (see [`cost`]). It is worked out on this machine
+//! from the sessions as they are stored: it asks no model and writes nothing. The status says what
+//! a run has used, while it goes and once it has ended.
+//!
 //! One run at a time. The steps of a run are `writing_files` (the session files of the period; it
 //! waits first, and the status says `loading`, while the sessions are still being collected),
 //! `reading_and_building` (the session reads them and writes the findings, the report and the
@@ -46,6 +51,7 @@
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
 
+mod cost;
 mod facts;
 mod merge;
 mod outbox;
@@ -55,7 +61,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,7 +70,8 @@ use time::OffsetDateTime;
 use crate::activity::Feed;
 use crate::activity::label::Ask;
 use crate::chat::setup::{CONVERSATION, Outcome, SetupFiles};
-use crate::chat::{Chat, Counter, ToolCount};
+use crate::chat::{Chat, Counter, ToolCount, Usage};
+use crate::claude_code::{Billing, Health};
 use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
 use crate::dashboard_document::MAX_BYTES;
 use crate::erase::OwnStore;
@@ -72,15 +79,17 @@ use crate::follow::Stats;
 use crate::host::write_private;
 use crate::ipc::error_response;
 use crate::manage::Manager;
-use crate::model::Target;
+use crate::model::{Flow, ModelState, Target};
 use crate::pattern_calls;
 use crate::profile_build;
 use crate::records::FileSink;
 use crate::session_files::{self, SessionFiles};
 use crate::session_notes;
 use crate::settings::{Harness, Settings, TOOLS};
+use crate::spend::Used;
 use crate::sync::lock;
 use crate::workspace::{Error as WorkspaceError, Workspace};
+use cost::{Payer, Runner, Spent};
 use outbox::Outbox;
 
 /// The file of the last run's state, in the data directory.
@@ -104,6 +113,10 @@ const HOST_WAIT: Duration = Duration::from_secs(180);
 /// a run that brings the agent down would start over for ever. A run that a lock of the memory
 /// stopped is not one: it starts again however often that happens.
 const MAX_RESUMES: u32 = 3;
+/// How long a counted estimate is told again before the sessions are counted anew.
+const ESTIMATE_KEPT: Duration = Duration::from_secs(60);
+/// How many bytes sent to a model are about one token, for a model that does not say.
+const BYTES_PER_TOKEN: u64 = 4;
 /// How often the collection switch is looked at while the session runs.
 const WATCH_EVERY: Duration = Duration::from_millis(200);
 
@@ -172,6 +185,8 @@ struct Run {
     interrupted: bool,
     /// The profile of the person was wiped for a run, and no run has built it again since.
     wiped: bool,
+    /// What the run has used up to its last change of state, over all its pauses.
+    spent: Spent,
     /// How many sessions of the read are read, of how many; not kept when it changes.
     #[serde(skip)]
     progress: Option<(u64, u64)>,
@@ -195,7 +210,7 @@ struct ReadRun {
     patterns_written: u64,
 }
 
-/// The arguments of `dashboard-setup-start`.
+/// The arguments of `dashboard-setup-start` and `dashboard-setup-estimate`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct StartRequest {
@@ -204,6 +219,64 @@ struct StartRequest {
     /// Read every session of the period again, after the profile is wiped, though an earlier read
     /// left its state. Without it a read takes the sessions that are new.
     full: bool,
+}
+
+impl StartRequest {
+    /// The run `argument` asks for: empty, or a JSON object; or why it cannot be one.
+    fn parse(argument: &str) -> Result<Started, &'static str> {
+        let request: Self = if argument.trim().is_empty() {
+            Self::default()
+        } else {
+            serde_json::from_str(argument)
+                .map_err(|_| "the arguments of the dashboard setup are not valid")?
+        };
+        if request.days == Some(0) {
+            return Err("days must be positive");
+        }
+        Ok(Started {
+            days: request.days,
+            full: request.full,
+        })
+    }
+}
+
+/// The count of what the run that goes uses, from its start or from the end of its last pause.
+struct Counting {
+    since: Instant,
+    /// What it had used before.
+    before: Spent,
+    /// What the calls of the setup had used when it began (see [`crate::spend::Spend::setup`]).
+    calls: Used,
+    /// What the turns of the session on Claude Code used.
+    session: Used,
+    /// The bytes counted when the session began on the person's own model, which does not say how
+    /// many tokens it took.
+    own_from: Option<Usage>,
+}
+
+/// The estimate that was asked for last.
+#[derive(Default)]
+struct Estimate {
+    /// What it is of: the run, and the tools whose sessions it reads.
+    of: Option<(Started, Vec<&'static str>)>,
+    /// Goes up when what was counted no longer holds, so that a count that still goes is dropped.
+    turn: u64,
+    counting: bool,
+    /// Only the count is kept: who pays, and on which model, may change at any moment.
+    counted: Option<(Instant, Counted)>,
+}
+
+/// What a run started now would read.
+#[derive(Clone, Copy)]
+enum Counted {
+    Failed,
+    /// No session is kept of the period.
+    Empty,
+    Sessions {
+        sessions: usize,
+        text_bytes: u64,
+        ahead: session_notes::Ahead,
+    },
 }
 
 /// What a run changes in the workspace, as it was before the run.
@@ -325,6 +398,11 @@ impl Before {
     }
 }
 
+/// What the last read left, from the text of its file; `None` when it is not one.
+fn last_read(state: &str) -> Option<pattern_calls::State> {
+    serde_json::from_str(state).ok()
+}
+
 /// How a run ended.
 enum End {
     Done,
@@ -367,8 +445,13 @@ struct Inner {
     /// How far the reader of the session files is with each tool.
     scan: Option<Stats>,
     /// The run the agent did not live to end, to start again by [`SetupJob::resume`], with how many
-    /// times it has started again.
-    resume: Mutex<Option<(Started, u32)>>,
+    /// times it has started again and what it had used.
+    resume: Mutex<Option<(Started, u32, Spent)>>,
+    /// How Claude Code is signed in, and what the calls used. Without it the status says only what
+    /// the session used.
+    models: Option<ModelState>,
+    counting: Mutex<Option<Counting>>,
+    estimate: Mutex<Estimate>,
 }
 
 /// The setup job. Cheap to clone.
@@ -414,6 +497,9 @@ impl SetupJob {
                 rules: None,
                 scan: None,
                 resume: Mutex::new(None),
+                models: None,
+                counting: Mutex::new(None),
+                estimate: Mutex::new(Estimate::default()),
             }),
         };
         // Files kept aside are put back whatever the state says: a run that ended could not put
@@ -430,10 +516,11 @@ impl SetupJob {
             run.step = Step::Failed;
             run.error = Some("the agent stopped while the setup was running".into());
             if let Some(request) = run.request {
+                let spent = run.spent.clone();
                 if run.interrupted {
-                    *lock(&job.inner.resume) = Some((request, run.resumes));
+                    *lock(&job.inner.resume) = Some((request, run.resumes, spent));
                 } else if run.resumes < MAX_RESUMES {
-                    *lock(&job.inner.resume) = Some((request, run.resumes + 1));
+                    *lock(&job.inner.resume) = Some((request, run.resumes + 1, spent));
                 }
             }
             run.interrupted = false;
@@ -450,17 +537,17 @@ impl SetupJob {
     /// [`MAX_RESUMES`] times when the old worker died under it; after that, or when the start is
     /// refused (collection is off), the run stays `failed` and the person starts it again. Answers
     /// whether a run started.
+    #[must_use]
     pub fn resume(&self) -> bool {
-        let Some((request, resumes)) = lock(&self.inner.resume).take() else {
+        let Some((request, resumes, spent)) = lock(&self.inner.resume).take() else {
             return false;
         };
-        if let Err(reason) = self.inner.begin(request, resumes) {
+        if let Err(reason) = self.inner.begin(request, resumes, spent) {
             eprintln!("setup: the run was not started again: {reason}");
             return false;
         }
         let inner = Arc::clone(&self.inner);
-        let days = request.days.and_then(NonZeroU32::new);
-        std::thread::spawn(move || inner.execute(days, request.full));
+        std::thread::spawn(move || inner.execute(request));
         true
     }
 
@@ -519,6 +606,16 @@ impl SetupJob {
         self
     }
 
+    /// Say what a run uses and who pays for it, by what this state knows of the calls and of the
+    /// person's Claude Code.
+    #[must_use]
+    pub fn with_model_state(mut self, models: ModelState) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.models = Some(models);
+        }
+        self
+    }
+
     /// Tell this feed to read the findings when a run is done.
     #[must_use]
     pub fn with_feed(mut self, feed: Feed) -> Self {
@@ -562,30 +659,29 @@ impl SetupJob {
     /// period to read. The answer is the status once the run has started, or an error.
     #[must_use]
     pub fn start(&self, argument: &str) -> String {
-        let request = if argument.trim().is_empty() {
-            Ok(StartRequest::default())
-        } else {
-            serde_json::from_str::<StartRequest>(argument)
+        let started = match StartRequest::parse(argument) {
+            Ok(started) => started,
+            Err(message) => return error_response(message),
         };
-        let Ok(request) = request else {
-            return error_response("the arguments of dashboard-setup-start are not valid");
-        };
-        let days = match request.days.map(NonZeroU32::new) {
-            Some(None) => return error_response("days must be positive"),
-            Some(days) => days,
-            None => None,
-        };
-        let started = Started {
-            days: days.map(NonZeroU32::get),
-            full: request.full,
-        };
-        match self.inner.begin(started, 0) {
+        match self.inner.begin(started, 0, Spent::default()) {
             Ok(()) => {
                 let inner = Arc::clone(&self.inner);
-                let full = request.full;
-                std::thread::spawn(move || inner.execute(days, full));
+                std::thread::spawn(move || inner.execute(started));
                 self.status_line()
             }
+            Err(message) => error_response(message),
+        }
+    }
+
+    /// The `dashboard-setup-estimate` command, with the arguments of [`Self::start`]: what a run
+    /// started now would take. `state` is `loading` while the sessions are still being collected,
+    /// `counting` until they are counted (ask again), `empty` with no session in the period,
+    /// `failed` when they could not be counted, and `ready` with the counts, the ranges and who
+    /// pays.
+    #[must_use]
+    pub fn estimate(&self, argument: &str) -> String {
+        match StartRequest::parse(argument) {
+            Ok(request) => Inner::estimate(&self.inner, request).to_string(),
             Err(message) => error_response(message),
         }
     }
@@ -619,7 +715,8 @@ impl SetupJob {
 
 impl Inner {
     /// Why a run may not start now, or the start of one.
-    fn begin(&self, request: Started, resumes: u32) -> Result<(), &'static str> {
+    /// `spent` is what the run had used before a pause.
+    fn begin(&self, request: Started, resumes: u32, spent: Spent) -> Result<(), &'static str> {
         if self.interrupted.load(Ordering::SeqCst) {
             return Err("Construct is closing the memory; start the setup when it is open again");
         }
@@ -654,14 +751,23 @@ impl Inner {
                 request: Some(request),
                 resumes,
                 wiped: run.wiped,
+                spent: spent.clone(),
                 ..Run::default()
             };
+            *lock(&self.counting) = Some(Counting {
+                since: Instant::now(),
+                before: spent,
+                calls: self.setup_calls(),
+                session: Used::default(),
+                own_from: None,
+            });
             self.cancel.store(false, Ordering::SeqCst);
             self.workspace.forget_left();
             *lock(&self.meter) = Counter::default();
             self.active.store(true, Ordering::SeqCst);
             run.clone()
         };
+        self.forget_estimate();
         self.save(&started);
         Ok(())
     }
@@ -681,6 +787,11 @@ impl Inner {
             "sent": sent,
             "received": received,
         });
+        if run.step != Step::Idle {
+            // What an ended run used is in its state; the count may be of a run that began since.
+            let now = run.step.running().then(|| self.spent_now()).flatten();
+            reply["used"] = now.unwrap_or(run.spent).to_json();
+        }
         if let Some(error) = &run.error {
             reply["error"] = error.clone().into();
         }
@@ -742,9 +853,189 @@ impl Inner {
         let run = {
             let mut run = lock(&self.run);
             change(&mut run);
+            if let Some(spent) = self.spent_now() {
+                run.spent = spent;
+            }
+            // The count stops with the run, under the lock a next one starts under: later it would
+            // still go in the answers of this one, or stop the count of the next.
+            if !run.step.running() || run.interrupted {
+                *lock(&self.counting) = None;
+            }
             run.clone()
         };
         self.save(&run);
+    }
+
+    /// What the calls that read the sessions have used since the agent started.
+    fn setup_calls(&self) -> Used {
+        self.models
+            .as_ref()
+            .map(|models| models.spend().setup())
+            .unwrap_or_default()
+    }
+
+    /// What the run that goes has used so far, its pauses left out; `None` when none goes.
+    fn spent_now(&self) -> Option<Spent> {
+        let counting = lock(&self.counting);
+        let counting = counting.as_ref()?;
+        let mut used = counting
+            .before
+            .used
+            .plus(self.setup_calls().since(counting.calls))
+            .plus(counting.session);
+        if let Some(from) = counting.own_from {
+            let now = lock(&self.meter).total();
+            used = used.plus(Used {
+                calls: 1,
+                prompt: now.sent.saturating_sub(from.sent) / BYTES_PER_TOKEN,
+                answer: now.received.saturating_sub(from.received) / BYTES_PER_TOKEN,
+                usd: 0.0,
+                unpriced: 1,
+            });
+        }
+        Some(Spent {
+            used,
+            seconds: counting.before.seconds + counting.since.elapsed().as_secs(),
+            payer: counting.before.payer.clone(),
+        })
+    }
+
+    /// Who pays for the calls. It may start `claude`, so never under a lock.
+    fn payer(&self) -> Payer {
+        if self.settings.harness() != Harness::ClaudeCode {
+            return Payer::Model;
+        }
+        match self
+            .models
+            .as_ref()
+            .map(|models| models.claude_code().get())
+        {
+            Some(Health::Works { with, billing, .. }) => match billing {
+                Billing::Plan => Payer::Plan(with),
+                Billing::PerCall => Payer::Key,
+                Billing::Unknown => Payer::Account,
+            },
+            _ => Payer::Account,
+        }
+    }
+
+    /// The tools whose sessions a run reads.
+    fn sources(&self) -> Vec<&'static str> {
+        TOOLS
+            .into_iter()
+            .filter(|tool| self.settings.collects(tool))
+            .collect()
+    }
+
+    /// What was counted no longer holds.
+    fn forget_estimate(&self) {
+        let mut estimate = lock(&self.estimate);
+        *estimate = Estimate {
+            turn: estimate.turn + 1,
+            ..Estimate::default()
+        };
+    }
+
+    /// See [`SetupJob::estimate`]. The count goes on a thread of its own: it reads every session of
+    /// the period.
+    fn estimate(this: &Arc<Self>, request: Started) -> Value {
+        if this.loading() {
+            return json!({ "state": "loading" });
+        }
+        let of = (request, this.sources());
+        let mut estimate = lock(&this.estimate);
+        if estimate.of.as_ref() != Some(&of) {
+            *estimate = Estimate {
+                of: Some(of.clone()),
+                turn: estimate.turn + 1,
+                ..Estimate::default()
+            };
+        }
+        let kept = estimate
+            .counted
+            .is_some_and(|(at, _)| at.elapsed() < ESTIMATE_KEPT);
+        if !kept && !estimate.counting {
+            estimate.counting = true;
+            let turn = estimate.turn;
+            let inner = Arc::clone(this);
+            std::thread::spawn(move || {
+                // A count that panics is one that failed, not one that goes for ever.
+                let counted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    inner.count(of.0, &of.1)
+                }))
+                .unwrap_or(Counted::Failed);
+                let mut estimate = lock(&inner.estimate);
+                if estimate.turn == turn {
+                    estimate.counting = false;
+                    estimate.counted = Some((Instant::now(), counted));
+                }
+            });
+        }
+        let counted = estimate.counted;
+        drop(estimate);
+        match counted {
+            None => json!({ "state": "counting" }),
+            Some((_, Counted::Failed)) => json!({ "state": "failed" }),
+            Some((_, Counted::Empty)) => json!({ "state": "empty" }),
+            Some((
+                _,
+                Counted::Sessions {
+                    sessions,
+                    text_bytes,
+                    ahead,
+                },
+            )) => {
+                let mut reply = cost::estimate(ahead, this.runner());
+                reply["state"] = "ready".into();
+                reply["sessions"] = sessions.into();
+                reply["text_bytes"] = text_bytes.into();
+                this.payer().tell(&mut reply);
+                reply
+            }
+        }
+    }
+
+    /// What the calls of a run started now would go to.
+    fn runner(&self) -> Runner {
+        if self.settings.harness() == Harness::ClaudeCode {
+            Runner::Claude(self.settings.claude_model(Flow::SessionNotes))
+        } else {
+            Runner::Own
+        }
+    }
+
+    /// What a run started now would read.
+    fn count(&self, request: Started, sources: &[&str]) -> Counted {
+        let sink = FileSink::new(&self.data_dir);
+        let days = request.days.and_then(NonZeroU32::new);
+        let Ok(mut sessions) =
+            session_files::measure(&sink, sources, days, OffsetDateTime::now_utc())
+        else {
+            return Counted::Failed;
+        };
+        if sessions.is_empty() {
+            return Counted::Empty;
+        }
+        let kept = self
+            .workspace
+            .read_whole(pattern_calls::FILE, pattern_calls::MAX_FILE)
+            .ok();
+        if let Some(state) = kept.as_deref().and_then(last_read)
+            && !request.full
+        {
+            sessions.retain(|session| !state.read.contains(&session_notes::session_key(session)));
+        }
+        // Without a reader of the sessions a run only builds the dashboard.
+        let ahead = if self.notes.is_some() {
+            session_notes::ahead(&self.workspace, &sessions, session_notes::Limits::default())
+        } else {
+            session_notes::Ahead::default()
+        };
+        Counted::Sessions {
+            sessions: sessions.len(),
+            text_bytes: sessions.iter().map(|session| session.bytes as u64).sum(),
+            ahead,
+        }
     }
 
     /// Whether the person ended the run: it was cancelled, or collection was switched off.
@@ -809,10 +1100,16 @@ impl Inner {
     }
 
     /// The whole run, on its own thread.
-    fn execute(&self, days: Option<NonZeroU32>, full: bool) {
+    fn execute(&self, request: Started) {
         // Cleared however the run ends, a panic included, or an erase would wait for it for good.
         let _idle = Idle(&self.active);
-        self.run_all(days, full);
+        let payer = self.payer();
+        if let Some(counting) = lock(&self.counting).as_mut() {
+            counting.before.payer = Some(payer);
+        }
+        self.run_all(request.days.and_then(NonZeroU32::new), request.full);
+        // What is left to read has changed.
+        self.forget_estimate();
     }
 
     fn run_all(&self, days: Option<NonZeroU32>, full: bool) {
@@ -837,11 +1134,7 @@ impl Inner {
         };
         // With no state of an earlier read there is nothing to take the new sessions from: the
         // read is a full one.
-        let full = full
-            || before
-                .patterns
-                .as_deref()
-                .is_none_or(|state| serde_json::from_str::<pattern_calls::State>(state).is_err());
+        let full = full || before.patterns.as_deref().and_then(last_read).is_none();
         if full {
             before.patterns = None;
         }
@@ -919,18 +1212,23 @@ impl Inner {
                 }
             }
         });
-        // The line says how it ended and nothing else.
-        crate::diagnostics::Event::Setup(lock(&self.run).step.as_str()).emit();
+        let run = lock(&self.run).clone();
+        // The line says how it ended and counts, from which the estimate can be drawn closer.
+        crate::diagnostics::Event::SetupEnded {
+            step: run.step.as_str(),
+            sessions: run.sessions,
+            text_bytes: run.text_bytes,
+            seconds: run.spent.seconds,
+            used: run.spent.used,
+        }
+        .emit();
     }
 
     fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
         if let Some(hook) = &self.on_step {
             hook(Step::WritingFiles);
         }
-        let sources: Vec<&str> = TOOLS
-            .into_iter()
-            .filter(|tool| self.settings.collects(tool))
-            .collect();
+        let sources = self.sources();
         let sink = FileSink::new(&self.data_dir);
         let written = SessionFiles::write(
             &self.workspace,
@@ -1128,6 +1426,11 @@ impl Inner {
     /// would send text with collection off is stopped.
     fn session(&self, again: bool) -> Result<Outcome, String> {
         let meter = lock(&self.meter).clone();
+        if self.settings.harness() != Harness::ClaudeCode
+            && let Some(counting) = lock(&self.counting).as_mut()
+        {
+            counting.own_from = Some(meter.total());
+        }
         let over = AtomicBool::new(false);
         // The watcher ends however the session does, a panic included.
         std::thread::scope(|scope| {
@@ -1175,6 +1478,12 @@ impl SetupFiles for Inner {
 
     fn wrote(&self, path: &str) {
         self.workspace.note_left(path);
+    }
+
+    fn used(&self, used: Used) {
+        if let Some(counting) = lock(&self.counting).as_mut() {
+            counting.session = counting.session.plus(used);
+        }
     }
 }
 
@@ -1349,7 +1658,7 @@ impl Inner {
         let held = before
             .patterns
             .as_deref()
-            .and_then(|state| serde_json::from_str::<pattern_calls::State>(state).ok())
+            .and_then(last_read)
             .unwrap_or_default();
         let (patterns, corrections) =
             facts::pattern_facts(&held, &pattern_calls::load(&self.workspace), &kinds);
@@ -1484,6 +1793,7 @@ impl OwnStore for SetupJob {
                 "files an earlier run kept aside could not be put back, so they are kept".into(),
             );
         }
+        inner.forget_estimate();
         // What a read left says the sessions were read into a profile that an erase empties.
         if inner.workspace.remove_all(pattern_calls::FILE).is_err() {
             return Err("the state of the read could not be removed".into());

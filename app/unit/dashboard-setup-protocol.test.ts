@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isRunning,
+  parseEstimateReply,
   parseSetupReply,
   setupPercent,
   setupStartLine,
@@ -92,5 +93,62 @@ describe('a setup reply', () => {
 
   it('asks for the 30 days and nothing else', () => {
     expect(setupStartLine).toBe('dashboard-setup-start {"days":30}');
+  });
+
+  it('gives what the run used and who pays for it', () => {
+    const used = '"calls":118,"in":3000000,"out":120000,"seconds":2460';
+    const plan = parseSetupReply(
+      `{"state":"done",${counts},"used":{${used},"usd":48.1,"pays":"plan","plan":"Team"}}`,
+    );
+    expect(plan.ok && plan.status.used).toEqual({
+      calls: 118,
+      tokens: 3_120_000,
+      usd: 48.1,
+      seconds: 2460,
+      payer: { kind: 'plan', name: 'Team' },
+    });
+    // A model with no price, and an agent that does not know yet who pays.
+    const own = parseSetupReply(`{"state":"done",${counts},"used":{${used},"usd":null}}`);
+    expect(own.ok && own.status.used).toMatchObject({ usd: null, payer: { kind: 'account' } });
+    for (const broken of ['7', '{"calls":1}', '{"calls":-1,"in":0,"out":0,"seconds":0}']) {
+      const result = parseSetupReply(`{"state":"done",${counts},"used":${broken}}`);
+      expect(result.ok && 'used' in result.status).toBe(false);
+    }
+  });
+});
+
+describe('an estimate reply', () => {
+  const ready =
+    '"state":"ready","sessions":59,"text_bytes":6000000,"calls":120,"minutes":{"low":22,"high":55},"tokens":{"low":2766666,"high":10200000}';
+
+  it('gives the ranges and who pays', () => {
+    expect(
+      parseEstimateReply(`{${ready},"usd":{"low":25,"high":74},"pays":"plan","plan":"Team"}`),
+    ).toEqual({
+      state: 'ready',
+      sessions: 59,
+      minutes: { low: 22, high: 55 },
+      tokens: { low: 2_766_666, high: 10_200_000 },
+      usd: { low: 25, high: 74 },
+      payer: { kind: 'plan', name: 'Team' },
+    });
+    expect(parseEstimateReply(`{${ready},"usd":null,"pays":"model"}`)).toMatchObject({
+      usd: null,
+      payer: { kind: 'model' },
+    });
+  });
+
+  it('gives the states before one, and takes what it cannot read as no estimate', () => {
+    for (const state of ['loading', 'counting', 'empty', 'failed'] as const) {
+      expect(parseEstimateReply(`{"state":"${state}"}`)).toEqual({ state });
+    }
+    for (const line of [
+      '{"error":"unknown command"}',
+      '{"state":"ready"}',
+      `{${ready.replace('"high":55', '"high":5')},"pays":"plan"}`,
+      'not json',
+    ]) {
+      expect(parseEstimateReply(line)).toEqual({ state: 'failed' });
+    }
   });
 });

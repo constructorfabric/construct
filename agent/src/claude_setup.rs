@@ -94,6 +94,8 @@ impl ClaudeSetup {
         let id = uuid::Uuid::new_v4().to_string();
         let mut content = vec![text(instruction), text(start)];
         let mut resume = false;
+        // What the session has cost so far, in dollars.
+        let mut cost = 0.0;
         for fix in 0..=FIXES {
             meter.sent(content.iter().map(text_len).sum());
             let turn = SessionTurn {
@@ -128,7 +130,19 @@ impl ClaudeSetup {
                 }
                 true
             };
-            let attempt = self.session.attempt(&ready, &turn, &mut count).await;
+            let (attempt, used) = self
+                .session
+                .attempt_counted(&ready, &turn, &mut count)
+                .await;
+            if let Some(mut used) = used {
+                // The result of a resumed session holds the cost of the turns before it, unless
+                // this Claude Code is an older one.
+                if resume && used.usd >= cost {
+                    used.usd -= cost;
+                }
+                cost += used.usd;
+                files.used(used);
+            }
             // The process of the turn is gone: the files are as it left them.
             for path in &written {
                 if let Some(inside) = ready.inside(path) {

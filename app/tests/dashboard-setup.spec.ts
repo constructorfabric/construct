@@ -45,6 +45,10 @@ interface Agent {
   refuseNext: string | null;
   /** The sessions with activity the period holds. */
   periodSessions: number;
+  /** What a setup takes; with none the agent does not know the question, as an older one. */
+  estimate?: Readonly<Record<string, unknown>>;
+  /** What the run has used. */
+  used?: Readonly<Record<string, unknown>>;
   readonly lines: string[];
 }
 
@@ -85,6 +89,7 @@ function statusReply(agent: Agent, error?: string): string {
     sent: agent.sent,
     received: agent.received,
     ...(agent.loading ? { loading: true } : {}),
+    ...(agent.used === undefined ? {} : { used: agent.used }),
     ...(agent.phase === 'failed' ? { error } : {}),
     ...(agent.phase === 'done' ? { report: agent.report } : {}),
   });
@@ -134,6 +139,9 @@ function reply(agent: Agent, line: string): string {
     agent.sent = 0;
     agent.received = 0;
     return statusReply(agent);
+  }
+  if (line === 'dashboard-setup-estimate {"days":30}' && agent.estimate !== undefined) {
+    return JSON.stringify(agent.estimate);
   }
   if (line === 'dashboard-setup-status') {
     return statusReply(agent, 'there is no session to read in this period');
@@ -247,6 +255,69 @@ test('a press shows the steps and the sizes, then the report and a link to the d
     // The link goes to the Dashboard page.
     await page.locator('#setup-open-dashboard').click();
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  });
+});
+
+test('the section says what a setup takes before the press, and what it used during and after it', async ({
+  session,
+}) => {
+  const agent = newAgent({ estimate: { state: 'counting' } });
+  const estimate = (page: Page) => page.locator('#setup-estimate');
+  const used = (page: Page) => page.locator('#setup-used');
+  await withAgent(session, agent, async (page) => {
+    await expect(estimate(page)).toContainText('Working out how long the setup takes');
+    await expect(start(page)).toBeDisabled();
+
+    agent.estimate = {
+      state: 'ready',
+      sessions: 59,
+      minutes: { low: 22, high: 55 },
+      tokens: { low: 2_766_666, high: 10_200_000 },
+      usd: { low: 25, high: 74 },
+      pays: 'key',
+    };
+    await expect(estimate(page)).toContainText('I will read 59 sessions from the last 30 days.');
+    await expect(estimate(page)).toContainText('about 20 to 55 minutes');
+    await expect(estimate(page)).toContainText('about $25 to $74');
+    // Who pays may change while the page is open, and the page must not go on saying the old one.
+    const byKey = agent.estimate;
+    agent.estimate = { ...byKey, pays: 'plan', plan: 'Team' };
+    await expect(estimate(page)).toContainText('the limits of your Claude Team plan', {
+      timeout: 10_000,
+    });
+    await expect(estimate(page)).not.toContainText('$');
+    agent.estimate = byKey;
+    await expect(estimate(page)).toContainText('about $25 to $74', { timeout: 10_000 });
+    // One count of what there is to read, not two that are counted in two ways.
+    await expect(page.locator('#setup-hint')).toHaveCount(0);
+    await expect(used(page)).toHaveCount(0);
+    await shoot(page, 'setup-estimate');
+
+    const paid = { calls: 40, in: 1_000_000, out: 80_000, usd: 16.2, seconds: 725, pays: 'key' };
+    agent.used = paid;
+    await start(page).click();
+    await expect(steps(page)).toBeVisible();
+    await expect(estimate(page)).toHaveCount(0);
+    await expect(used(page)).toHaveText(
+      'So far: 12 minutes and about $16.20, paid through your API key or provider.',
+    );
+    await shoot(page, 'setup-used-so-far');
+
+    finish(agent);
+    agent.used = { ...paid, calls: 118, usd: 48.1, seconds: 2460 };
+    agent.estimate = {
+      ...agent.estimate,
+      sessions: 0,
+      minutes: { low: 2, high: 10 },
+      usd: { low: 1, high: 8 },
+    };
+    await expect(used(page)).toHaveText(
+      'Used: 41 minutes and about $48.10, paid through your API key or provider.',
+    );
+    // The next one is of what is new since.
+    await expect(estimate(page)).toContainText('There is no new session to read');
+    await expect(start(page)).toHaveText('Rebuild my dashboard');
+    await shoot(page, 'setup-used-in-all');
   });
 });
 

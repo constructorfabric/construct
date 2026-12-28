@@ -605,9 +605,7 @@ impl ServiceGatewayClientV1 for ModelGateway {
                     } else if status.is_success() {
                         self.state.accept();
                         log_tokens(&answer);
-                        if self.flow == Flow::Planner {
-                            self.state.spend().add_planner(api_usage(&answer));
-                        }
+                        self.state.spend().add_used(self.flow, api_usage(&answer));
                     } else {
                         Event::ApiStatus(status, None).emit();
                     }
@@ -648,7 +646,7 @@ pub(crate) fn log_tokens(answer: &[u8]) {
     }
 }
 
-/// The planner usage of an API answer: its tokens, and no price.
+/// The usage of an API answer: its tokens, and no price.
 fn api_usage(answer: &[u8]) -> crate::spend::Used {
     let usage = serde_json::from_slice::<serde_json::Value>(answer)
         .map(|reply| reply["usage"].clone())
