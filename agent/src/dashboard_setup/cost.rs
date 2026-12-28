@@ -5,8 +5,10 @@
 //! [`session_notes::ahead`]), with no call of a model. How long a call takes and what it costs are
 //! not known before it is made, so both ends are given, far apart on purpose. They rest on one
 //! real run on Opus: 59 sessions in 41 minutes for about 48 dollars at API prices, of which 43 were
-//! the calls that read the sessions. How much text it read was not kept: the log line of a run that
-//! ends now has it, so that these numbers can be drawn closer.
+//! the calls that read the sessions. How much text it read was not kept. The reading alone was
+//! measured once more, on ten sessions with 0.4 MB of text: 12 calls of 14 seconds on average, for 3
+//! dollars. The log line of a run that ends has its sizes, so that these numbers can be drawn
+//! closer.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +18,7 @@ use crate::session_notes::{Ahead, ROUND};
 use crate::spend::Used;
 
 /// How long one call that reads sessions takes, in seconds.
-const CALL_SECONDS: Range = Range(20.0, 45.0);
+const CALL_SECONDS: Range = Range(10.0, 45.0);
 /// How many calls run at once on Claude Code (see `claude_model`).
 const CLAUDE_AT_ONCE: f64 = 2.0;
 /// What the text of a full call costs on Opus, in dollars: the call for the notes and the one for
@@ -188,6 +190,29 @@ mod tests {
         let (low, high) = ends(&told["usd"]);
         assert!(low < 48.0 && 48.0 < high, "{told}");
         assert_eq!(told["calls"], 120);
+    }
+
+    /// Ten sessions read on Opus: 12 calls in 87 seconds, for 3.00 dollars and 362 thousand tokens.
+    /// Only the reading was measured, so what comes after it is added at its least.
+    #[test]
+    fn the_range_holds_a_short_reading() {
+        let read = Ahead {
+            batches: 6,
+            bytes: 398_902,
+        };
+        let told = estimate(read, Runner::Claude(ClaudeModelName::Opus));
+        assert_eq!(told["calls"], 12);
+        assert!(
+            ends(&told["minutes"]).0 <= 87.0 / 60.0 + BUILD_MINUTES.0,
+            "{told}"
+        );
+        let (low, high) = ends(&told["usd"]);
+        assert!(low <= 3.0 + BUILD_USD.0 && 3.0 < high, "{told}");
+        let (low, high) = ends(&told["tokens"]);
+        assert!(
+            low <= 362_000.0 + BUILD_TOKENS.0 && 362_000.0 < high,
+            "{told}"
+        );
     }
 
     #[test]
