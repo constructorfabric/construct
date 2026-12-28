@@ -394,7 +394,7 @@ function List({
             setKind(String(value));
           }}
         >
-          <TabsList variant="line" aria-label={t('MemoryPage.Tabs')}>
+          <TabsList variant="line" aria-label={t('MemoryPage.Tabs')} className={styles.memoryTabs}>
             <TabsTrigger value={allKind}>{t('MemoryPage.Tab.all')}</TabsTrigger>
             {tabs.map((tab) => (
               <TabsTrigger key={tab.kind} value={tab.kind}>

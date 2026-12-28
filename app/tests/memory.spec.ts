@@ -1,4 +1,5 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
+import { tabKinds } from '../src/ui/memory-model';
 import { settingsReply } from './dashboard-shared';
 import { closeChat, expect, roomOverAskBar, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
@@ -197,6 +198,99 @@ test('the cards of one row of Projects are as tall as the tallest, and what each
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
     await screenshotBothThemes(page, 'memory-projects-grid-narrow');
+  });
+});
+
+test('the sections go on in the next row when one is not enough, all in view, with the line under the open one', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  // The nine permanent sections and three added ones, one of them with a long name.
+  const added = ['tool', 'skill', 'conference_and_community_event'];
+  const kinds = [...tabKinds.work, 'preference', ...added];
+  host.nodes.push(
+    ...kinds.map((kind) => ({
+      id: `construct:t:one-more-${kind.replaceAll('_', '-')}`,
+      kind,
+      value: { name: `One more ${kind}` },
+      storedAt: ago(3_600_000),
+    })),
+  );
+  await inMemoryPage(session, host, async (page, app) => {
+    host.announce();
+    await openMemory(page).click();
+    const list = page.getByRole('tablist', { name: 'Kinds of things' });
+    await expect(list.getByRole('tab')).toHaveCount(kinds.length + 1);
+
+    /** Where the tabs and the line under the open one stand, and how far anything runs past its box. */
+    const measure = () =>
+      list.evaluate((bar) => {
+        const box = (element: Element) => {
+          const { left, right, top, bottom } = element.getBoundingClientRect();
+          return { left, right, top, bottom };
+        };
+        let past = document.documentElement.scrollWidth - window.innerWidth;
+        for (let up: Element | null = bar; up !== null; up = up.parentElement) {
+          past = Math.max(past, up.scrollWidth - up.clientWidth);
+        }
+        const tabs = [...bar.querySelectorAll('[role=tab]')];
+        return {
+          past,
+          area: box(bar.parentElement as Element),
+          tabs: tabs.map((tab) => ({ ...box(tab), past: tab.scrollWidth - tab.clientWidth })),
+          open: box(bar.querySelector('[role=tab][aria-selected=true]') as Element),
+          line: box(bar.querySelector(':scope > :not([role=tab])') as Element),
+        };
+      });
+    const checkRows = async (least: number) => {
+      await expect
+        .poll(async () => new Set((await measure()).tabs.map((one) => Math.round(one.top))).size)
+        .toBeGreaterThanOrEqual(least);
+      // After a change of the width the line slides to its place for a moment.
+      await expect.poll(async () => (await measure()).past).toBeLessThanOrEqual(0);
+      const { area, tabs } = await measure();
+      for (const one of tabs) {
+        expect(one.left).toBeGreaterThanOrEqual(area.left - 1);
+        expect(one.right).toBeLessThanOrEqual(area.right + 1);
+        expect(one.past).toBeLessThanOrEqual(0);
+      }
+      // The line is right under the open tab, whichever row it is in, and over the row below.
+      for (const open of [list.getByRole('tab').first(), list.getByRole('tab').last()]) {
+        await open.click();
+        await expect(open).toHaveAttribute('aria-selected', 'true');
+        await expect
+          .poll(async () => {
+            const now = await measure();
+            const next = Math.min(
+              ...now.tabs.map((one) => one.top).filter((top) => top > now.open.top + 2),
+            );
+            return (
+              Math.abs(now.line.left - now.open.left) <= 1 &&
+              Math.abs(now.line.right - now.open.right) <= 1 &&
+              now.line.top >= now.open.bottom - 1 &&
+              now.line.bottom <= now.open.bottom + 8 &&
+              now.line.bottom <= next
+            );
+          })
+          .toBe(true);
+      }
+    };
+    const resize = async (width: number) => {
+      await app.evaluate(({ BrowserWindow }, to) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(to, 900);
+      }, width);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+    };
+
+    await resize(1280);
+    await checkRows(2);
+    await screenshotBothThemes(page, 'memory-sections-beside-chat');
+    await closeChat(page);
+    await checkRows(1);
+    await resize(720);
+    await checkRows(2);
+    await screenshotBothThemes(page, 'memory-sections-narrow');
   });
 });
 

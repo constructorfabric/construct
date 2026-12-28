@@ -929,6 +929,35 @@
 }
 
 /*
+ * The sections go on in the next row when one row has no room for all of them. The kit draws a bar
+ * of one row: its tabs share the width of the row, and the line under the open tab stands at the
+ * foot of the bar. Here each tab is as wide as its name, and the line stands under the tab itself.
+ */
+.memoryTabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  max-width: 100%;
+  row-gap: calc(var(--indicator-gap) + var(--indicator-thickness) + var(--space-1));
+}
+
+.memoryTabs > [role='tab'] {
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.memoryTabs.memoryTabs > [data-orientation='horizontal']:not([role='tab']) {
+  bottom: auto;
+  top: 0;
+  transform: translate(
+    var(--active-tab-left),
+    calc(var(--active-tab-top) + var(--active-tab-height) + var(--indicator-gap))
+  );
+}
+
+/*
  * Each card is four rows of the grid it stands in: the head, the text, the box with the last step
  * and the people. The cards of one row share those rows, so they are as tall as the tallest and
  * what they hold stands level: the boxes line up whether a neighbour has people under its box or
