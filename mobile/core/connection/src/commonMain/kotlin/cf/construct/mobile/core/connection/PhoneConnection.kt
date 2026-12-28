@@ -53,6 +53,9 @@ data class LinkSnapshot(
  * (see [ComputerChannel.identity]). It decides what happens to the copy of the computer's data: the same
  * computer again keeps it, another one empties it. A pairing is saved only after it returned, so a copy that
  * cannot be changed leaves the pairing as it was.
+ *
+ * [removeComputerCopy] runs when the computer revokes this phone, before the pairing record goes: what the phone
+ * holds of that computer goes with the pairing, as it does on [unpair].
  */
 class PhoneConnection internal constructor(
     private val store: PairingSecret,
@@ -65,6 +68,7 @@ class PhoneConnection internal constructor(
     private val localAccess: () -> Boolean = { true },
     private val localNetworkDenied: (ComputerAddress) -> Boolean = { false },
     private val adoptComputer: (String) -> Unit = {},
+    private val removeComputerCopy: () -> Unit = {},
 ) : ComputerAccess {
     private val protocol = PhoneProtocol(transport, version)
     private val pairing = Mutex()
@@ -232,9 +236,11 @@ class PhoneConnection internal constructor(
     }
 
     /**
-     * The computer revoked this phone, so the record must go. A failed removal is shown as a storage error
-     * and tried again: the computer answers an unknown token with silence, so the revocation is not read twice.
+     * The computer revoked this phone, so the computer's copy and the record must go, the copy first, as on
+     * [unpair]. A failed removal is shown as a storage error and tried again: the computer answers an unknown
+     * token with silence, so the revocation is not read twice.
      */
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun clearRevokedPairing(
         expected: Int,
         publish: (LinkSnapshot) -> Unit,
@@ -245,13 +251,16 @@ class PhoneConnection internal constructor(
                 withContext(NonCancellable) {
                     storage.withLock {
                         if (revision.value == expected) {
+                            removeComputerCopy()
                             store.clear()
                             revision.value++
                         }
                     }
                 }
                 cleared = true
-            } catch (_: ModelSettingsException) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 publish(LinkSnapshot(ComputerLink.StorageError, 0))
                 delay(pollInterval)
             }
@@ -327,12 +336,14 @@ const val PHONE_POLL_INTERVAL_MILLIS = 5000L
 /**
  * The connection the app shares; see [PhoneConnection] for why there is one. [adoptComputer] is not optional: it is
  * how the copy learns, each time a pairing completes, which computer it now belongs to, and a caller that left it
- * out would show the old computer's data under the new pairing.
+ * out would show the old computer's data under the new pairing. [removeComputerCopy] is not optional either: a
+ * caller that left it out would keep the computer's chats, facts and dashboard on a phone the computer revoked.
  */
 fun defaultPhoneConnection(
     store: PairingSecret,
     networkAvailable: () -> Boolean,
     adoptComputer: (String) -> Unit,
+    removeComputerCopy: () -> Unit,
     protocolVersion: Int = PHONE_PROTOCOL,
     localAccess: () -> Boolean = { true },
     pollIntervalMillis: Long = PHONE_POLL_INTERVAL_MILLIS,
@@ -347,6 +358,7 @@ fun defaultPhoneConnection(
         localAccess = localAccess,
         localNetworkDenied = { localNetworkDenied(it.host, it.port) },
         adoptComputer = adoptComputer,
+        removeComputerCopy = removeComputerCopy,
     )
 
 /**
@@ -359,5 +371,14 @@ fun phoneConnectionOver(
     store: PairingSecret,
     networkAvailable: () -> Boolean,
     adoptComputer: (String) -> Unit,
+    removeComputerCopy: () -> Unit,
     protocolVersion: Int = PHONE_PROTOCOL,
-): PhoneConnection = PhoneConnection(store, transport, networkAvailable, protocolVersion, adoptComputer = adoptComputer)
+): PhoneConnection =
+    PhoneConnection(
+        store,
+        transport,
+        networkAvailable,
+        protocolVersion,
+        adoptComputer = adoptComputer,
+        removeComputerCopy = removeComputerCopy,
+    )

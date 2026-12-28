@@ -39,7 +39,7 @@ internal fun createChatCore(): ChatCore = nativeChatCore()
 
 /**
  * [copy] decides, each time a pairing completes, whether what the phone holds of the computer stays: it stays for
- * the same computer and goes for another one.
+ * the same computer and goes for another one. It goes too when the computer revokes the phone.
  */
 internal fun createPhoneConnection(
     context: Context,
@@ -51,6 +51,7 @@ internal fun createPhoneConnection(
     localAccess = { context.hasLocalNetworkPermission() },
     pollIntervalMillis = pollIntervalMillis,
     adoptComputer = copy::adoptComputer,
+    removeComputerCopy = copy::removeComputerCopy,
 )
 
 /** The sync copies from the paired computer into [copy]. A debug build lets a test pace it (see [SyncTesting]). */

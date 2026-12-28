@@ -251,7 +251,7 @@ class PhoneConnectionTest {
         }
 
     @Test
-    fun lostNetworkAndSilentComputerKeepThePairingAndAuthenticatedRevocationRemovesIt() =
+    fun lostNetworkAndSilentComputerKeepThePairingAndTheCopyAndAuthenticatedRevocationRemovesBoth() =
         runTest {
             val fixture = Fixture(this)
             assertEquals(PairResult.Paired, fixture.connection().pairByCode(ADDRESS, CODE, "Phone"))
@@ -268,6 +268,7 @@ class PhoneConnectionTest {
             tick()
             assertEquals(LinkSnapshot(ComputerLink.Unreachable, 1000, ADDRESS), observed.last())
             assertNotNull(fixture.store.read())
+            assertTrue(fixture.copyRemovals.isEmpty())
 
             fixture.agent.action = PhoneReplyKind.Line
             tick()
@@ -277,6 +278,30 @@ class PhoneConnectionTest {
             tick()
             assertEquals(LinkSnapshot(ComputerLink.NotPaired, 0), observed.last())
             assertTrue(fixture.store.read() == null)
+            // The copy went while the pairing record was still there, as on a local unpair.
+            assertEquals(1, fixture.copyRemovals.size)
+            assertNotNull(fixture.copyRemovals.single())
+        }
+
+    @Test
+    fun aRevocationWhoseCopyCannotBeRemovedKeepsThePairingAndRemovesBothWhenTheCopyWorks() =
+        runTest {
+            val fixture = Fixture(this)
+            assertEquals(PairResult.Paired, fixture.connection().pairByCode(ADDRESS, CODE, "Phone"))
+            val observed = fixture.watch()
+
+            fixture.copyRemovalFailure = IllegalStateException("The copy is busy.")
+            fixture.agent.revoked = true
+            tick()
+            assertEquals(ComputerLink.StorageError, observed.last().link)
+            assertNotNull(fixture.store.read())
+            assertTrue(fixture.copyRemovals.isEmpty())
+
+            fixture.copyRemovalFailure = null
+            tick()
+            assertEquals(ComputerLink.NotPaired, observed.last().link)
+            assertTrue(fixture.store.read() == null)
+            assertEquals(1, fixture.copyRemovals.size)
         }
 
     @Test
@@ -653,6 +678,10 @@ class PhoneConnectionTest {
         var duringLocalNetworkCheck: () -> Unit = {}
         val adopted = mutableListOf<Pair<String, String?>>()
         var adoptFailure: Exception? = null
+
+        /** What the pairing record held each time the copy of the computer was removed. */
+        val copyRemovals = mutableListOf<String?>()
+        var copyRemovalFailure: Exception? = null
         var watching: Job? = null
         var now = 1000L
 
@@ -676,6 +705,10 @@ class PhoneConnectionTest {
                     // What the pairing record held when the copy was asked: the old pairing, not yet the new one.
                     adopted += identity to store.read()
                     adoptFailure?.let { throw it }
+                },
+                {
+                    copyRemovalFailure?.let { throw it }
+                    copyRemovals += store.read()
                 },
             )
 

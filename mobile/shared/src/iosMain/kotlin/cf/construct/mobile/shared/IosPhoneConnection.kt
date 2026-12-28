@@ -8,9 +8,10 @@ import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.keys.PairingSecret
 
 /**
- * The connection of the iPhone app. A pairing records its computer in [copy] before it is saved, and the call stays
- * in Kotlin, where a copy that cannot be written fails the pairing as a storage error. It must not be a Swift
- * closure that calls the store: an exception that Kotlin throws without `@Throws` ends the app when it reaches Swift.
+ * The connection of the iPhone app. A pairing records its computer in [copy] before it is saved, and a revocation by
+ * the computer removes what [copy] holds of it. Both calls stay in Kotlin, where a copy that cannot be written fails
+ * the pairing as a storage error. They must not be Swift closures that call the store: an exception that Kotlin
+ * throws without `@Throws` ends the app when it reaches Swift.
  */
 fun iosPhoneConnection(
     copy: CopyStore,
@@ -25,6 +26,7 @@ fun iosPhoneConnection(
         store,
         networkAvailable,
         copy::adoptComputer,
+        copy::removeComputerCopy,
         protocolVersion,
         localAccess,
         pollIntervalMillis,
