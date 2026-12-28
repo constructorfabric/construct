@@ -60,7 +60,7 @@ function pluralWord(word: string): string {
   if (/sis$/i.test(word)) {
     return `${word.slice(0, -2)}es`;
   }
-  if (/(?:ss|us|zz|x|ch|sh)$/i.test(word)) {
+  if (/(?:ss|as|us|zz|x|ch|sh)$/i.test(word)) {
     return `${word}es`;
   }
   return word.endsWith('s') ? word : `${word}s`;
