@@ -35,6 +35,7 @@ function start(
     read: vi.fn(async () => current),
     readStatus: vi.fn(async () => status),
     readSetup: vi.fn(async () => ({ ok: false as const, error: '' })),
+    readFirstReadCost: vi.fn(async () => ({ ok: false as const, error: '' })),
     readToday: vi.fn(async () => null),
   };
   const started = startCollectionTray(platform, {

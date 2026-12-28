@@ -43,7 +43,9 @@ import { connectorName } from './connector-name';
 import { OutcomeMessage } from './ModelSettingsForm';
 import type { OnboardingState } from './useOnboarding';
 import { SetupLeft } from './SetupLeft';
+import { firstReadCostText } from '../first-read-cost-text';
 import { useDashboardSetup } from './useDashboardSetup';
+import { useFirstReadCost } from './useFirstReadCost';
 import { ScreenGrants } from './ScreenGrants';
 
 /** The name and the reading of each source the app knows; another one shows the agent's name. */
@@ -388,6 +390,7 @@ function Read({
   readonly onOpenTracker: () => void;
 }): ReactNode {
   const { view, start } = useDashboardSetup();
+  const cost = useFirstReadCost();
   const state = view.kind === 'ready' ? view.status.state : null;
   const started = useRef(false);
   useEffect(() => {
@@ -420,6 +423,11 @@ function Read({
           {t('DashboardSetup.FailedHelp')}
         </Alert>
       ) : null}
+      {cost !== null ? (
+        <p id="onboarding-read-cost" role="status">
+          {firstReadCostText(cost)}
+        </p>
+      ) : null}
       {shown ? (
         <Card size="sm" id="onboarding-read-card">
           <CardHeader>
@@ -449,7 +457,11 @@ function Read({
               aria-label={t('Onboarding.Read.Progress')}
             />
             {running ? (
-              <SetupLeft id="onboarding-read-left" progress={progress} className={styles.setupText} />
+              <SetupLeft
+                id="onboarding-read-left"
+                progress={progress}
+                className={styles.setupText}
+              />
             ) : null}
           </CardContent>
         </Card>

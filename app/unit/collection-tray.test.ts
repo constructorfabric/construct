@@ -60,6 +60,7 @@ function input(state: TrayInput['state'], more: Partial<TrayInput> = {}): TrayIn
     settings: null,
     problems: [],
     firstRead: null,
+    firstReadCost: null,
     todayMinutes: null,
     idle: null,
     busy: false,
@@ -417,6 +418,20 @@ describe('trayView first read and today', () => {
     );
   });
 
+  it('shows what the first read has used under its progress, and only while it runs', () => {
+    const firstReadCost = {
+      kind: 'used',
+      phase: 'running',
+      tokensIn: 1200,
+      tokensOut: 30,
+      usd: 0.07,
+    } as const;
+    const view = trayView(input('on', { firstRead: read('reading_and_building'), firstReadCost }));
+    expect(labels(view)).toContain('(Used so far: 1,200 tokens in, 30 out, $0.07 at API prices.)');
+    const idle = trayView(input('on', { firstRead: read('idle'), firstReadCost }));
+    expect(labels(idle).some((label) => label.includes('Used so far'))).toBe(false);
+  });
+
   it.each(['idle', 'done'] as const)('shows nothing of a first read that is %s', (state) => {
     const view = trayView(input('on', { firstRead: read(state), todayMinutes: 200 }));
     expect(labels(view).some((label) => label.includes('history'))).toBe(false);
@@ -590,6 +605,7 @@ describe('TrayModel', () => {
       read,
       readStatus: more.readStatus ?? (() => Promise.resolve(running())),
       readSetup: more.readSetup ?? (() => Promise.resolve({ ok: false, error: 'none' })),
+      readFirstReadCost: () => Promise.resolve({ ok: false, error: 'none' }),
       readToday: more.readToday ?? (() => Promise.resolve(null)),
       save: (input) => {
         saves.push(input);
