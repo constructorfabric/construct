@@ -30,7 +30,9 @@ function BrowserStates({ grant }: { readonly grant: Grant }): ReactNode {
     <ul className={styles.grantBrowsers} id={`screen-grant-${grant.name}-browsers`}>
       {grant.browsers.map((browser) => (
         <li key={browser.name} className={styles.grantBrowser} data-state={browser.state}>
-          <Text className={styles.detail}>{browser.name}</Text>
+          <Text typography="meta" className={styles.detail}>
+            {browser.name}
+          </Text>
           <Badge size="xs" variant={browserBadgeVariants[browser.state]} data-state={browser.state}>
             {t(`ScreenGrants.State.${browser.state}`)}
           </Badge>
@@ -56,7 +58,6 @@ function GrantRow({
         <Text tone="muted" className={styles.detail}>
           {t(`ScreenGrants.Reads.${grant.name}`)}
         </Text>
-        <BrowserStates grant={grant} />
       </div>
       {/* The word says the state; the badge colour only backs it up. */}
       <Badge
@@ -84,6 +85,7 @@ function GrantRow({
       >
         {t('ScreenGrants.Open')}
       </Button>
+      <BrowserStates grant={grant} />
     </li>
   );
 }
