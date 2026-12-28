@@ -10,6 +10,7 @@ services:
     # The major version feedback-server/docker-compose.yml develops and tests against.
     image: postgres:17
     restart: unless-stopped
+    mem_limit: 400m
     logging: *logging
     environment:
       POSTGRES_DB: feedback
@@ -41,6 +42,7 @@ services:
     image: ghcr.io/constructorfabric/construct/feedback-server:latest
     platform: linux/amd64
     restart: unless-stopped
+    mem_limit: 520m
     logging: *logging
     environment:
       APP__DATABASE__SERVERS__PG__DSN: postgres://feedback:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/feedback
@@ -65,6 +67,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: 192m
     logging: *logging
     command: ["caddy", "run", "--config", "/deploy/Caddyfile", "--adapter", "caddyfile"]
     ports:
@@ -82,6 +85,7 @@ services:
   webhook:
     build: ./webhook
     restart: unless-stopped
+    mem_limit: 192m
     logging: *logging
     environment:
       DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:?set it in .env}

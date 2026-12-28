@@ -1,17 +1,17 @@
 //! Where the feedback is kept.
 
 use sea_orm::ActiveValue::Set;
-use sea_orm::EntityTrait;
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, Condition, EntityTrait};
 use time::OffsetDateTime;
 use toolkit_db::odata::{LimitCfg, paginate_odata};
-use toolkit_db::secure::SecureEntityExt;
-use toolkit_db::secure::SecureInsertExt;
+use toolkit_db::secure::{SecureDeleteExt, SecureEntityExt, SecureInsertExt, SecureUpdateExt};
 use toolkit_db::{DBProvider, DbError};
 use toolkit_odata::{ODataQuery, Page, SortDir};
 use toolkit_security::AccessScope;
 use uuid::Uuid;
 
-use super::entity::{self, Entity, summary};
+use super::entity::{self, Column, Entity, summary};
 use super::odata::{FeedbackFilterField, FeedbackODataMapper};
 
 /// The page sizes of a list: 25 unless asked, 200 at most.
@@ -105,6 +105,58 @@ impl FeedbackRepository {
             .one(&conn)
             .await?;
         Ok(row.and_then(|row| row.screenshot))
+    }
+
+    /// Removes the screenshots of the feedback sent before `before`; gives how many there were.
+    pub async fn remove_screenshots_before(&self, before: OffsetDateTime) -> anyhow::Result<u64> {
+        let conn = self.db.conn()?;
+        // The period is the same for all the feedback, which belongs to no tenant.
+        let result = Entity::update_many()
+            .secure()
+            .scope_with(&AccessScope::allow_all())
+            .filter(
+                Condition::all()
+                    .add(Column::CreatedAt.lt(before))
+                    .add(Column::Screenshot.is_not_null()),
+            )
+            .col_expr(Column::Screenshot, Expr::value(None::<Vec<u8>>))
+            .exec(&conn)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
+    /// Removes the name and the email of the feedback sent before `before`; gives how many had one.
+    pub async fn remove_contacts_before(&self, before: OffsetDateTime) -> anyhow::Result<u64> {
+        let conn = self.db.conn()?;
+        // The period is the same for all the feedback, which belongs to no tenant.
+        let result = Entity::update_many()
+            .secure()
+            .scope_with(&AccessScope::allow_all())
+            .filter(
+                Condition::all().add(Column::CreatedAt.lt(before)).add(
+                    Condition::any()
+                        .add(Column::Name.is_not_null())
+                        .add(Column::Email.is_not_null()),
+                ),
+            )
+            .col_expr(Column::Name, Expr::value(None::<String>))
+            .col_expr(Column::Email, Expr::value(None::<String>))
+            .exec(&conn)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
+    /// Deletes the feedback sent before `before`; gives how many there were.
+    pub async fn delete_before(&self, before: OffsetDateTime) -> anyhow::Result<u64> {
+        let conn = self.db.conn()?;
+        // The period is the same for all the feedback, which belongs to no tenant.
+        let result = Entity::delete_many()
+            .secure()
+            .scope_with(&AccessScope::allow_all())
+            .filter(Condition::all().add(Column::CreatedAt.lt(before)))
+            .exec(&conn)
+            .await?;
+        Ok(result.rows_affected)
     }
 
     /// One page of the feedback, newest first unless the query orders it otherwise.

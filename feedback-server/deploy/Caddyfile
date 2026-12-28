@@ -5,6 +5,26 @@ feedback.cfabric.org {
 		}
 	}
 
+	@send {
+		method POST
+		path /feedback/v1/feedback
+	}
+	handle @send {
+		@small_only file {
+			root /deploy/state
+			try_files small-only
+		}
+		request_body @small_only {
+			max_size 200KB
+		}
+		request_body {
+			max_size 15MB
+		}
+		reverse_proxy app:8080 {
+			unhealthy_request_count 6
+		}
+	}
+
 	@api path /feedback/* /healthz
 	handle @api {
 		reverse_proxy app:8080
