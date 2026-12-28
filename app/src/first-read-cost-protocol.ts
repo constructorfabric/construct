@@ -28,12 +28,6 @@ export type FirstReadCostResult =
   | { readonly ok: true; readonly cost: FirstReadCost }
   | { readonly ok: false; readonly error: string };
 
-export interface FirstReadCostApi {
-  readonly getFirstReadCost: () => Promise<FirstReadCostResult>;
-}
-
-export const FIRST_READ_COST_CHANNEL = 'first-read-cost:get';
-
 /** The agent's `status`: it holds the used totals of a run, and the estimate while none goes. */
 export const statusLine = 'status';
 

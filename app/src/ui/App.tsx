@@ -730,6 +730,7 @@ function Workspace({
                   />
                 )
               }
+              onboardingStage={onboarding.stage}
               onScreen={chatMode !== 'closed' && !ticketOpen}
               onOpenLink={openLink}
               onOpenSettings={() => openSettings('model')}

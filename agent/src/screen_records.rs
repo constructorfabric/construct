@@ -588,6 +588,7 @@ impl Inner {
             }
             batch.noted = Some(line);
         }
+        self.link.writing();
         Ok(connection)
     }
 
