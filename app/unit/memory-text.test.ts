@@ -21,6 +21,17 @@ it.each([
   ['inbox', 'Inboxes'],
   ['process', 'Processes'],
   ['news', 'News'],
+  ['quiz', 'Quizzes'],
+  ['child', 'Children'],
+  ['contact_person', 'Contact people'],
+  ['criterion', 'Criteria'],
+  ['analysis', 'Analyses'],
+  ['index', 'Indexes'],
+  ['status', 'Statuses'],
+  ['data', 'Data'],
+  ['customer_data', 'Customer data'],
+  ['information', 'Information'],
+  ['media', 'Media'],
 ])('labels the tab of the kind %s the page has no name for as %s', (kind, label) => {
   expect(tabLabel(kind, 'work')).toBe(label);
 });
