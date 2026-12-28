@@ -106,6 +106,9 @@ struct ThingStackPage: View {
     let state: MemoryState
     let actions: MemoryActions
     @State private var kept: ThingPage?
+    @State private var menu = false
+    /// Whether Ask Construct was chosen in the menu: the chat opens once the menu is away.
+    @State private var asking = false
 
     private var open: ThingPage? {
         guard route.level < state.pages.count else { return nil }
@@ -116,7 +119,15 @@ struct ThingStackPage: View {
     var body: some View {
         Group {
             if let page = open ?? kept {
-                ThingPageScreen(page: page, open: actions.open, ask: actions.ask)
+                ThingPageScreen(
+                    page: page, open: actions.open, ask: actions.ask, openSettings: actions.openSettings
+                )
+                    .sheet(isPresented: $menu, onDismiss: { ask(page) }, content: {
+                        ThingMenu(name: page.name) {
+                            asking = true
+                            menu = false
+                        }
+                    })
                     .navigationTitle(ThingPageText.back(PageBelow(kind: page.kind, space: page.space)))
             }
         }
@@ -124,8 +135,20 @@ struct ThingStackPage: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { menu = true } label: { FeatureIcon("MemoryMore", size: MemorySize.moreIcon) }
+                    .tint(ConstructTheme.design(.primaryText))
+                    .accessibilityLabel(ThingPageText.more)
+                    .accessibilityIdentifier("thing-more")
+            }
         }
         .onAppear { kept = open ?? kept }
         .onChange(of: open?.id) { _ in kept = open ?? kept }
+    }
+
+    private func ask(_ page: ThingPage) {
+        guard asking else { return }
+        asking = false
+        actions.ask(page.name)
     }
 }

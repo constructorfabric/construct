@@ -1,30 +1,24 @@
 package cf.construct.mobile.feature.memory
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.ui.graphics.vector.ImageVector
 import cf.construct.mobile.core.designsystem.LUCIDE_CIRCLE
 import cf.construct.mobile.core.designsystem.lucide
 
-/** The icon of a kind of thing. */
+/** The icon of a kind of thing, as the design draws each. */
 internal fun kindIcon(kind: String): ImageVector =
     when (kind) {
-        "project" -> Icons.Filled.DateRange
-        "product" -> Icons.Filled.Star
-        "activity" -> Icons.Filled.ThumbUp
-        "team", "partner", "customer" -> Icons.Filled.Face
-        "person" -> Icons.Filled.Person
-        "competitor" -> Icons.Filled.Home
-        else -> Icons.Filled.Info
+        "project" -> ThingIcons.project
+        "product" -> ThingIcons.product
+        "activity" -> ThingIcons.activity
+        "team" -> ThingIcons.people
+        "competitor" -> ThingIcons.competitor
+        "person" -> ThingIcons.person
+        "customer" -> ThingIcons.customer
+        "partner" -> ThingIcons.promises
+        else -> ThingIcons.other
     }
 
-/** The Lucide icons of the design that lead the cards of a thing's page, and the one of Ask Construct. */
+/** The Lucide icons of the design: of the cards of a thing's page, the kinds of things and the search. */
 internal object ThingIcons {
     val summary =
         lucide("note", "M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z", "M15 3v4a2 2 0 0 0 2 2h4")
@@ -63,5 +57,65 @@ internal object ThingIcons {
             "M22 5h-4",
             "M4 17v2",
             "M5 18H3",
+        )
+
+    val project =
+        lucide(
+            "folder",
+            "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13" +
+                "a2 2 0 0 0 2 2Z",
+        )
+    val product =
+        lucide(
+            "package",
+            "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8" +
+                "a2 2 0 0 0 1 1.73z",
+            "M12 22V12",
+            "M3.29 7 12 12 20.71 7",
+            "m7.5 4.27 9 5.15",
+        )
+    val activity =
+        lucide(
+            "repeat",
+            "m17 2 4 4-4 4",
+            "M3 11v-1a4 4 0 0 1 4-4h14",
+            "m7 22-4-4 4-4",
+            "M21 13v1a4 4 0 0 1-4 4H3",
+        )
+    val competitor =
+        lucide(
+            "target",
+            LUCIDE_CIRCLE,
+            "M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0",
+            "M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        )
+    val person = lucide("user", "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2", "M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")
+    val customer =
+        lucide(
+            "building",
+            "M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z",
+            "M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2",
+            "M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2",
+            "M10 6h4",
+            "M10 10h4",
+            "M10 14h4",
+            "M10 18h4",
+        )
+    val other =
+        lucide(
+            "layers",
+            "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9" +
+                "a1 1 0 0 0 0-1.83z",
+            "m22 12.5-8.58 3.91a2 2 0 0 1-1.66 0L2 12.5",
+            "m22 17.5-8.58 3.91a2 2 0 0 1-1.66 0L2 17.5",
+        )
+    val tracked = lucide("clock", LUCIDE_CIRCLE, "M12 6v6l4 2")
+    val search = lucide("search", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0", "m21 21-4.3-4.3")
+    val more =
+        lucide(
+            "ellipsis-vertical",
+            "M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+            "M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+            "M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
         )
 }

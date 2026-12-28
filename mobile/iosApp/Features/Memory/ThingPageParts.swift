@@ -10,111 +10,151 @@ struct ThingLead: View {
     let mark: ThingMark
     var small = false
 
-    private var size: CGFloat {
-        small ? ConstructTheme.ControlSize.thingLeadSmall : ConstructTheme.ControlSize.thingLead
-    }
     private var color: Color { ConstructTheme.slice(Int(mark.shade)) }
 
     var body: some View {
         Group {
-            if kind == "person" {
-                Text(mark.initials)
-                    .font(.system(
-                        size: small ? ConstructTheme.TextSize.caption : ConstructTheme.TextSize.secondary,
-                        weight: .semibold
-                    ))
-                    .foregroundColor(Color.white)
-                    .frame(width: size, height: size)
-                    .background(color, in: Circle())
-            } else {
-                Image(systemName: ThingPageText.kindSymbol(kind))
-                    .font(.system(size: size / 2, weight: .semibold))
-                    .foregroundColor(color)
-                    .frame(width: size, height: size)
-                    .background(
-                        color.opacity(ConstructTheme.Loading.soft),
-                        in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.small)
-                    )
-            }
+            if kind == "person" { avatar } else { tile }
         }
+        // The mark of a person is a little smaller than a small tile; the names beside them still line up.
+        .frame(width: small ? ConstructTheme.ControlSize.thingLeadSmall : ConstructTheme.ControlSize.thingLead)
         .accessibilityHidden(true)
+    }
+
+    private var avatar: some View {
+        let size = small ? ConstructTheme.ControlSize.person : ConstructTheme.ControlSize.thingLead
+        let letters = small ? ConstructTheme.TextSize.mark : MemorySize.avatarText
+        return Text(mark.initials)
+            .font(.system(size: letters, weight: .semibold))
+            .foregroundColor(Color.white)
+            .frame(width: size, height: size)
+            .background(color, in: Circle())
+    }
+
+    private var tile: some View {
+        let size = small ? ConstructTheme.ControlSize.thingLeadSmall : ConstructTheme.ControlSize.thingLead
+        let radius = small ? MemorySize.tileSmallRadius : MemorySize.tileRadius
+        let icon = small ? MemorySize.tileSmallIcon : MemorySize.tileIcon
+        return FeatureIcon(ThingPageText.kindIcon(kind), size: icon)
+            .foregroundColor(color)
+            .frame(width: size, height: size)
+            .background(color.opacity(ConstructTheme.Loading.soft), in: RoundedRectangle(cornerRadius: radius))
     }
 }
 
-/// A card of a thing's page: a head with a quiet symbol, a title and an optional action at its end, then its rows.
+/// A card of a thing's page: a head with a quiet icon, a title and an optional action at its end, then its rows.
 struct ThingCard<Content: View, Action: View>: View {
     let title: String
-    let symbol: String
+    let icon: String
     @ViewBuilder let action: Action
     @ViewBuilder let content: Content
 
     var body: some View {
-        DesignCard {
-            HStack(spacing: ConstructTheme.Space.medium) {
-                Image(systemName: symbol)
-                    .font(.system(size: ConstructTheme.ControlSize.cardIcon))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    .accessibilityHidden(true)
+        MemorySurface {
+            HStack(spacing: ConstructTheme.Space.small) {
+                FeatureIcon(icon, size: MemorySize.icon)
+                    .foregroundColor(ConstructTheme.design(.quiet))
                 Text(title)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
+                    .memoryText(.title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: ConstructTheme.Space.small)
                 action
             }
             .padding(.horizontal, ConstructTheme.Space.large)
-            .padding(.top, ConstructTheme.Space.medium)
-            .padding(.bottom, ConstructTheme.Space.small)
+            .padding(.top, MemorySize.card)
+            .padding(.bottom, ConstructTheme.Space.extraSmall)
             content
         }
     }
 }
 
 extension ThingCard where Action == EmptyView {
-    init(title: String, symbol: String, @ViewBuilder content: () -> Content) {
-        self.init(title: title, symbol: symbol, action: { EmptyView() }, content: content)
+    init(title: String, icon: String, @ViewBuilder content: () -> Content) {
+        self.init(title: title, icon: icon, action: { EmptyView() }, content: content)
     }
 }
 
-/// One entry of a card: a check when done, the main text (crossed out when done), an optional line under it and a
-/// quiet line of meta parts that wraps.
-struct ThingEntry<Meta: View>: View {
-    let main: String
+/// One entry of a card: a check when done, the main text (crossed out when done), a quiet line of `meta` parts with
+/// dots between them, which wraps, and `extra` words under it.
+struct ThingEntry: View {
+    let main: [LinkPart]
+    let meta: [EntryMeta]
     var done = false
     var extra: String?
-    @ViewBuilder let meta: Meta
+    let open: (String) -> Void
+
+    /// The names of the entry that open a page, for VoiceOver: it reads an entry as one, with an action for each.
+    private var names: [LinkPart] {
+        let quiet = meta.flatMap { part -> [LinkPart] in
+            if case .words(let words) = part { return words }
+            return []
+        }
+        return (main + quiet).filter { $0.opens != nil }
+    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
+        HStack(alignment: .top, spacing: ConstructTheme.Space.medium) {
             if done {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: ConstructTheme.ControlSize.cardIcon))
-                    .foregroundColor(ConstructTheme.color(.success))
-                    .accessibilityLabel("Done")
+                FeatureIcon("MemoryCircleCheck", size: MemorySize.icon)
+                    .foregroundColor(ConstructTheme.design(.success))
+                    .padding(.top, MemorySize.badgeTop)
             }
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
-                Text(main)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .strikethrough(done)
-                    .foregroundColor(ConstructTheme.color(done ? .mutedForeground : .foreground))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let extra {
-                    Text(extra)
-                        .font(.system(size: ConstructTheme.TextSize.secondary))
-                        .foregroundColor(ConstructTheme.color(.foreground))
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: MemorySize.entry) {
+                LinkText(parts: main, look: .text, ink: done ? .quiet : .ink, struck: done, open: open)
+                if !meta.isEmpty {
+                    FlowLayout {
+                        ForEach(Array(meta.enumerated()), id: \.offset) { index, part in
+                            // The dot goes with the part before it, so that no line begins with one.
+                            HStack(spacing: ConstructTheme.Space.small) {
+                                EntryMetaPart(part: part, open: open)
+                                if index < meta.count - 1 { MetaText("·") }
+                            }
+                        }
+                    }
                 }
-                meta
+                if let extra {
+                    Text(extra).memoryText(.meta, .ink2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, ConstructTheme.Space.large)
         .padding(.vertical, ConstructTheme.Space.medium)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(done ? "Done" : "")
+        .accessibilityActions {
+            ForEach(names, id: \.opens) { name in
+                Button("Open \(name.text)") { name.opens.map(open) }
+            }
+        }
     }
 }
 
-/// A quiet word of an entry's meta line.
+/// One part of the quiet line of an entry.
+private struct EntryMetaPart: View {
+    let part: EntryMeta
+    let open: (String) -> Void
+
+    var body: some View {
+        switch part {
+        case .words(let words):
+            LinkText(parts: words, look: .meta, ink: .quiet, open: open)
+        case .due(let text, let tone):
+            MemoryBadge(text: text, tone: tone)
+        case .ticket(let id):
+            Text(id).memoryText(.ticket, .primaryText)
+        case .source(let source):
+            HStack(spacing: MemorySize.parts) {
+                if !source.tool.isEmpty {
+                    ToolMark(tool: source.tool, size: ConstructTheme.ControlSize.toolMark)
+                }
+                Text(source.text).memoryText(.age, .quiet)
+            }
+        }
+    }
+}
+
+/// A quiet word of a page.
 struct MetaText: View {
     let text: String
 
@@ -123,18 +163,12 @@ struct MetaText: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.system(size: ConstructTheme.TextSize.caption))
-            .foregroundColor(ConstructTheme.color(.mutedForeground))
+        Text(text).memoryText(.meta, .quiet)
     }
 }
 
-/// The due mark of an item as a badge: red when overdue, yellow when due soon, outlined otherwise and when done.
-struct DueBadge: View {
-    let text: String
-    let tone: DueTone?
-    let done: Bool
-
+/// How the due mark of an item is drawn: red when overdue, yellow when due soon, outlined otherwise and when done.
+enum DueBadge {
     static func tone(_ tone: DueTone?, done: Bool) -> DesignTone {
         if done { return .outline }
         switch tone {
@@ -143,36 +177,21 @@ struct DueBadge: View {
         default: return .outline
         }
     }
-
-    var body: some View {
-        DesignBadge(text: text, tone: Self.tone(tone, done: done), compact: true)
-    }
 }
 
-/// The lines of a card that tell a name and a value, as `.kv` of the design: the name on the leading side, the value
-/// on the trailing side.
+/// The lines of a card that tell a name and a value, as `.kv` of the design.
 struct KeyValues: View {
     let rows: [PageRow]
 
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
-                HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.large) {
-                    Text(row.label)
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    Text(row.value)
-                        .fontWeight(.medium)
-                        .foregroundColor(ConstructTheme.color(.foreground))
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .padding(.vertical, ConstructTheme.Card.stack)
-                .accessibilityElement(children: .combine)
+                if index > 0 { Hairline(inset: ConstructTheme.Space.none) }
+                DetailLine(row: row, name: .detail, value: .detailValue).padding(.vertical, MemorySize.cards)
             }
         }
         .padding(.horizontal, ConstructTheme.Space.large)
+        .padding(.bottom, MemorySize.parts + MemorySize.details)
     }
 }
 
@@ -181,15 +200,13 @@ struct MetricTile: View {
     let metric: PageMetric
 
     var body: some View {
-        DesignCard {
-            VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
+        MemorySurface {
+            VStack(alignment: .leading, spacing: MemorySize.lines) {
                 MetaText(metric.label)
-                Text(metric.value)
-                    .font(.system(size: ConstructTheme.TextSize.heading, weight: .bold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
+                Text(metric.value).memoryText(.metric)
                 if !metric.note.isEmpty { MetaText(metric.note) }
             }
-            .padding(.horizontal, ConstructTheme.Card.padding)
+            .padding(.horizontal, MemorySize.card)
             .padding(.vertical, ConstructTheme.Space.medium)
             // A tile fills the height of its row, so the two of a row are as tall as each other.
             .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -199,32 +216,97 @@ struct MetricTile: View {
     }
 }
 
-/// The items of a card of open items: the open ones up to four and the latest done ones up to two, then a row that
-/// shows the rest, as the computer's page does.
-struct FoldedEntries: View {
-    let items: [PageCommitment]
-    let todayYear: Int
+/// The entries of a card: the open ones up to four and the latest done ones up to two, then a row that shows the
+/// rest, as the computer's page does. The line between two done ones begins under their text.
+struct FoldedEntries<Item, Entry: View>: View {
+    let items: [Item]
+    var done: (Item) -> Bool = { _ in false }
+    @ViewBuilder let entry: (Item) -> Entry
     @State private var full = false
 
     var body: some View {
-        let shown = ThingPageText.shown(items, all: full)
+        let shown = ThingPageText.shown(items, all: full, done: done)
         let hidden = items.count - shown.count
-        ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-            if index > 0 { RowDivider() }
-            ThingEntry(main: item.text, done: item.done) {
-                if let mark = ThingPageText.mark(item, todayYear: todayYear) {
-                    DueBadge(text: mark, tone: item.tone, done: item.done)
+        ForEach(Array(shown.enumerated()), id: \.offset) { index, item in
+            if index > 0 {
+                let both = done(shown[index - 1]) && done(item)
+                Hairline(inset: both ? MemorySize.doneInset : ConstructTheme.Space.large)
+            }
+            entry(item)
+        }
+        if hidden > 0 || full { MoreRow(full: full, hidden: hidden) { full.toggle() } }
+    }
+}
+
+/// The last row of a card with more to show: "Show full history (2 more)" or "Show less".
+struct MoreRow: View {
+    let full: Bool
+    let hidden: Int
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Text(full ? TrackedText.showLess : TrackedText.showMore(hidden))
+                .memoryText(.detailValue, .primaryText)
+                .padding(.horizontal, ConstructTheme.Space.large)
+                .padding(.vertical, ConstructTheme.Space.medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A row of a card: a lead, a title with the kind of the thing after it, a quiet line, and what is at its end.
+struct ThingRow<Lead: View, Trail: View>: View {
+    let title: String
+    var kind: String?
+    var sub = ""
+    @ViewBuilder let lead: Lead
+    @ViewBuilder let trail: Trail
+
+    var body: some View {
+        HStack(spacing: ConstructTheme.Space.medium) {
+            lead
+            VStack(alignment: .leading, spacing: MemorySize.lines) {
+                // The kind stays beside a short name and goes under a long one.
+                FlowLayout(gap: ConstructTheme.Space.extraSmall) {
+                    Text(title).memoryText(.name).multilineTextAlignment(.leading)
+                    if let kind { MemoryBadge(text: kind) }
+                }
+                if !sub.isEmpty {
+                    Text(sub).memoryText(.meta, .quiet).multilineTextAlignment(.leading).lineLimit(2)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trail
         }
-        if hidden > 0 || full {
-            RowDivider()
-            Button(full ? TrackedText.showLess : TrackedText.showMore(hidden)) { full.toggle() }
-                .font(.system(size: ConstructTheme.TextSize.body))
-                .foregroundColor(ConstructTheme.color(.linkForeground))
-                .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch, alignment: .leading)
-                .padding(.horizontal, ConstructTheme.Space.large)
-        }
+        .padding(.horizontal, ConstructTheme.Space.large)
+        .padding(.vertical, MemorySize.row)
+        .frame(minHeight: MemorySize.menuRow)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The quiet text at the end of a row, such as a count or a time.
+struct RowEnd: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text).memoryText(.detail, .quiet).fixedSize()
+    }
+}
+
+/// The faint chevron at the end of a row that opens a page.
+struct FaintChevron: View {
+    var body: some View {
+        FeatureIcon("MemoryChevronRight", size: MemorySize.icon)
+            .foregroundColor(ConstructTheme.design(.quiet))
+            .opacity(MemorySize.chevronOpacity)
     }
 }
 
@@ -234,15 +316,18 @@ struct AskButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(ThingPageText.ask, systemImage: "sparkles")
-                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
-                .foregroundColor(ConstructTheme.design(.primaryText))
-                .padding(.horizontal, ConstructTheme.Space.medium)
-                .frame(minHeight: ConstructTheme.ControlSize.composerButton)
-                .background(ConstructTheme.design(.primarySoft), in: Capsule())
+            HStack(spacing: ConstructTheme.Space.small) {
+                FeatureIcon("MemorySparkles", size: MemorySize.icon)
+                Text(ThingPageText.ask).font(Font(MemoryFont.ask.font))
+            }
+            .foregroundColor(ConstructTheme.design(.primaryText))
+            .padding(.horizontal, ConstructTheme.Space.medium)
+            .frame(height: MemorySize.askHeight)
+            .background(ConstructTheme.design(.primarySoft), in: RoundedRectangle(cornerRadius: MemorySize.askRadius))
+            // The area of a tap is a little taller than the button, without moving what is round it.
+            .contentShape(Rectangle().inset(by: -MemorySize.entry))
         }
         .buttonStyle(.plain)
-        .frame(minHeight: ConstructTheme.ControlSize.touch)
         .accessibilityIdentifier("thing-ask")
     }
 }

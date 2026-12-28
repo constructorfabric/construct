@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -196,6 +197,26 @@ class MemoryPageTest {
         assertEquals(listOf("Construct onboarding"), asked)
     }
 
+    @Test
+    fun askConstructInTheMenuOfAThingAsksAboutThatThing() {
+        val asked = mutableListOf<String>()
+        show { asked += it }
+        waitForText("Projects · 9")
+        compose.onNodeWithText("Construct onboarding").performClick()
+        waitForText("Ask Construct")
+        waitForNoText("Projects · 9")
+
+        compose.onNodeWithContentDescription("More").performClick()
+        // The page has the button too: the one of the menu comes with it.
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Ask Construct").fetchSemanticsNodes().size == 2 }
+        shot("memory-thing-menu")
+        compose.onAllNodesWithText("Ask Construct")[1].performClick()
+
+        compose.waitUntil(WAIT_MS) { asked.isNotEmpty() }
+        assertEquals(listOf("Construct onboarding"), asked)
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Ask Construct").fetchSemanticsNodes().size == 1 }
+    }
+
     private fun openTheProject() {
         show()
         waitForText("Projects · 9")
@@ -203,6 +224,9 @@ class MemoryPageTest {
         waitForText("Ask Construct")
         waitForNoText("Projects · 9")
     }
+
+    /** The line that says what Daniel does on the project: his name in it is a link to his page. */
+    private fun danielsWork() = compose.onNodeWithText("Daniel Kim — ", substring = true)
 
     private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
 
@@ -226,13 +250,13 @@ class MemoryPageTest {
     fun backFromALinkedThingShowsThePageUnderWhereItWasLeft() {
         openTheProject()
         scrollTo("Who is working on what")
-        compose.onNodeWithText("Daniel Kim").performClick()
+        danielsWork().performFirstLinkClick { true }
         waitForText("Backend engineer")
 
         compose.onNode(hasContentDescription("Back") and hasClickAction()).performClick()
 
         waitForNoText("Backend engineer")
-        compose.onNodeWithText("Daniel Kim").assertIsDisplayed()
+        danielsWork().assertIsDisplayed()
         assertTrue(
             compose.onAllNodesWithText("Ask Construct").fetchSemanticsNodes().isEmpty(),
             "the page under went back to its top",
@@ -265,7 +289,7 @@ class MemoryPageTest {
     fun aBackGestureCancelledAfterThePageClosedShowsThePageUnder() {
         openTheProject()
         scrollTo("Who is working on what")
-        compose.onNodeWithText("Daniel Kim").performClick()
+        danielsWork().performFirstLinkClick { true }
         waitForText("Backend engineer")
         val dispatcher = compose.activity.onBackPressedDispatcher
         compose.runOnUiThread {
@@ -281,7 +305,7 @@ class MemoryPageTest {
         compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
 
         waitForNoText("Backend engineer")
-        compose.onNodeWithText("Daniel Kim").assertIsDisplayed()
+        danielsWork().assertIsDisplayed()
     }
 
     @Test
