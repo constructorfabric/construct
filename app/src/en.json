@@ -104,6 +104,7 @@
   "StatusPage.Agent.running": "Running",
   "StatusPage.Agent.stopped": "Stopped",
   "StatusPage.Agent.unknown": "Unknown",
+  "StatusPage.Agent.UnknownDetail": "Construct could not read the status of the agent. The agent may still be running.",
   "StatusPage.Checking": "checking",
   "StatusPage.Fact.Model": "Model",
   "StatusPage.Fact.Version": "Version",

@@ -82,18 +82,29 @@ test('the Status page shows stopped, with its reason, when no agent runs', async
   }
 });
 
-test('the Status page shows unknown, with its reason, when the agent answers wrongly', async ({
-  session,
-}) => {
-  // A stand-in that answers a line the app cannot read.
-  await withStandIn(session, '{"status":"confused"}', async (page) => {
-    await page.getByRole('button', { name: 'Status', exact: true }).click();
-    const badge = page.locator('#agent-status');
-    await expect(badge).toHaveText('Unknown');
-    await expect(badge).toHaveAttribute('data-state', 'unknown');
-    await expect(page.locator('#agent-detail')).toContainText('did not report running');
+const unreadableReplies = [
+  { name: 'answers wrongly', reply: '{"status":"confused"}' },
+  {
+    name: 'answers more than the app reads',
+    reply: runningReply({ suggestions: { recent: 'x'.repeat(65 * 1024) } }),
+  },
+];
+
+for (const { name, reply } of unreadableReplies) {
+  test(`the Status page shows unknown, in a plain sentence, when the agent ${name}`, async ({
+    session,
+  }) => {
+    await withStandIn(session, reply, async (page) => {
+      await page.getByRole('button', { name: 'Status', exact: true }).click();
+      const badge = page.locator('#agent-status');
+      await expect(badge).toHaveText('Unknown');
+      await expect(badge).toHaveAttribute('data-state', 'unknown');
+      await expect(page.locator('#agent-detail')).toHaveText(
+        'Construct could not read the status of the agent. The agent may still be running.',
+      );
+    });
   });
-});
+}
 
 test('the Status page shows the database and the Construct gear of the real agent', async ({
   page,
