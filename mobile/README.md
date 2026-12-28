@@ -558,8 +558,9 @@ exchange has authenticated the channel. The pairing record stays in Android's Ke
 storage.
 
 `feature/status` watches the connection while the app is in the foreground. A paired phone pings on
-the authenticated channel. A revocation received on that channel clears the pairing; a lost route or
-a computer that does not answer keeps the pairing and shows the time of the last sync.
+the authenticated channel. A revocation received on that channel clears the pairing and, as Unpair
+does, the computer's copied chats, facts and dashboard; a lost route or a computer that does not
+answer keeps the pairing and the copy and shows the time of the last sync.
 
 On both phones, Settings opens the Status page: scan the QR code with the camera, or type the
 address and the code. Android's scanner uses CameraX and the ZXing core QR reader, the iPhone's uses
