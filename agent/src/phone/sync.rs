@@ -2,7 +2,7 @@
 //! and a cheap check whether any of them changed.
 //!
 //! **Format.** Every answer to a command that lists (every one but the check, the document, and the
-//! commands that write) is `{"ok": true, "format": 7, "token": "...", "items": [...], "next": n}`.
+//! commands that write) is `{"ok": true, "format": 8, "token": "...", "items": [...], "next": n}`.
 //! Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
@@ -23,10 +23,12 @@
 //! the one, for an older computer takes no key it does not know.
 //! Format 7 adds the command `sync-suggestion-steps` (see [`steps`]): a phone that sees a `format`
 //! below 7 shows no steps of a run.
+//! Format 8 adds `types` to the check and the commands `sync-objects` and `sync-put`, for objects of
+//! any type (see [`objects`](super::objects)): a phone that sees a `format` below 8 uses the commands of each kind.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 7, "tokens": {"facts", "chats", "dashboard",
+//! * `sync-check` answers `{"ok": true, "format": 8, "tokens": {"facts", "chats", "dashboard",
 //!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the
 //!   same text until everything about the person is erased on the computer, and then it is
 //!   another. A phone that sees a `reset` other than the one it saw last empties itself and keeps
@@ -139,7 +141,9 @@ use connectors::{Record, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::objects::{Collection, Types};
 use super::steps::{self, Steps};
+use super::types::{Actions, Cards};
 use super::{act, delete, push};
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
@@ -148,7 +152,7 @@ use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 7;
+pub const FORMAT: u64 = 8;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.
@@ -370,6 +374,8 @@ pub fn handles(command: &str) -> bool {
             | "sync-suggestion-steps"
             | "sync-document"
             | "sync-dashboard"
+            | "sync-objects"
+            | "sync-put"
     )
 }
 
@@ -823,11 +829,20 @@ pub(super) fn failure(text: &str) -> Value {
 }
 
 fn page(token: &str, items: &[Value], after: usize) -> Value {
+    page_with(token, items, after, limited)
+}
+
+/// A page of items that are cut already.
+pub(super) fn page_of(token: &str, items: &[Value], after: usize) -> Value {
+    page_with(token, items, after, |item| item)
+}
+
+fn page_with(token: &str, items: &[Value], after: usize, cut: fn(Value) -> Value) -> Value {
     let mut chosen = Vec::new();
     let mut size = 0;
     let mut at = after;
     while let Some(item) = items.get(at) {
-        let item = limited(item.clone());
+        let item = cut(item.clone());
         let length = item.to_string().len();
         if !chosen.is_empty() && size + length > BUDGET {
             break;
@@ -854,6 +869,14 @@ fn answer(token: &str, items: &[Value], next: Option<usize>) -> Value {
 /// `"changed": true`, so the phone starts that part again from its first page.
 fn changed(token: &str) -> Value {
     json!({"ok": true, "format": FORMAT, "changed": true, "token": token, "items": [], "next": null})
+}
+
+/// The page `reply`, or [`changed`] when the phone `asked` for the pages of another token.
+fn held_to(asked: Option<&str>, reply: Value) -> Value {
+    match (asked, reply.get("token").and_then(Value::as_str)) {
+        (Some(asked), Some(now)) if asked != now && reply.get("items").is_some() => changed(now),
+        _ => reply,
+    }
 }
 
 /// One entry of the dashboard: a widget over a day or a week.
@@ -1065,6 +1088,8 @@ pub struct Engine {
     page_time: Duration,
     /// The facts read last, kept while the profile stays at the version they were read at.
     facts_kept: Mutex<Option<KeptFacts>>,
+    /// The types a phone reads and writes with `sync-objects` and `sync-put`.
+    types: Types,
 }
 
 /// The facts of one read, with what they stand for: the version of the profile they were read
@@ -1078,6 +1103,9 @@ struct KeptFacts {
 impl Engine {
     #[must_use]
     pub fn new(data: Arc<dyn Data>, calendar: Arc<dyn Calendar>) -> Self {
+        let mut types = Types::default();
+        types.add(Arc::new(Cards(Arc::clone(&data))));
+        types.add(Arc::new(Actions(Arc::clone(&data))));
         Self {
             data,
             calendar,
@@ -1087,7 +1115,15 @@ impl Engine {
             counted: std::sync::atomic::AtomicUsize::new(0),
             page_time: PAGE_TIME,
             facts_kept: Mutex::new(None),
+            types,
         }
+    }
+
+    /// Adds a type to the sync: a phone that knows it reads its objects and sends its own.
+    #[must_use]
+    pub fn with_type(mut self, collection: Arc<dyn Collection>) -> Self {
+        self.types.add(collection);
+        self
     }
 
     /// Count for `time` in one page instead of [`PAGE_TIME`].
@@ -1160,6 +1196,15 @@ impl Engine {
         if command == "sync-suggestion-steps" {
             return steps::answer(self.data.as_ref(), self.is_erasing(), request);
         }
+        if command == "sync-put" {
+            return self
+                .types
+                .put(&|| self.is_erasing(), &|| self.erasure_count(), request);
+        }
+        if command == "sync-objects" {
+            let reply = self.types.read(self.is_erasing(), request);
+            return held_to(request.get("token").and_then(Value::as_str), reply);
+        }
         let Some(ask) = read_ask(request) else {
             return failure("invalid sync request");
         };
@@ -1178,12 +1223,7 @@ impl Engine {
             "sync-dashboard" if ask.id.is_none() => self.dashboard(&ask),
             _ => failure("invalid sync request"),
         };
-        match (&ask.token, reply.get("token").and_then(Value::as_str)) {
-            (Some(asked), Some(now)) if asked != now && reply.get("items").is_some() => {
-                changed(now)
-            }
-            _ => reply,
-        }
+        held_to(ask.token.as_deref(), reply)
     }
 
     fn is_erasing(&self) -> bool {
@@ -1214,6 +1254,7 @@ impl Engine {
                 "dashboard": dashboard,
                 "suggestions": suggestions,
             },
+            "types": self.types.tokens(),
         })
     }
 
@@ -1323,7 +1364,7 @@ impl Engine {
         page(&Self::chats_token(&chats), &items, ask.after)
     }
 
-    fn suggestions_token(items: &[Value]) -> String {
+    pub(super) fn suggestions_token(items: &[Value]) -> String {
         let all: Vec<String> = items.iter().map(Value::to_string).collect();
         token(
             "suggestions",

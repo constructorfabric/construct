@@ -48,6 +48,10 @@
 //! with `"no_folder": true` refuses its run as a computer that knows no folder to work in does. What a run
 //! has done is its `"steps"`, a list of `{"kind", "text"}` the test writes too; a reply adds its own.
 //!
+//! A file with `"notes"` (an object of texts by their id) also has the type [`NOTE_TYPE`](unix::NOTE_TYPE), which only
+//! this program knows: a phone reads the notes and sends its own, so a test sees a type go both ways that the sync
+//! was not made for.
+//!
 //! The output is one `name: value` line each, `payload`, `address`, `code`, `fingerprint` and
 //! `dir`, then `ready`, flushed, as the last line before the program waits.
 
@@ -69,6 +73,7 @@ mod unix {
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::Data as Activity;
     use construct_agent::phone::act::{Act, Asked};
+    use construct_agent::phone::objects::{Collection, Listed, Object, Taken as Took};
     use construct_agent::phone::steps::Steps;
     use construct_agent::phone::sync::{
         ChatRead, Data, Engine, FactsRead, Reason, Zone, local_calendar,
@@ -84,8 +89,49 @@ mod unix {
     /// What the run of a suggestion has done, which `sync-suggestion-steps` gives and its items do not have.
     const STEPS: &str = "steps";
 
+    /// The type of the notes: made up, and known to no part of the sync.
+    pub const NOTE_TYPE: &str = "gts.cf.construct.core.synced.v1~cf.construct.test.note.v1~";
+
     /// Made-up data, read from the file again at every call.
     struct FileData(PathBuf);
+
+    /// The notes of the file.
+    struct Notes(FileData);
+
+    impl Collection for Notes {
+        fn type_id(&self) -> &str {
+            NOTE_TYPE
+        }
+
+        fn list(&self) -> Option<Result<Listed, Reason>> {
+            Some(self.0.read().and_then(|file| {
+                let notes = file["notes"].as_object().ok_or("notes unavailable")?;
+                Ok(Listed {
+                    token: format!("notes {}", file["notes"]),
+                    objects: notes
+                        .iter()
+                        .map(|(id, text)| Object {
+                            id: id.clone(),
+                            body: json!({ "text": text }),
+                        })
+                        .collect(),
+                })
+            }))
+        }
+
+        fn take(&self, id: &str, body: &Value, _erased: &dyn Fn() -> bool) -> Result<Took, Reason> {
+            let text = body["text"].as_str().ok_or("invalid sync request")?;
+            let mut file = self.0.read()?;
+            let notes = file["notes"].as_object_mut().ok_or("notes unavailable")?;
+            notes.insert(id.to_owned(), json!(text));
+            self.0.write(&file)?;
+            Ok(Took {
+                type_id: NOTE_TYPE.to_owned(),
+                id: id.to_owned(),
+                object: Some(body.clone()),
+            })
+        }
+    }
 
     impl FileData {
         fn read(&self) -> Result<Value, Reason> {
@@ -572,11 +618,11 @@ mod unix {
             }
         };
         if let Some(file) = data {
+            let notes = Notes(FileData(file.clone()));
             let file = FileData(file);
             let zone = calendar(&file);
-            service
-                .set_sync(Arc::new(Engine::new(Arc::new(file), zone)))
-                .await;
+            let engine = Engine::new(Arc::new(file), zone).with_type(Arc::new(notes));
+            service.set_sync(Arc::new(engine)).await;
         }
         let offer = match service
             .open_pairing(Duration::from_secs(minutes * 60))
