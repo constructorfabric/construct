@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
@@ -105,8 +106,14 @@ class SyncTest {
         // The exact text: "Level 10" to "Level 12" are on the page too, and a match of a part finds four rows.
         fixture.waitForText("Level 1")
         compose.onNodeWithText("Chat").performClick()
+        openHistory()
         fixture.waitUntilDisplayed("Plan the trip")
         assertTrue(fixture.shownContaining("Garden ideas"))
+    }
+
+    /** The list of chats is one step below the chat: the button at the start of the bar of the Chat page opens it. */
+    private fun openHistory() {
+        compose.onNodeWithContentDescription("History").performClick()
     }
 
     /** A sync when the app opens shows "Syncing", then "Synced just now" for a few seconds, then nothing. */
@@ -125,6 +132,7 @@ class SyncTest {
         // Three checks pass (the app asks every 6 seconds in this run) and none of them says anything.
         assertFalse(fixture.appears(SYNCING, QUIET_MILLIS), "a check showed \"Syncing\"")
         assertFalse(fixture.shownContaining(UNREACHABLE))
+        openHistory()
         assertFalse(fixture.shownContaining(NEW_CHAT))
         fixture.ask("chat")
         fixture.waitUntilDisplayed(NEW_CHAT)
