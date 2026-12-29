@@ -3,6 +3,7 @@ import { act, useEffect } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ChatEvent, ConversationSummary } from '../src/chat-protocol';
 import { MemoryPage } from '../src/ui/MemoryPage';
+import { listRetryMs } from '../src/ui/chat-state';
 import { useChat } from '../src/ui/useChat';
 import { useDashboard } from '../src/ui/useDashboard';
 import { useErasing } from '../src/ui/useErasing';
@@ -190,7 +191,8 @@ it('reads the chat list as soon as the agent runs, though an earlier read is not
   hook.again();
   await tick(100);
   expect(hook.current().state.conversations).toEqual(conversations);
-  await tick(5000);
+  // The retries are over; the look for changes a phone made comes later.
+  await tick(listRetryMs + 500);
   expect(listConversations).toHaveBeenCalledTimes(2);
 });
 

@@ -5,7 +5,7 @@ import { useShownError } from './queries/failure';
 import { useCommands } from './queries/commands';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { deleteAll } from '../chat-protocol';
-import type { ChatEvent, ConversationSummary } from '../chat-protocol';
+import type { ChatEvent, ChatMessage, ConversationSummary } from '../chat-protocol';
 import { deleteAllChats } from './chat-delete';
 import {
   activeThread,
@@ -14,11 +14,19 @@ import {
   canSend,
   chatReducer,
   initialChatState,
+  listLookMs,
   listRetryMs,
 } from './chat-state';
 import type { ChatState } from './chat-state';
 
 const emptyList: readonly ConversationSummary[] = [];
+
+function sameList(
+  held: readonly ConversationSummary[] | undefined,
+  now: readonly ConversationSummary[],
+): boolean {
+  return JSON.stringify(held) === JSON.stringify(now);
+}
 
 export interface Chat {
   readonly state: ChatState & { readonly conversations: readonly ConversationSummary[] };
@@ -91,6 +99,52 @@ export function useChat(agentRunning: boolean): Chat {
   useEffect(() => {
     if (agentRunning && !conversations) void refresh();
   }, [agentRunning, conversations, refresh]);
+
+  // The last look that read the open conversation: the time of its last message, and what the thread
+  // may hold after it. A thread that holds anything else changed during the read: it is read again.
+  const lastRead = useRef<{ time: string; held: readonly (readonly ChatMessage[])[] }>({
+    time: '',
+    held: [],
+  });
+  /**
+   * A paired phone changes the chats too, and the agent does not tell the window. So while the
+   * window is on screen it looks at the list, reads it again only when it changed, and reads the
+   * open conversation again when that has a newer message. A look that fails says nothing.
+   */
+  useQuery({
+    queryKey: ['chat', 'look'],
+    enabled: agentRunning && conversations !== undefined,
+    initialData: null,
+    staleTime: listLookMs,
+    refetchInterval: listLookMs,
+    refetchOnWindowFocus: true,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const look = await reads()
+        .listConversations()
+        .catch(() => unavailable);
+      if (!look.ok || signal.aborted) return null;
+      let now = look.conversations;
+      if (!sameList(client.getQueryData(['chat', 'list']), now)) {
+        const next = await refresh();
+        if (next === null || signal.aborted) return null;
+        dispatch({ type: 'reloaded', conversations: next });
+        now = next;
+      }
+      const thread = activeThread(latest.current);
+      const { conversation, messages: shown } = thread;
+      const time = now.find((entry) => entry.id === conversation)?.time;
+      const known = lastRead.current.time === time && lastRead.current.held.includes(shown);
+      if (time === undefined || known || !canReread(thread)) return null;
+      const result = await reads()
+        .getConversation(conversation)
+        .catch(() => unavailable);
+      if (!result.ok || signal.aborted) return null;
+      dispatch({ type: 'reread', conversation, shown, messages: result.messages });
+      lastRead.current = { time, held: [shown, result.messages] };
+      return null;
+    },
+  });
 
   /** The answer `call` is over: whoever waits for all of them to end is told when none is left. */
   const ended = useCallback((call: string): void => {

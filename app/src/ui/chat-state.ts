@@ -150,6 +150,13 @@ export function canReread(thread: Thread): boolean {
   );
 }
 
+function sameMessages(a: readonly ChatMessage[], b: readonly ChatMessage[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((message, i) => message.role === b[i]?.role && message.text === b[i]?.text)
+  );
+}
+
 /** Whether an answer has written nothing yet, so the thread shows that it waits. */
 export function isWaiting(thread: Thread): boolean {
   return thread.calls.some((call) => call.last === null);
@@ -408,7 +415,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             threads: state.threads.map((thread) =>
               thread.conversation === action.conversation &&
               thread.messages === action.shown &&
-              canReread(thread)
+              canReread(thread) &&
+              !sameMessages(thread.messages, action.messages)
                 ? { ...thread, messages: action.messages }
                 : thread,
             ),
@@ -453,3 +461,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
 /** How long the window waits before it reads the list again after a read that failed. */
 export const listRetryMs = 2000;
+
+/** How often the window looks whether a paired phone changed the chats, while it is on screen. */
+export const listLookMs = 5000;
