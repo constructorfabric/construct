@@ -193,8 +193,7 @@ fn mapping_lines(repositories: &[Linked]) -> Vec<String> {
 }
 
 /// What the findings say, as statements of the person, one to a line, for the facts route. A
-/// project of a grouping that no tracker has and that is only the name of a repository or a folder
-/// is left out of it.
+/// project of a grouping that is only the name of a repository or a folder is left out of it.
 pub(super) fn lines(findings: &Value) -> Vec<String> {
     let repositories = linked(findings);
     let mut lines = Vec::new();
@@ -216,13 +215,9 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
         });
     }
     lines.extend(mapping_lines(&repositories));
-    let tracked: Vec<String> = findings
-        .get("mappings")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|mapping| !piece(mapping, "tracker").is_empty())
-        .map(|mapping| piece(mapping, "project"))
+    let projects: Vec<&str> = repositories
+        .iter()
+        .flat_map(|link| link.projects.iter().map(|(project, _)| project.as_str()))
         .collect();
     let places: Vec<&str> = repositories
         .iter()
@@ -240,7 +235,8 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
         let grouped: Vec<String> = pieces(grouping, "projects")
             .into_iter()
             .filter(|project| {
-                tracked.contains(project) || !names_a_place(project, places.iter().copied())
+                projects.contains(&project.as_str())
+                    || !names_a_place(project, places.iter().copied())
             })
             .collect();
         if !name.is_empty() && !grouped.is_empty() {
@@ -469,7 +465,12 @@ mod tests {
     /// As in a real run: the setup grouped the folder as a project under the product's name.
     #[test]
     fn a_grouping_never_names_a_folder_or_a_repository_as_a_project() {
-        let mut place = link("", "", "git@github.com:me/knowledge-twin-pm.git", true);
+        let mut place = link(
+            "me/knowledge-twin-pm",
+            "knowledge-twin-pm",
+            "git@github.com:me/knowledge-twin-pm.git",
+            true,
+        );
         place["folders"] = json!(["/Users/me/work/knowledge-twin-pm"]);
         let blog = link("beta", "BLOG", "git@github.com:me/site.git", false);
         let said = lines(&json!({
