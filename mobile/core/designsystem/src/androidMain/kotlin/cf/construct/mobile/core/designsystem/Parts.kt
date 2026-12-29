@@ -753,7 +753,10 @@ fun DesignSearch(
     )
 }
 
-/** A labelled text field of a form: a small label, the field with a line, and an optional hint under it. */
+/**
+ * A labelled text field of a form: a small label, the field with a line, and an optional hint under it. With [lines]
+ * more than one it is a field for a longer text: it grows with what is written, up to that many lines.
+ */
 @Composable
 fun DesignField(
     label: String,
@@ -764,6 +767,7 @@ fun DesignField(
     hint: String? = null,
     secret: Boolean = false,
     enabled: Boolean = true,
+    lines: Int = 1,
     keyboard: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -775,7 +779,8 @@ fun DesignField(
             onValueChange = onChange,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
+            singleLine = lines == 1,
+            maxLines = lines,
             textStyle =
                 androidx.compose.ui.text
                     .TextStyle(color = scheme.onBackground, fontSize = 16.sp),
@@ -796,15 +801,15 @@ fun DesignField(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .clip(shape)
                         .border(BorderStroke(1.dp, scheme.outlineVariant), shape)
                         .background(scheme.surface)
-                        .padding(horizontal = Spacing.M.dp),
+                        .padding(horizontal = Spacing.M.dp, vertical = if (lines == 1) 0.dp else Spacing.M.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (value.isEmpty() && placeholder.isNotEmpty()) {
-                        Text(placeholder, color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
+                        Text(placeholder, color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = lines)
                     }
                     inner()
                 }

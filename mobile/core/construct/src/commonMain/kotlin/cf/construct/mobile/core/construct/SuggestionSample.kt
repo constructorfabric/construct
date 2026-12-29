@@ -48,7 +48,7 @@ object SuggestionSample {
                     option = "do_it",
                     message = "Reading the invoice thread",
                     skills = listOf("mail"),
-                    began = "2026-01-03T09:00:00Z",
+                    sessionBegan = true,
                 ),
         )
 
@@ -69,7 +69,7 @@ object SuggestionSample {
                     status = RunStatus.DONE,
                     option = "create_task",
                     message = "Created ATL-14 in your tracker.",
-                    began = "2026-01-02T16:30:00Z",
+                    sessionBegan = true,
                 ),
         )
 

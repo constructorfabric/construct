@@ -1,8 +1,9 @@
 import Network
 import XCTest
 
-/// The buttons of a suggestion's card against the computer's test program, which has three suggestions, runs the first
-/// and the last and refuses to run the second. The app checks the computer by itself only every ten minutes in this
+/// The buttons and the field of a suggestion's card against the computer's test program, which has four suggestions. It
+/// runs the first and the third, refuses to run the second, and has no action for the last, which takes the person's
+/// words. The app checks the computer by itself only every ten minutes in this
 /// run, so what a press changes within seconds was sent because of the press.
 final class SuggestionSyncTests: ComputerTestCase {
     private let working = "Construct is working on it."
@@ -23,6 +24,7 @@ final class SuggestionSyncTests: ComputerTestCase {
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
 
         verifyDoItRunsAtOnce()
+        try verifyAReplyGoesOnWithTheRun(fixture)
         try verifyTheFinalMessageAndClose(fixture)
         verifyARefusalAndDismiss()
         try verifyAPressWaitsForTheComputer(fixture)
@@ -38,6 +40,21 @@ final class SuggestionSyncTests: ComputerTestCase {
         XCTAssertFalse(runButton.exists)
         XCTAssertFalse(app.buttons["suggestion-close"].exists)
         shot("suggestion-running")
+    }
+
+    /// A finished run takes a reply: the words go to the computer at once, and the run goes on.
+    private func verifyAReplyGoesOnWithTheRun(_ fixture: NWEndpoint.Port) throws {
+        _ = try exchange("finish", with: fixture)
+        startAgain()
+        openCard("Send the pricing deck", in: "Done")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.label, "Tell Construct what to change")
+        XCTAssertFalse(app.buttons["suggestion-send"].isEnabled)
+        write("Add the March prices", shot: "suggestion-reply")
+        press(app.buttons["suggestion-send"])
+        XCTAssertTrue(app.staticTexts[working].waitForExistence(timeout: 20), "the reply was not sent at once")
+        XCTAssertFalse(field.exists)
+        shot("suggestion-reply-running")
     }
 
     /// The end of the run comes with a later sync. Its card shows the message, and closing it takes the buttons away.
@@ -80,6 +97,16 @@ final class SuggestionSyncTests: ComputerTestCase {
         press(runButton)
         verifyTheCardWaits()
         shot("suggestion-waiting")
+        back()
+        openCard("Thank the reviewers", in: "New", onThePage: true)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.label, "Tell Construct what to do")
+        write("Name everyone who helped", shot: "suggestion-instruct")
+        press(app.buttons["suggestion-send"])
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Name everyone who helped"].exists)
+        XCTAssertFalse(field.exists)
+        shot("suggestion-instruct-waiting")
         app.terminate()
         app.launch()
         openCard("Write the release notes", in: "New")
@@ -88,6 +115,25 @@ final class SuggestionSyncTests: ComputerTestCase {
         app.buttons["Try again"].tap()
         XCTAssertTrue(app.staticTexts[working].waitForExistence(timeout: 30), "the press did not go")
         XCTAssertFalse(waiting.exists)
+        back()
+        openCard("Thank the reviewers", in: "In progress", onThePage: true)
+        XCTAssertTrue(app.staticTexts[working].waitForExistence(timeout: 10), "the words did not go")
+        XCTAssertFalse(waiting.exists)
+    }
+
+    /// The field for the person's words. A field that grows with its text is a text view to some versions of iOS.
+    private var field: XCUIElement {
+        app.descendants(matching: .any)["suggestion-words"].firstMatch
+    }
+
+    private func write(_ text: String, shot name: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+        field.tap()
+        field.typeText(text)
+        XCTAssertTrue(app.buttons["suggestion-send"].isEnabled)
+        XCTAssertTrue(app.buttons["suggestion-send"].isHittable, "Send is under the keyboard")
+        shot(name)
     }
 
     private var waiting: XCUIElement {

@@ -1029,6 +1029,7 @@ impl Suggester {
             state: State::Open,
             run: None,
             earlier: Vec::new(),
+            presses: Vec::new(),
         }
     }
 
@@ -1186,6 +1187,7 @@ impl Suggester {
         &self,
         suggestion: &Suggestion,
         checked: bool,
+        press: Option<&str>,
         context: &run::Context,
         agent: &dyn run::Agent,
     ) -> Result<super::store::Run, String> {
@@ -1197,6 +1199,7 @@ impl Suggester {
             .map_err(|_| "the Time tracker could not be read".to_owned())??;
         let job = Job {
             option: LOG_TIME,
+            press,
             folder,
             instruction: told.text,
             work: run::Work::LogTime,
@@ -1726,6 +1729,7 @@ mod tests {
             message: String::new(),
             skills: Vec::new(),
             began,
+            reply_failed: String::new(),
         });
         card
     }

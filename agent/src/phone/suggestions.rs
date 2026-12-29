@@ -9,7 +9,8 @@
 //! folder or the session of a run, not the other places a request was seen in, and not the earlier
 //! runs. `ask` is what the suggestion is about (`request` or `idea`; the item's `kind` is the
 //! item's own), and `state` is `open` or `closed`. A run is `{status, option, message, skills,
-//! began}`. A suggestion that logs time has `logged` (the outcome of the last report: `all`,
+//! began}`, with `reply_failed` (one line of why) when the last reply to a finished run failed: its
+//! `message` is still the one before that reply. A suggestion that logs time has `logged` (the outcome of the last report: `all`,
 //! `partly`, `nothing` or `unknown`), `pending` (the rows a press would add, each `{ticket, day,
 //! minutes}`) and `unsure` when some of what a run added may be in the tracker.
 //!
@@ -113,13 +114,17 @@ pub fn item(suggestion: &Suggestion) -> Value {
 }
 
 fn run_item(run: &Run, text: &mut impl FnMut(&str, usize) -> String) -> Value {
-    json!({
+    let mut item = json!({
         "status": run.status,
         "option": run.option,
         "message": text(&run.message, TEXT_LIMIT),
         "skills": run.skills.iter().map(|s| text(s, WORD_LIMIT)).collect::<Vec<_>>(),
         "began": run.began,
-    })
+    });
+    if !run.reply_failed.is_empty() {
+        item["reply_failed"] = text(&run.reply_failed, WORD_LIMIT).into();
+    }
+    item
 }
 
 fn time_log_items(log: &TimeLog, object: &mut Map<String, Value>) {
@@ -238,6 +243,7 @@ mod tests {
             state: State::Open,
             run: None,
             earlier: Vec::new(),
+            presses: Vec::new(),
         }
     }
 
@@ -251,6 +257,7 @@ mod tests {
             message: message.into(),
             skills: vec!["review".into()],
             began: true,
+            reply_failed: String::new(),
         }
     }
 

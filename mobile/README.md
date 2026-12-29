@@ -623,11 +623,12 @@ of what it looks at) and waits before each sync and after each report of progres
 counts rise. A release build has neither. The test asks the script for each step
 over a port on the loopback address, so no pairing secret is passed as a launch argument.
 
-`--suggestions` runs the iPhone test of the buttons of a suggestion (`UITests/SuggestionSyncTests`) the same way. The
-program's file holds three suggestions, and the program takes a press by the rules of the agent but runs none: the
-script ends a run when the test asks. The app checks the computer by itself only every ten minutes in this run, so the
-test shows that a press is sent at once; that the final message comes back; that a refusal is told in words; and that a
-press waits while the computer is off, also when the app is started again.
+`--suggestions` runs the iPhone test of the buttons and the field of a suggestion (`UITests/SuggestionSyncTests`) the
+same way. The program's file holds four suggestions, and the program takes a press by the rules of the agent but runs
+none: the script ends a run when the test asks. The app checks the computer by itself only every ten minutes in this
+run, so the test shows that a press is sent at once; that the final message comes back; that a reply to it goes on with
+the run; that a refusal is told in words; and that a press, and the person's own words, wait while the computer is off,
+also when the app is started again.
 
 ## The test Simulator
 
@@ -693,6 +694,13 @@ is dropped. A chat the person deletes on the phone stays as a hidden row until t
 computer is told of every chat the person deletes (a push whose answer was lost may have put even a chat that
 seems never sent on the computer); a chat started on the phone is removed only by the person
 or by "Delete everything".
+
+**What a person does to a suggestion** goes after the deletes, one press at a time (`SyncActs`): Close, Dismiss and an option
+to run from format 4, and the person's own words, a reply to a run or what to do, to a computer of format 6; the card
+has no field for an older one. Each press has an id that the phone makes once and sends again with it, and the computer
+does a press it knows only once, so an answer that was lost starts no second run. A press the computer refuses is
+off the list and the card says why; refused words are back in the field. The answer has the suggestion as it is now,
+which the copy takes at once.
 
 `SyncHolder` in `feature/status` is the state the pages show. The iPhone app builds it (`App/SyncModel.swift`) and
 shows it in three places. The loading screen of the first copy (`Features/Status/FirstCopyScreen.swift`) lies over

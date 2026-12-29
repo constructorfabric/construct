@@ -12,13 +12,16 @@ final class SuggestionButtonsTests: XCTestCase {
         canSettle: Bool = false,
         waiting: Bool = false,
         waitingFor: String = "",
-        refused: String = ""
+        waitingWords: String = "",
+        refused: String = "",
+        words: SuggestionWords? = nil,
+        draft: String = ""
     ) -> SuggestionCard {
         SuggestionCard(
             id: "s1", title: "Reply to Maria", byline: "From Maria Ivanova", group: .theNew, summary: "", where: "",
             quote: "", linked: [], known: [], timeNote: "", timeLines: [], note: .none, problem: "", answer: "",
             working: "", skills: [], options: options, cut: false, canSettle: canSettle, waiting: waiting,
-            waitingFor: waitingFor, refused: refused
+            waitingFor: waitingFor, waitingWords: waitingWords, refused: refused, words: words, draft: draft
         )
     }
 
@@ -63,5 +66,37 @@ final class SuggestionButtonsTests: XCTestCase {
         XCTAssertTrue(layout.enabled)
         XCTAssertNil(layout.waitingFor)
         XCTAssertNil(layout.refused)
+    }
+
+    private let reply = SuggestionWords(
+        kind: .reply, label: "Tell Construct what to change", hint: "Construct carries on.", placeholder: "Say it"
+    )
+
+    func testTheFieldIsThereWhereTheComputerTakesWordsAndSendNeedsSome() {
+        XCTAssertNil(SuggestionButtonsLayout(card()).words)
+        let empty = SuggestionButtonsLayout(card(words: reply)).words
+        XCTAssertEqual(empty?.label, "Tell Construct what to change")
+        XCTAssertEqual(empty?.hint, "Construct carries on.")
+        XCTAssertEqual(empty?.placeholder, "Say it")
+        XCTAssertEqual(empty?.canSend, false)
+        XCTAssertEqual(SuggestionButtonsLayout(card(words: reply, draft: "Shorter")).words?.canSend, true)
+    }
+
+    func testMoreWordsThanTheComputerTakesCannotBeSentAndTheFieldSaysSo() {
+        let long = String(repeating: "a", count: 4001)
+        let words = SuggestionButtonsLayout(card(words: reply, draft: long)).words
+        XCTAssertEqual(words?.canSend, false)
+        XCTAssertEqual(words?.tooLong, "Construct takes 4000 characters at most. This has 4001.")
+        XCTAssertNil(SuggestionButtonsLayout(card(words: reply, draft: "Shorter")).words?.tooLong)
+    }
+
+    func testWordsThatWaitAreShownInPlaceOfTheField() {
+        let layout = SuggestionButtonsLayout(
+            card(waiting: true, waitingFor: "Your message", waitingWords: "Shorter", words: reply)
+        )
+        XCTAssertNil(layout.words)
+        XCTAssertEqual(layout.waitingFor, "Your message")
+        XCTAssertEqual(layout.waitingWords, "Shorter")
+        XCTAssertNil(SuggestionButtonsLayout(card(waiting: true, waitingFor: "Do it")).waitingWords)
     }
 }

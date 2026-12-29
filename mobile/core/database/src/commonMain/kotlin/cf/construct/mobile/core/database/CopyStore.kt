@@ -31,6 +31,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * The phone's copy of the conversations, the linked profile and the dashboard, in SQLite. It has one method
@@ -323,8 +325,9 @@ class CopyStore(
     /** What the copy remembers about the computer it came from and how far it was brought up to date. */
     fun syncRecord(): SyncRecord =
         queries
-            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions ->
-                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at)
+            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions, format ->
+                val first = done == 1L
+                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, first, at, format.toInt())
             }.executeAsOneOrNull() ?: SyncRecord()
 
     /** The chats the copy holds, as the sync reads the computer's list against them. */
@@ -536,6 +539,7 @@ class CopyStore(
             update.suggestions?.let(::applySuggestions)
             update.resetMarker?.let(queries::saveResetMarker)
             queries.saveSyncedAt(update.syncedAt)
+            queries.saveComputerFormat(update.format.toLong())
             queries.saveFirstCopyDone()
         }
 
@@ -686,24 +690,25 @@ class CopyStore(
     /**
      * The person pressed [act] on the suggestion [id]: it waits in the copy until the computer takes it. A press on a
      * suggestion that already has one waiting replaces it, and so does a new press after a refusal. False when the copy
-     * holds no such suggestion.
+     * holds no such suggestion. [press] is the id of the press, another one each time.
      */
     fun requestSuggestionAct(
         id: String,
         act: SuggestionAct,
         at: String,
+        press: String = newPressId(),
     ): Boolean =
         queries.transactionWithResult {
             val known = suggestions().any { it.id == id }
-            if (known) queries.saveSuggestionAct(id, act.kind.name, act.option, at)
+            if (known) queries.saveSuggestionAct(id, act.kind.name, act.option, at, act.words, press)
             known
         }
 
     /** What waits for the computer, the oldest first. */
     fun suggestionActs(): List<WaitingAct> =
         queries
-            .listSuggestionActs { id, kind, option, _, refused ->
-                WaitingAct(id, SuggestionAct(ActKind.valueOf(kind), option), refused)
+            .listSuggestionActs { id, kind, option, refused, words, press ->
+                WaitingAct(id, SuggestionAct(ActKind.valueOf(kind), option, words), refused, press)
             }.executeAsList()
 
     /** The computer took the press on this suggestion (or it is done there already): it does not wait any more. */
@@ -728,7 +733,21 @@ class CopyStore(
     ) = queries.refuseSuggestionAct(reason, id)
 
     /** The waiting presses as a change signal, see [dashboardChanges]. */
-    internal fun suggestionActChanges(): Flow<Unit> = queries.listSuggestionActs { _, _, _, _, _ -> }.asFlow().map { }
+    internal fun suggestionActChanges(): Flow<Unit> =
+        queries
+            .listSuggestionActs {
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                ->
+            }.asFlow()
+            .map { }
+
+    /** The record of the sync as a change signal, see [dashboardChanges]. */
+    internal fun syncRecordChanges(): Flow<Unit> = queries.lastSync().asFlow().map { }
 
     /** A signal, not the suggestions: a change signal for the list, see [dashboardChanges]. */
     internal fun suggestionChanges(): Flow<Unit> = queries.listSuggestions().asFlow().map { }
@@ -846,3 +865,6 @@ class CopyStore(
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+@OptIn(ExperimentalUuidApi::class)
+private fun newPressId(): String = Uuid.random().toString()

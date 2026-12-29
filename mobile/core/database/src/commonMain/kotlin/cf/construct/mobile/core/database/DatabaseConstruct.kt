@@ -61,6 +61,15 @@ class DatabaseConstruct(
             .map { onDisk { Outcome.Ok(store.suggestionActs()) } }
             .distinctUntilChanged()
 
+    /** What the computer said at the last sync; a copy that cannot be read now says no, and a sync asks again. */
+    override val wordsTaken: Flow<Boolean> =
+        store
+            .syncRecordChanges()
+            .conflate()
+            .map { (onDisk { Outcome.Ok(store.syncRecord().computerFormat) } as? Outcome.Ok)?.value ?: 0 }
+            .map { it >= FORMAT_WORDS }
+            .distinctUntilChanged()
+
     override suspend fun actOnSuggestion(
         id: String,
         act: SuggestionAct,

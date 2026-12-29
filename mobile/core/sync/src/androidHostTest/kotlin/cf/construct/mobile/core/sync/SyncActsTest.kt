@@ -242,4 +242,102 @@ class SyncActsTest {
             assertEquals(SyncResult.Done, engine.sync())
             assertTrue(copy.suggestionActs().isEmpty())
         }
+
+    private val reply = SuggestionAct(ActKind.REPLY, words = "Name the author")
+
+    private fun sent(command: String) = computer.requests.filter { it["cmd"].toString().trim('"') == command }
+
+    @Test
+    fun theWordsOfThePersonAreSentWithTheIdOfThePress() =
+        runTest {
+            computer.format = 6
+            synced("a", "b", "c")
+            copy.requestSuggestionAct("a", reply, "t1", press = "p1")
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.INSTRUCT, words = "Ask Tobias"), "t2", press = "p2")
+            copy.requestSuggestionAct("c", SuggestionAct(ActKind.RUN, "do_it"), "t3", press = "p3")
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            val a = sent("sync-suggestion-reply").single()
+            assertEquals("""{"cmd":"sync-suggestion-reply","id":"a","reply":"Name the author","press":"p1"}""", "$a")
+            val b = sent("sync-suggestion-instruct").single()
+            assertEquals(
+                """{"cmd":"sync-suggestion-instruct","id":"b","instruction":"Ask Tobias","press":"p2"}""",
+                "$b",
+            )
+            assertEquals("\"p3\"", sent("sync-suggestion-run").single()["press"].toString())
+            assertTrue(copy.suggestionActs().isEmpty())
+            assertEquals(6, copy.syncRecord().computerFormat)
+        }
+
+    @Test
+    fun anAnswerThatWasLostIsAskedForAgainWithTheSameIdAndANewPressHasAnother() =
+        runTest {
+            computer.format = 6
+            synced("a")
+            copy.requestSuggestionAct("a", reply, "t1")
+            computer.dropAnswer = { it["cmd"].toString().contains("sync-suggestion-reply") }
+            assertTrue(engine.sync() is SyncResult.Missed)
+            computer.dropAnswer = { false }
+            assertEquals(SyncResult.Done, engine.sync())
+            copy.requestSuggestionAct("a", reply, "t2")
+            assertEquals(SyncResult.Done, engine.sync())
+
+            val ids = sent("sync-suggestion-reply").map { it["press"].toString() }
+            assertEquals(3, ids.size)
+            assertEquals(ids[0], ids[1])
+            assertEquals(2, ids.toSet().size)
+        }
+
+    @Test
+    fun anOlderComputerGetsNoWordsAndNoIdItDoesNotKnow() =
+        runTest {
+            computer.format = 5
+            synced("a", "b")
+            copy.requestSuggestionAct("a", reply, "t1")
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.RUN, "do_it"), "t2")
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(0, sent("sync-suggestion-reply").size)
+            assertNull(sent("sync-suggestion-run").single()["press"])
+            assertEquals(listOf("a"), copy.suggestionActs().map { it.suggestionId })
+        }
+
+    @Test
+    fun wordsAreNotDroppedForARunOfSomebodyElseNorForASuggestionThatIsClosed() =
+        runTest {
+            computer.format = 6
+            synced("a")
+            for (reason in listOf(
+                "busy",
+                "no open suggestion",
+                "reply elsewhere",
+                "no run to reply to",
+                "has option",
+            )) {
+                computer.actError = reason
+                copy.requestSuggestionAct("a", reply, "t1")
+                assertEquals(SyncResult.Done, engine.sync())
+                val waiting = copy.suggestionActs().single()
+                assertEquals(reason, waiting.refused)
+                assertEquals(reply, waiting.act)
+            }
+        }
+
+    @Test
+    fun wordsThatDoNotFitALineAreRefusedOnThePhoneAndCutNoSync() =
+        runTest {
+            computer.format = 6
+            synced("a")
+            copy.requestSuggestionAct("a", reply.copy(words = "\u0001".repeat(4000)), "t1")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(0, sent("sync-suggestion-reply").size)
+            assertEquals("invalid sync request", copy.suggestionActs().single().refused)
+
+            // The longest words of any script do fit.
+            copy.requestSuggestionAct("a", reply.copy(words = "\u4E2D".repeat(4000)), "t2")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(1, sent("sync-suggestion-reply").size)
+        }
 }

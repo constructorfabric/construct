@@ -238,6 +238,8 @@ struct Inner {
     own: std::sync::Mutex<HashSet<(String, String)>>,
     /// What stops the run going on a suggestion, by the suggestion's id.
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+    /// The presses of a phone that are being started now: the suggestion and the press.
+    starting: std::sync::Mutex<HashSet<(String, String)>>,
     /// What the last run of a suggestion has done so far, by the suggestion's id. In memory only:
     /// never written to the file, the log or the status, and gone with the suggestion or the data.
     progress: std::sync::Mutex<HashMap<String, progress::Progress>>,
@@ -392,6 +394,8 @@ struct RunRequest {
 struct Job<'a> {
     /// What the run records as the option it was started for.
     option: &'a str,
+    /// The id of the phone's press that asked for it.
+    press: Option<&'a str>,
     folder: PathBuf,
     /// The first part of the prompt: what to do.
     instruction: String,
@@ -464,6 +468,7 @@ impl Suggester {
                 queue: std::sync::Mutex::default(),
                 own: std::sync::Mutex::new(HashSet::new()),
                 runs: std::sync::Mutex::new(HashMap::new()),
+                starting: std::sync::Mutex::new(HashSet::new()),
                 progress: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
                 runner: std::sync::OnceLock::new(),
@@ -1282,6 +1287,7 @@ impl Suggester {
                 state,
                 run: None,
                 earlier: Vec::new(),
+                presses: Vec::new(),
             };
             match store.put(epoch, suggestion.clone()) {
                 Ok(Put::Added) => {
@@ -1380,6 +1386,18 @@ impl Suggester {
         context: &run::Context,
         agent: &dyn run::Agent,
     ) -> Result<store::Run, String> {
+        self.run_option_for(id, option, None, context, agent).await
+    }
+
+    /// [`Suggester::run_option`] for the `press` of a phone, which is kept with the run.
+    async fn run_option_for(
+        &self,
+        id: &str,
+        option: &str,
+        press: Option<&str>,
+        context: &run::Context,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
         let id = id.trim();
         let suggestion = self
             .inner
@@ -1397,7 +1415,7 @@ impl Suggester {
         // The numbers of Log my time are counted when the run starts, not when it was offered.
         if option == LOG_TIME || option == LOG_CHECKED {
             return self
-                .run_log_time(&suggestion, option == LOG_CHECKED, context, agent)
+                .run_log_time(&suggestion, option == LOG_CHECKED, press, context, agent)
                 .await;
         }
         let folder =
@@ -1413,6 +1431,7 @@ impl Suggester {
         };
         let job = Job {
             option,
+            press,
             folder,
             instruction,
             work: if implement {
@@ -1440,6 +1459,19 @@ impl Suggester {
         context: &run::Context,
         agent: &dyn run::Agent,
     ) -> Result<store::Run, String> {
+        self.run_instruction_for(id, instruction, None, context, agent)
+            .await
+    }
+
+    /// [`Suggester::run_instruction`] for the `press` of a phone, which is kept with the run.
+    async fn run_instruction_for(
+        &self,
+        id: &str,
+        instruction: &str,
+        press: Option<&str>,
+        context: &run::Context,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
         let id = id.trim();
         let text = Self::words_of(instruction, "an instruction")?;
         let suggestion = self
@@ -1457,6 +1489,7 @@ impl Suggester {
             .ok_or("no folder to work in")?;
         let job = Job {
             option: INSTRUCT,
+            press,
             folder,
             instruction: run::person_instruction(text),
             work: run::Work::Typed(text),
@@ -1512,8 +1545,9 @@ impl Suggester {
             message: String::new(),
             skills: Vec::new(),
             began: false,
+            reply_failed: String::new(),
         };
-        match self.inner.store.begin_run(id, started.clone()) {
+        match self.inner.store.begin_run(id, started.clone(), job.press) {
             Ok(store::Begin::Started) => {
                 if let Some(counted) = &job.counted {
                     let _ = self
@@ -1575,12 +1609,27 @@ impl Suggester {
         reply: &str,
         agent: &dyn run::Agent,
     ) -> Result<store::Run, String> {
+        self.reply_for(id, reply, None, agent).await
+    }
+
+    /// [`Suggester::reply`] for the `press` of a phone, which is kept with the run.
+    async fn reply_for(
+        &self,
+        id: &str,
+        reply: &str,
+        press: Option<&str>,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
         let id = id.trim();
         let reply = Self::words_of(reply, "a reply")?;
         if let Some(why) = self.time_log_reply_blocked(id) {
             return Err(why.into());
         }
-        let Ok(Some(run)) = self.inner.store.resume_run(id, |r| r.tool == agent.tool()) else {
+        let Ok(Some(run)) = self
+            .inner
+            .store
+            .resume_run(id, press, |r| r.tool == agent.tool())
+        else {
             return Err("no finished run to reply to".into());
         };
         self.ignore(&run.tool, &run.session);
@@ -1629,6 +1678,10 @@ impl Suggester {
                     reason.clone()
                 };
                 self.settle_run(id, before, &kept, &[], None, true)?;
+                // The message of a finished run stays, so the reason is kept beside it.
+                if finished {
+                    let _ = self.inner.store.reply_failed(id, &reason);
+                }
                 // A reply of Log my time that was cut off after it called a tool may have added
                 // time that no report says.
                 if run.option == LOG_TIME {
@@ -1700,14 +1753,22 @@ impl Suggester {
     /// back is the suggestion as it is, so the answer does not depend on how fast the agent
     /// failed.
     ///
+    /// `press` is the id the phone gave the press. A press that was done already (its answer was
+    /// lost on the way) runs nothing, and what comes back is the suggestion as it is.
+    ///
     /// # Errors
     /// One line of why nothing ran, as for [`Suggester::run_option`], and `runs are not
-    /// available` when the host gave no runner. The suggestion is as it was then.
-    pub fn begin_option(&self, id: &str, option: &str) -> Result<Suggestion, String> {
+    /// available` when the host gave no runner. The suggestion is as it was then. With `press`
+    /// also that the same press is being started now, from another connection of the phone.
+    pub fn begin_option(
+        &self,
+        id: &str,
+        option: &str,
+        press: Option<&str>,
+    ) -> Result<Suggestion, String> {
         let option = option.to_owned();
-        self.begin(id, move |suggester, id, context, agent| async move {
-            suggester
-                .run_option(&id, &option, &context, agent.as_ref())
+        self.begin(id, press, move |me, id, press, context, agent| async move {
+            me.run_option_for(&id, &option, press.as_deref(), &context, agent.as_ref())
                 .await
         })
     }
@@ -1717,11 +1778,15 @@ impl Suggester {
     ///
     /// # Errors
     /// One line of why nothing ran, as for [`Suggester::run_instruction`].
-    pub fn begin_instruction(&self, id: &str, instruction: &str) -> Result<Suggestion, String> {
-        let instruction = instruction.to_owned();
-        self.begin(id, move |suggester, id, context, agent| async move {
-            suggester
-                .run_instruction(&id, &instruction, &context, agent.as_ref())
+    pub fn begin_instruction(
+        &self,
+        id: &str,
+        instruction: &str,
+        press: Option<&str>,
+    ) -> Result<Suggestion, String> {
+        let words = instruction.to_owned();
+        self.begin(id, press, move |me, id, press, context, agent| async move {
+            me.run_instruction_for(&id, &words, press.as_deref(), &context, agent.as_ref())
                 .await
         })
     }
@@ -1731,30 +1796,53 @@ impl Suggester {
     ///
     /// # Errors
     /// One line of why nothing was sent, as for [`Suggester::reply`].
-    pub fn begin_reply(&self, id: &str, reply: &str) -> Result<Suggestion, String> {
+    pub fn begin_reply(
+        &self,
+        id: &str,
+        reply: &str,
+        press: Option<&str>,
+    ) -> Result<Suggestion, String> {
         let reply = reply.to_owned();
-        self.begin(id, move |suggester, id, _context, agent| async move {
-            suggester.reply(&id, &reply, agent.as_ref()).await
-        })
+        self.begin(
+            id,
+            press,
+            move |me, id, press, _context, agent| async move {
+                me.reply_for(&id, &reply, press.as_deref(), agent.as_ref())
+                    .await
+            },
+        )
     }
 
     /// Spawns `work` on the runner's runtime for the suggestion `id` and waits until it is going
     /// or over (see [`Suggester::begin_option`]).
-    fn begin<F, Fut>(&self, id: &str, work: F) -> Result<Suggestion, String>
+    fn begin<F, Fut>(&self, id: &str, press: Option<&str>, work: F) -> Result<Suggestion, String>
     where
-        F: FnOnce(Self, String, run::Context, Arc<dyn run::Agent>) -> Fut,
+        F: FnOnce(Self, String, Option<String>, run::Context, Arc<dyn run::Agent>) -> Fut,
         Fut: std::future::Future<Output = Result<store::Run, String>> + Send + 'static,
     {
         let runner = self.inner.runner.get().ok_or("runs are not available")?;
         let id = id.trim().to_owned();
+        // Held before the look at what was taken, so of two that come at once one starts.
+        let _starting = match press {
+            Some(press) => {
+                Some(Starting::new(self, &id, press).ok_or("this press is being started")?)
+            }
+            None => None,
+        };
         let suggestion = self
             .inner
             .store
             .get(&id)
             .ok_or("no open suggestion has this id")?;
-        // A suggestion that is running already is refused here. A run that begins after this
-        // look, from another phone or from the page, is not told from this one below: what
-        // comes back is the suggestion as it is kept, and it shows that run.
+        if press.is_some_and(|press| suggestion.took(press)) {
+            return Ok(suggestion);
+        }
+        // Whether what is kept `now` shows that the work began. A press is kept with its run, so
+        // a run of the page or of another phone is not taken for it.
+        let began = |now: &Suggestion| press.map_or(*now != suggestion, |press| now.took(press));
+        // A suggestion that is running already is refused here. Without a press, a run that begins
+        // after this look, from another phone or from the page, is not told from this one below:
+        // what comes back is the suggestion as it is kept, and it shows that run.
         if suggestion.is_running() {
             return Err("a run is going on this suggestion".into());
         }
@@ -1762,6 +1850,7 @@ impl Suggester {
         let task = runner.handle.spawn(work(
             self.clone(),
             id.clone(),
+            press.map(str::to_owned),
             context,
             Arc::clone(&runner.agent),
         ));
@@ -1775,11 +1864,12 @@ impl Suggester {
                 // An error is a refusal only while the suggestion is as it was: a run that began
                 // and failed at once is kept on it, and the phone is told what is kept.
                 return match self.inner.store.get(&id) {
-                    Some(now) if refused.is_none() || now != suggestion => Ok(now),
+                    Some(now) if refused.is_none() || began(&now) => Ok(now),
                     _ => Err(refused.unwrap_or_else(|| "no open suggestion has this id".into())),
                 };
             }
-            if self.inner.store.get(&id).is_some_and(|s| s.is_running()) {
+            let now = self.inner.store.get(&id);
+            if now.is_some_and(|s| began(&s) && (press.is_some() || s.is_running())) {
                 break;
             }
             std::thread::sleep(BEGIN_POLL);
@@ -2342,6 +2432,28 @@ struct Ended {
 
 /// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
 /// must not stay `Running`, which would block every later run on it.
+/// A press of a phone while it is being started; it ends with this.
+struct Starting<'a> {
+    suggester: &'a Suggester,
+    press: (String, String),
+}
+
+impl<'a> Starting<'a> {
+    /// `None` when the same press is being started already.
+    fn new(suggester: &'a Suggester, id: &str, press: &str) -> Option<Self> {
+        let press = (id.to_owned(), press.to_owned());
+        // Made only for the one that is in: a second one, dropped, would let the first go.
+        let new = lock(&suggester.inner.starting).insert(press.clone());
+        new.then(|| Self { suggester, press })
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        lock(&self.suggester.inner.starting).remove(&self.press);
+    }
+}
+
 struct RunGuard<'a> {
     suggester: &'a Suggester,
     id: String,

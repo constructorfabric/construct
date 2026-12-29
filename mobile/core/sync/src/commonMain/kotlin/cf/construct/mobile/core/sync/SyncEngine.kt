@@ -138,6 +138,7 @@ class SyncEngine(
                     chats = changed(check.chats, record.chatsToken) { chats(channel, progress) },
                     dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
                     suggestions = changed(check.suggestions, record.suggestionsToken) { channel.suggestions() },
+                    format = check.format,
                 ),
             )
         } catch (_: Cut) {

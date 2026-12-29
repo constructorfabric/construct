@@ -43,7 +43,8 @@ data class SuggestionTask(
 
 /**
  * A run of an option as the computer reports it. [message] is what the run ended with, or what it is doing; [skills]
- * are what it used; [began] is when it started (RFC 3339).
+ * are what it used; [sessionBegan] is whether the agent started, so that a run that failed can be gone on with;
+ * [replyFailed] is why the last reply to a finished run failed, which leaves the [message] as it was.
  */
 @Serializable
 data class SuggestionRun(
@@ -51,7 +52,8 @@ data class SuggestionRun(
     val option: String = "",
     val message: String = "",
     val skills: List<String> = emptyList(),
-    val began: String = "",
+    val sessionBegan: Boolean = false,
+    val replyFailed: String = "",
 )
 
 /** Time the suggestion would log to [ticket] for [day] (`2026-12-01`), in [minutes]. */
@@ -113,7 +115,26 @@ data class Suggestion(
                 state == STATE_CLOSED || run?.status == RunStatus.DONE -> SuggestionGroup.DONE
                 else -> SuggestionGroup.NEW
             }
+
+    /** Whether the last run ended and goes on with the person's words: it is done, or failed after it had begun. */
+    val takesReply: Boolean
+        get() =
+            when (run?.status) {
+                RunStatus.DONE -> true
+                RunStatus.FAILED -> state == STATE_OPEN && run.sessionBegan
+                RunStatus.RUNNING, null -> false
+            }
+
+    /** Whether the person can say what to do: it is new and offers nothing that runs the agent. */
+    val takesInstruction: Boolean
+        get() = group == SuggestionGroup.NEW && !takesReply && choices.all { it.id in NOT_RUN_BY_THE_AGENT }
 }
+
+/** The options that do not run the person's coding agent. */
+private val NOT_RUN_BY_THE_AGENT = setOf("add_item", "dismiss")
+
+/** The most characters of the person's words the computer takes. */
+const val MAX_WORDS = 4000
 
 /** The suggestions of the computer in the order it gave them (the newest first), split into the three lists. */
 fun List<Suggestion>.inGroup(group: SuggestionGroup): List<Suggestion> = filter { it.group == group }
@@ -121,18 +142,29 @@ fun List<Suggestion>.inGroup(group: SuggestionGroup): List<Suggestion> = filter 
 /** How many suggestions are new: the number the phone shows next to the entry to the page. */
 fun List<Suggestion>.newCount(): Int = count { it.group == SuggestionGroup.NEW }
 
-/** What the person can press on a suggestion: close it, dismiss it, or run one of its options. */
-enum class ActKind { CLOSE, DISMISS, RUN }
+/**
+ * What the person can do to a suggestion: close it, dismiss it, run one of its options, say what to do about one that
+ * offers nothing to run, or say what to change to a run that ended.
+ */
+enum class ActKind { CLOSE, DISMISS, RUN, INSTRUCT, REPLY }
 
-/** A press on a suggestion. [option] is the id of the option to run, and empty for a close or a dismiss. */
+/**
+ * A press on a suggestion. [option] is the id of the option to run, and [words] what the person wrote for an
+ * instruction or a reply; each is empty for the other presses. The words are the person's own: they are never logged.
+ */
 data class SuggestionAct(
     val kind: ActKind,
     val option: String = "",
+    val words: String = "",
 )
 
-/** A press the computer has not taken yet; [refused] is the computer's reason when it will not do it. */
+/**
+ * A press the computer has not taken yet; [refused] is the computer's reason when it will not do it. [press] is the id
+ * of the press: the computer does a press it gets twice only once.
+ */
 data class WaitingAct(
     val suggestionId: String,
     val act: SuggestionAct,
     val refused: String? = null,
+    val press: String = "",
 )
