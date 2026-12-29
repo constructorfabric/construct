@@ -45,6 +45,8 @@ pub mod act;
 pub mod chat_types;
 pub mod delete;
 pub mod live;
+mod memory;
+pub mod memory_types;
 pub mod objects;
 pub mod paired;
 pub mod pairing;

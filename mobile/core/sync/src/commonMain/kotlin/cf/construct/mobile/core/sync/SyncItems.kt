@@ -13,15 +13,12 @@ import kotlinx.serialization.json.booleanOrNull
 /** What the copy shows for an item of a chat that this app cannot show: one line, and the chat goes on. */
 const val UNKNOWN_ITEM_LINE = "Something here cannot be shown in this version of the app."
 
-/**
- * A thing of the computer's linked profile, or null for one in a shape this app does not know. The `fact` items
- * that come before the profile are the old four-category facts: the copy no longer keeps them.
- */
-internal fun thing(item: JsonObject): MemoryFact? =
+/** A thing of the computer's linked profile, or null for one in a shape this app does not know. */
+internal fun thing(one: SyncedObject): MemoryFact? =
     readOrNull {
-        item.text("kind").takeIf { it == "thing" }.required()
+        val item = one.body
         MemoryFact(
-            factId = item.text("id").required(),
+            factId = one.id,
             entityKind = item.text("entity_kind").required(),
             property = item.text("property").required(),
             value = item["value"]?.takeUnless { it is JsonNull }.required(),
@@ -32,27 +29,10 @@ internal fun thing(item: JsonObject): MemoryFact? =
         )
     }
 
-/**
- * An old four-category `fact` item as a thing, for a computer that sends no `thing` items (an agent from before the
- * linked profile, or a gear with no profile route): its facts are then the only profile it has.
- */
-internal fun legacyFact(item: JsonObject): MemoryFact? =
-    readOrNull {
-        item.text("kind").takeIf { it == "fact" }.required()
-        val kind = item.text("entity_kind").required().lowercase()
-        MemoryFact(
-            factId = item.text("id").required(),
-            entityKind = kind,
-            property = item.text("property").required(),
-            value = item["value"]?.takeUnless { it is JsonNull }.required(),
-            storedAt = item.text("time").required(),
-        )
-    }
-
 /** A link between two things of the profile, or null for one in a shape this app does not know. */
-internal fun link(item: JsonObject): MemoryLink? =
+internal fun link(one: SyncedObject): MemoryLink? =
     readOrNull {
-        item.text("kind").takeIf { it == "link" }.required()
+        val item = one.body
         MemoryLink(
             from = item.text("from").required(),
             link = item.text("link").required(),
@@ -62,11 +42,11 @@ internal fun link(item: JsonObject): MemoryLink? =
     }
 
 /** A tool that taught the profile a thing, or null for one in a shape this app does not know. */
-internal fun learned(item: JsonObject): MemoryLearned? =
+internal fun learned(one: SyncedObject): MemoryLearned? =
     readOrNull {
-        item.text("kind").takeIf { it == "learned" }.required()
+        val item = one.body
         MemoryLearned(
-            factId = item.text("id").required(),
+            factId = item.text("thing").required(),
             tool = item.text("tool").required(),
             count =
                 item

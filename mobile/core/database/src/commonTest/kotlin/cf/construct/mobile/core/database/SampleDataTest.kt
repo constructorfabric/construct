@@ -54,7 +54,12 @@ class SampleDataTest {
     fun theExampleMemoryMakesTheNextSyncReadTheComputersProfileAgain() {
         store.adoptComputer("A")
         store.applySync(
-            CopyUpdate("A", "2026-11-03T10:00:00Z", "m1", FactsUpdate("tf1", FakeConstruct.seededFacts)),
+            CopyUpdate(
+                "A",
+                "2026-11-03T10:00:00Z",
+                "m1",
+                types = listOf(store.factsOf(FactsUpdate("tf1", FakeConstruct.seededFacts))),
+            ),
         )
 
         store.useExampleMemory()

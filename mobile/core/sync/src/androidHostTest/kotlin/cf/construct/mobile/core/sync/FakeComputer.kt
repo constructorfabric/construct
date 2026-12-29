@@ -93,13 +93,13 @@ class FakeComputer(
     /** The requests, with a press that came as an object as the older command that asks the same. */
     val told: List<JsonObject> get() = requests.map(::asCommand)
 
-    /** The commands that were asked; what is asked of the chats by their types is named as the older command for it. */
-    fun commands(): List<String> = requests.map { asChatCommand(it).command() }
+    /** The commands that were asked; what is asked by a type is named as the older command for it. */
+    fun commands(): List<String> = requests.map { asOlderCommand(it).command() }
 
     fun dataCommands(): List<String> = commands().filter { it != "sync-check" }
 
     /** The requests of one command, in the order they were asked. */
-    fun asked(command: String): List<JsonObject> = requests.map(::asChatCommand).filter { it.command() == command }
+    fun asked(command: String): List<JsonObject> = requests.map(::asOlderCommand).filter { it.command() == command }
 
     private fun JsonObject.command() = getValue("cmd").jsonPrimitive.content
 
@@ -131,7 +131,7 @@ class FakeComputer(
             if (lostAfter?.let { requests.size >= it } == true) throw ComputerLost()
             requests += request
             askedItsWay = askedItsWay && isAskedItsWay(request)
-            val command = asChatCommand(request).command()
+            val command = asOlderCommand(request).command()
             beforeAnswer(command)
             val reply =
                 when {
@@ -228,10 +228,20 @@ class FakeComputer(
         val type = request["type"]!!.jsonPrimitive.content
         val held = types()[type]
         return when {
+            request.isOfMemory() && typesMemory -> memoryAnswer(type, request)
             type == LINE_TYPE && typesChats -> linesAnswer(request["of"]!!.jsonPrimitive.content, request)
             held == null -> failure("unknown type")
             else -> part(request, tokenOf(type, held), held)
         }
+    }
+
+    /** All of the Memory has one token, whichever of its types is asked. */
+    private fun memoryAnswer(
+        type: String,
+        request: JsonObject,
+    ): JsonObject {
+        val held = memoryObjects(facts).getValue(type)
+        return part(request, factsToken(), held.map { objectJson(type, it.id, it.body) })
     }
 
     private fun linesAnswer(
@@ -245,18 +255,33 @@ class FakeComputer(
     private fun tokenOf(
         type: String,
         held: List<JsonObject>,
-    ) = if (type == CHAT_TYPE) chatsToken() else "$type ${held.hashCode()}"
+    ) = when (type) {
+        CHAT_TYPE -> chatsToken()
+        THING_TYPE -> factsToken()
+        else -> "$type ${held.hashCode()}"
+    }
 
     private var askedItsWay = true
 
-    /** True when each request for the chats was asked the way the computer had them then: by types, or by a command. */
-    fun chatsWereAskedItsWay(): Boolean = askedItsWay
+    /** True when each request was asked the way the computer had it then: by types, or by a command. */
+    fun wasAskedItsWay(): Boolean = askedItsWay
 
     private fun isAskedItsWay(request: JsonObject): Boolean =
-        if (typesChats) request.command() !in CHAT_COMMANDS else asChatCommand(request) === request
+        when {
+            request.command() in CHAT_COMMANDS -> !typesChats
+            request.command() == "sync-facts" -> !typesMemory
+            else -> asOlderCommand(request) === request || if (request.isOfMemory()) typesMemory else typesChats
+        }
+
+    private fun JsonObject.isOfMemory() = text("type") in setOf(THING_TYPE, LINK_TYPE, LEARNED_TYPE)
 
     /** False makes it a computer that has types, and the chats by their older commands only. */
     var chatsAsTypes = true
+
+    /** False makes it a computer that has types, and its Memory by the older command only. */
+    var memoryAsTypes = true
+
+    private val typesMemory get() = memoryAsTypes && format >= FORMAT_TYPES
 
     private val typesChats get() = chatsAsTypes && format >= FORMAT_TYPES
 
@@ -266,13 +291,20 @@ class FakeComputer(
         val cards = suggestions?.filter { it.text("kind") == "suggestion" }?.map { it.asObject(CARD_TYPE) }
         val others = objects.mapValues { (type, held) -> held.map { objectJson(type, it.id, it.body) } }
         val headers = headers().map { it.asObject(CHAT_TYPE) }.takeIf { typesChats }
+        // The check names the things only: the links and what was learned are read with them.
+        val things = emptyList<JsonObject>().takeIf { typesMemory }
         return others +
-            listOf(CARD_TYPE to cards, CHAT_TYPE to headers).mapNotNull { (type, held) -> held?.let { type to it } }
+            listOf(CARD_TYPE to cards, CHAT_TYPE to headers, THING_TYPE to things).mapNotNull { (type, held) ->
+                held?.let {
+                    type to
+                        it
+                }
+            }
     }
 
     /** The turns or the delete of a chat, taken as the older command takes them and answered with the chat. */
     private fun putChat(request: JsonObject): JsonObject {
-        val command = asChatCommand(request)
+        val command = asOlderCommand(request)
         val done =
             when {
                 !typesChats -> failure("unknown type")
@@ -290,10 +322,11 @@ class FakeComputer(
         }
     }
 
-    /** The older command that asks what a request for a type of the chats asks; any other request as it is. */
-    private fun asChatCommand(request: JsonObject): JsonObject {
+    /** The older command for what a request for a type of the chats or of the Memory asks; any other as it is. */
+    private fun asOlderCommand(request: JsonObject): JsonObject {
         val older =
             when ((request["type"] as? JsonPrimitive)?.content) {
+                THING_TYPE, LINK_TYPE, LEARNED_TYPE -> "sync-facts"
                 CHAT_TYPE -> "sync-chats"
                 LINE_TYPE -> "sync-chat"
                 TURNS_TYPE -> "sync-push-chat"
@@ -352,7 +385,7 @@ class FakeComputer(
 
     /** The older command that asks what an action on a suggestion asks; any other request as it is. */
     private fun asCommand(request: JsonObject): JsonObject {
-        if (request["type"] != JsonPrimitive(ACTION_TYPE)) return asChatCommand(request)
+        if (request["type"] != JsonPrimitive(ACTION_TYPE)) return asOlderCommand(request)
         val body = request.getValue("body") as JsonObject
         val act = body["act"]!!.jsonPrimitive.content
         return buildJsonObject {

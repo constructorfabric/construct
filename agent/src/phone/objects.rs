@@ -15,7 +15,8 @@
 //!
 //! A type whose objects belong to objects of another type (the lines of a chat) is asked with `"of": "<id>"`, the id of
 //! the one they belong to. It is not in the check: a phone reads it when it reads what it belongs to, and holds it to the
-//! token of that.
+//! token of that. Types that are read together (a thing of the Memory and the links between them) have one token, and the
+//! check has it for one of them only.
 //!
 //! **Write.** `{"cmd": "sync-put", "type", "id", "body"}` gives the computer one object. The answer is `{"ok": true,
 //! "format", "type", "id", "object"}`: the object that is so because of it, which may be of another type (an action on a
@@ -65,6 +66,14 @@ pub trait Collection: Send + Sync {
     /// The GTS id of the type, with its version.
     fn type_id(&self) -> &str;
 
+    /// The token of the objects for the check, without reading them when it can be had without; `None` for a type that is
+    /// not in the check. A type that is read with another, and has its token, is not in the check but has a list.
+    ///
+    /// The inner error is a fixed reason why they cannot be read now.
+    fn token(&self) -> Option<Result<String, Reason>> {
+        Some(self.list()?.map(|listed| listed.token))
+    }
+
     /// Every object, in the order a phone shows them; `None` for a type that only comes from a phone, and for one that is
     /// read with [`Self::list_of`].
     ///
@@ -110,7 +119,7 @@ impl Types {
         self.0
             .iter()
             .filter_map(|collection| {
-                let token = collection.list()?.map_or(Value::Null, |l| json!(l.token));
+                let token = collection.token()?.map_or(Value::Null, Value::String);
                 Some((collection.type_id().to_owned(), token))
             })
             .collect()

@@ -25,15 +25,12 @@ internal fun olderTakes(
         else -> false
     }
 
-/** The computer, spoken to as one that has the chats as types. */
-internal fun ComputerChannel.withTypes(check: Check): ComputerChannel = if (check.typedChats) this else OlderChats(this)
-
 /**
  * An older computer has its own commands for the chats. A request for the types of the chats is asked with them, and
  * the answer is given back as the answer for the types. Any other request goes as it is. So the rules of the chats are
  * written once, for the types.
  */
-private class OlderChats(
+internal class OlderChats(
     private val computer: ComputerChannel,
 ) : ComputerChannel by computer {
     override fun ask(request: JsonObject): JsonObject =
@@ -53,18 +50,6 @@ private class OlderChats(
     }
 }
 
-/** The older request that lists what this one does; [renamed] is a key that has another name there. */
-private fun JsonObject.list(
-    command: String,
-    renamed: Pair<String, String>? = null,
-): JsonObject =
-    buildJsonObject {
-        put("cmd", command)
-        for ((key, value) in this@list) {
-            if (key != "cmd" && key != "type") put(if (key == renamed?.first) renamed.second else key, value)
-        }
-    }
-
 /** The older request that gives the computer what this object says. */
 internal fun JsonObject.told(command: String): JsonObject =
     buildJsonObject {
@@ -78,10 +63,7 @@ private fun JsonObject.listed(id: (JsonObject) -> String?): JsonObject {
     val items = get("items") as? JsonArray ?: return this
     val objects =
         items.filterIsInstance<JsonObject>().map { item ->
-            buildJsonObject {
-                id(item)?.let { put("id", it) }
-                put("body", JsonObject(item - "id"))
-            }
+            objectOf(id(item), item - "id")
         }
     return JsonObject(this + ("items" to JsonArray(objects)))
 }

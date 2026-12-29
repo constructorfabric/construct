@@ -1,15 +1,10 @@
 package cf.construct.mobile.core.sync
 
-import cf.construct.mobile.core.connection.ComputerAccess
-import cf.construct.mobile.core.connection.ComputerChannel
-import cf.construct.mobile.core.connection.ComputerReach
-import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,23 +27,6 @@ private const val PHONE_NEXT_TURN = "2026-11-05T09:10:00Z"
 
 /** The chats between the phone and the agent's own test program, a real process: turns, forks and deletes both ways. */
 class RealAgentChatsTest : RealAgentTest() {
-    /** The computer as a program before the types was: it tells of none, and has the older commands of the chats. */
-    private fun older(inner: ComputerAccess) =
-        object : ComputerAccess {
-            override suspend fun <T> reach(block: (ComputerChannel) -> T): ComputerReach<T> =
-                inner.reach { channel ->
-                    block(
-                        object : ComputerChannel by channel {
-                            override fun ask(request: JsonObject): JsonObject {
-                                val reply = channel.ask(request)
-                                val old = mapOf("format" to JsonPrimitive(FORMAT_TYPES - 1))
-                                return if ("format" in reply) JsonObject(reply - "types" + old) else reply
-                            }
-                        },
-                    )
-                }
-        }
-
     private fun chatData(name: String) =
         data(name).apply {
             chats = listOf(MadeUpData.chatOf(COMPUTER_CHAT, "Plan", computerLines()))

@@ -60,7 +60,7 @@ abstract class WholeSyncTest(
 
     /** A test that passes by the wrong requests would say nothing of the computer it is about. */
     @AfterTest
-    fun theChatsWereAskedTheWayTheComputerHasThem() = assertTrue(computer.chatsWereAskedItsWay())
+    fun everythingWasAskedTheWayTheComputerHasIt() = assertTrue(computer.wasAskedItsWay())
 
     /** A chat the user started on the phone, as the phone's own chat writes it. */
     private fun phoneChat() {
@@ -389,14 +389,7 @@ abstract class WholeSyncTest(
             computer.facts = listOf(fact("f1"), fact("f2"), fact("f3"), fact("f4"), fact("f5"))
             var changed = false
             computer.beforeAnswer = { command ->
-                if (command == "sync-facts" && computer.requests.count {
-                        it["cmd"] ==
-                            JsonPrimitive(
-                                "sync-facts",
-                            )
-                    } == 2 &&
-                    !changed
-                ) {
+                if (command == "sync-facts" && computer.asked("sync-facts").size == 2 && !changed) {
                     changed = true
                     computer.facts = listOf(fact("g1"), fact("g2"), fact("g3"))
                 }

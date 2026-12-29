@@ -25,9 +25,10 @@
 //! below 7 shows no steps of a run.
 //! Format 8 adds `types` to the check and the commands `sync-objects` and `sync-put`, for objects of
 //! any type (see [`objects`](super::objects)): a phone that sees a `format` below 8 uses the commands
-//! of each kind. The suggestions and the chats are types (see [`types`](super::types) and
-//! [`chat_types`](super::chat_types)); a phone uses the commands of the chats too when the check has
-//! no type of them. The older commands stay, and give the same.
+//! of each kind. The suggestions, the chats and the Memory are types (see [`types`](super::types),
+//! [`chat_types`](super::chat_types) and [`memory_types`](super::memory_types)); a phone uses the
+//! commands of a kind too when the check has no type of it. The older commands stay, and give the
+//! same.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
@@ -145,6 +146,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::chat_types::{CHAT_TYPE, Chats, Deletes, Lines, Turns};
+use super::memory::{self, Memory};
+use super::memory_types::{Learned, Links, THING_TYPE, Things};
 use super::objects::{Collection, Types};
 use super::steps::{self, Steps};
 use super::types::{Actions, CARD_TYPE, Cards};
@@ -510,7 +513,7 @@ fn for_the_phone(mut document: Value) -> Value {
     document
 }
 
-fn token(part: &str, basis: &str) -> String {
+pub(super) fn token(part: &str, basis: &str) -> String {
     digest(&[
         b"sync",
         &FORMAT.to_le_bytes(),
@@ -708,100 +711,6 @@ fn fold_into_other(list: &mut Vec<Value>) -> isize {
     change += encoded(&row);
     list.push(row);
     change + commas(list)
-}
-
-/// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
-fn thing_parts(raw: &Value) -> Option<(&str, &str, &str, &Value, &str)> {
-    let text = |key: &str| raw.get(key).and_then(Value::as_str);
-    Some((
-        text("fact_id")?,
-        text("entity_kind")?,
-        text("property")?,
-        raw.get("value")?,
-        text("stored_at")?,
-    ))
-}
-
-fn profile_items(profile: &ProfileRead) -> Vec<Value> {
-    let ids: BTreeSet<&str> = profile
-        .nodes
-        .iter()
-        .filter_map(|n| thing_parts(n).map(|(id, ..)| id))
-        .collect();
-    let mut things = Vec::new();
-    let mut links = Vec::new();
-    let mut learned = Vec::new();
-    for raw in &profile.nodes {
-        let text = |key: &str| raw.get(key).and_then(Value::as_str);
-        let Some((id, kind, property, value, time)) = thing_parts(raw) else {
-            continue;
-        };
-        let mut item = json!({
-            "kind": "thing",
-            "id": id,
-            "entity_kind": kind,
-            "property": property,
-            "value": value,
-            "time": time,
-        });
-        if let Some(space) = value.get("space").and_then(Value::as_str) {
-            item["space"] = json!(space);
-        }
-        if let Some(owner) = text("owner") {
-            item["owner"] = json!(owner);
-        }
-        things.push(item);
-        let Some(detail) = profile.details.get(id) else {
-            continue;
-        };
-        for group in detail["neighbours"].as_array().into_iter().flatten() {
-            let Some(link) = group["link"].as_str() else {
-                continue;
-            };
-            for neighbour in group["neighbours"].as_array().into_iter().flatten() {
-                // A link to a node that is not on the page (forgotten, or cut off) is left out.
-                let (Some("out"), Some(to)) = (
-                    neighbour["direction"].as_str(),
-                    neighbour["node"]["fact_id"]
-                        .as_str()
-                        .filter(|to| ids.contains(to)),
-                ) else {
-                    continue;
-                };
-                links.push(json!({
-                    "kind": "link",
-                    "from": id,
-                    "link": link,
-                    "to": to,
-                    "fields": neighbour.get("fields").cloned().unwrap_or_else(|| json!({})),
-                }));
-            }
-        }
-        for source in detail["learned_from"].as_array().into_iter().flatten() {
-            if let (Some(tool), Some(count)) = (source["tool"].as_str(), source["count"].as_u64()) {
-                learned.push(json!({"kind": "learned", "id": id, "tool": tool, "count": count}));
-            }
-        }
-    }
-    things.extend(links);
-    things.extend(learned);
-    things
-}
-
-fn fact_item(raw: &Value) -> Option<Value> {
-    let text = |key: &str| raw.get(key).and_then(Value::as_str);
-    let mut item = json!({
-        "kind": "fact",
-        "id": text("fact_id")?,
-        "entity_kind": text("entity_kind")?,
-        "property": text("property")?,
-        "value": raw.get("value")?,
-        "time": text("stored_at")?,
-    });
-    if let Some(tool) = text("tool") {
-        item["tool"] = json!(tool);
-    }
-    Some(item)
 }
 
 /// What a request asks, read: the command's `after`, and a chat's `id`.
@@ -1115,24 +1024,19 @@ pub struct Engine {
     erasures: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     counted: std::sync::atomic::AtomicUsize,
     page_time: Duration,
-    /// The facts read last, kept while the profile stays at the version they were read at.
-    facts_kept: Mutex<Option<KeptFacts>>,
+    memory: Arc<Memory>,
     /// The types a phone reads and writes with `sync-objects` and `sync-put`.
     types: Types,
-}
-
-/// The facts of one read, with what they stand for: the version of the profile they were read
-/// at and how many erasures had begun by then.
-struct KeptFacts {
-    version: u64,
-    erasures: u64,
-    read: Arc<FactsRead>,
 }
 
 impl Engine {
     #[must_use]
     pub fn new(data: Arc<dyn Data>, calendar: Arc<dyn Calendar>) -> Self {
+        let memory = Arc::new(Memory::new(Arc::clone(&data)));
         let mut types = Types::default();
+        types.add(Arc::new(Things(Arc::clone(&memory))));
+        types.add(Arc::new(Links(Arc::clone(&memory))));
+        types.add(Arc::new(Learned(Arc::clone(&memory))));
         types.add(Arc::new(Cards(Arc::clone(&data))));
         types.add(Arc::new(Actions(Arc::clone(&data))));
         types.add(Arc::new(Chats(Arc::clone(&data))));
@@ -1147,7 +1051,7 @@ impl Engine {
             erasures: None,
             counted: std::sync::atomic::AtomicUsize::new(0),
             page_time: PAGE_TIME,
-            facts_kept: Mutex::new(None),
+            memory,
             types,
         }
     }
@@ -1178,6 +1082,7 @@ impl Engine {
         erasing: Arc<dyn Fn() -> bool + Send + Sync>,
         erasures: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Self {
+        self.memory.kept_until(Arc::clone(&erasures));
         self.erasing = Some(erasing);
         self.erasures = Some(erasures);
         self
@@ -1268,15 +1173,14 @@ impl Engine {
     }
 
     fn check(&self) -> Value {
-        let facts = self.facts_token().map_or(Value::Null, Value::String);
         let dashboard = self.plan().map_or(Value::Null, |d| Value::String(d.token));
         let types = self.types.tokens();
         json!({
             "ok": true,
             "format": FORMAT,
             "tokens": {
-                "facts": facts,
                 // The same tokens as the ones of the types, so each is read once for a check.
+                "facts": types.get(THING_TYPE),
                 "chats": types.get(CHAT_TYPE),
                 "dashboard": dashboard,
                 "suggestions": types.get(CARD_TYPE),
@@ -1285,74 +1189,11 @@ impl Engine {
         })
     }
 
-    fn facts_token(&self) -> Result<String, Reason> {
-        // A profile with no version has no natural token: the facts themselves are the basis.
-        if let Some(version) = self.data.facts_version()? {
-            return Ok(token("facts", &format!("v{version}")));
-        }
-        let read = self.data.facts()?;
-        Ok(token("facts", &Self::facts_basis(&read)))
-    }
-
-    fn facts_basis(read: &FactsRead) -> String {
-        match read.version {
-            Some(version) => format!("v{version}"),
-            None => digest(
-                &read
-                    .facts
-                    .iter()
-                    .filter_map(fact_item)
-                    .chain(profile_items(&read.profile))
-                    .map(|i| i.to_string())
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .map(String::as_bytes)
-                    .collect::<Vec<_>>(),
-            ),
-        }
-    }
-
-    /// The facts, read from the data once for every page of a pass.
-    ///
-    /// A pass over the facts is several requests, and each one needs the same read; a person with
-    /// a big profile cannot be read again for each page within a phone's wait. The read is kept
-    /// while the version of the profile (which is also what the token stands for) and the number
-    /// of erasures are the ones it was read at, and a read that comes while another is going on
-    /// waits for it. A profile with no version is read for each request, as there is nothing to
-    /// tell that it did not change.
-    fn facts_read(&self) -> Result<Arc<FactsRead>, Reason> {
-        let mut kept = crate::sync::lock(&self.facts_kept);
-        let now = self.data.facts_version()?;
-        let erasures = self.erasure_count();
-        if let (Some(version), Some(held)) = (now, kept.as_ref())
-            && held.version == version
-            && held.erasures == erasures
-        {
-            return Ok(Arc::clone(&held.read));
-        }
-        let read = Arc::new(self.data.facts()?);
-        // Keyed by the version the read started at: when the facts moved on meanwhile, the next
-        // request sees a newer version and reads again.
-        *kept = read.version.map(|version| KeptFacts {
-            version,
-            erasures,
-            read: Arc::clone(&read),
-        });
-        Ok(read)
-    }
-
     fn facts(&self, ask: &Ask) -> Value {
-        let Ok(read) = self.facts_read() else {
+        let Ok(read) = self.memory.read() else {
             return failure("facts unavailable");
         };
-        let token = token("facts", &Self::facts_basis(&read));
-        let items: Vec<Value> = read
-            .facts
-            .iter()
-            .filter_map(fact_item)
-            .chain(profile_items(&read.profile))
-            .collect();
-        page(&token, &items, ask.after)
+        page(&memory::token_of(&read), &memory::items(&read), ask.after)
     }
 
     pub(super) fn chats_token(chats: &[ChatRead]) -> String {

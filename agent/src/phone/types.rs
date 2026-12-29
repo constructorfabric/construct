@@ -9,7 +9,7 @@
 //! * [`ACTION_TYPE`]: what the person pressed on a suggestion. A phone sends it and never reads it. Its id is the id of the
 //!   press, so one that is sent again starts nothing twice (see [`super::act`]). The computer answers with the card.
 //!
-//! The types of a chat are in [`super::chat_types`].
+//! The types of a chat are in [`super::chat_types`], and those of the Memory in [`super::memory_types`].
 
 // The structs give the schemas. The bodies are written and read as JSON, and the tests check them against the types.
 

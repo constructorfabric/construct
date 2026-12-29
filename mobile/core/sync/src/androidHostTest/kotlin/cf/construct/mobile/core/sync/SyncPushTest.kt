@@ -52,7 +52,7 @@ abstract class ChatsSentTest(
 
     /** A test that passes by the wrong requests would say nothing of the computer it is about. */
     @AfterTest
-    fun theChatsWereAskedTheWayTheComputerHasThem() = assertTrue(computer.chatsWereAskedItsWay())
+    fun everythingWasAskedTheWayTheComputerHasIt() = assertTrue(computer.wasAskedItsWay())
 
     private fun at(second: Int) = "2026-11-04T10:%02d:%02dZ".format(second / 60, second % 60)
 
