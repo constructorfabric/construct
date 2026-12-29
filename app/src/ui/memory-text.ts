@@ -21,8 +21,49 @@ export function tabLabel(kind: string, space: Space): string {
   if (known(key)) {
     return t(key);
   }
-  const noun = fieldName(kind);
-  return noun.endsWith('s') ? noun : `${noun}s`;
+  return plural(fieldName(kind));
+}
+
+/** Nouns whose plural no rule gives: the irregular ones, and the ones that stay the same. */
+const irregular: ReadonlyMap<string, string> = new Map([
+  ['child', 'children'],
+  ['person', 'people'],
+  ['man', 'men'],
+  ['woman', 'women'],
+  ['quiz', 'quizzes'],
+  ['criterion', 'criteria'],
+  ['data', 'data'],
+  ['media', 'media'],
+  ['information', 'information'],
+  ['feedback', 'feedback'],
+  ['knowledge', 'knowledge'],
+  ['research', 'research'],
+  ['software', 'software'],
+  ['equipment', 'equipment'],
+]);
+
+/** The plural of a name of one or more words: its last word changes, "Code repository" gives "Code repositories". */
+function plural(noun: string): string {
+  const head = noun.slice(0, noun.lastIndexOf(' ') + 1);
+  return head + pluralWord(noun.slice(head.length));
+}
+
+function pluralWord(word: string): string {
+  const lower = word.toLowerCase();
+  const known = irregular.get(lower);
+  if (known !== undefined) {
+    return word === lower ? known : known.charAt(0).toUpperCase() + known.slice(1);
+  }
+  if (/[^aeiou]y$/i.test(word)) {
+    return `${word.slice(0, -1)}ies`;
+  }
+  if (/sis$/i.test(word)) {
+    return `${word.slice(0, -2)}es`;
+  }
+  if (/(?:ss|as|us|zz|x|ch|sh)$/i.test(word)) {
+    return `${word}es`;
+  }
+  return word.endsWith('s') ? word : `${word}s`;
 }
 
 /** The list a thing's page belongs to: "Work · Products"; Memory while the thing is not known. */

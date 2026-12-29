@@ -14,7 +14,7 @@ pub struct SessionInfo {
     pub last_time: String,
     /// The text of the first user turn; empty when there is none.
     pub first_user_text: String,
-    /// When the conversation was deleted (see `handoff::deleted_at`); its records stay.
+    /// When the conversation was deleted (see `handoff::deleted_at`).
     pub deleted_at: Option<String>,
 }
 
@@ -44,6 +44,18 @@ pub trait Records: Send {
     /// # Errors
     /// When they cannot be made durable.
     fn flush_session(&mut self, source: &str, session: &str) -> io::Result<()>;
+
+    /// Replace the records of a session with `records`, in one step: a crash leaves the old
+    /// records or the new ones, and none of the old ones is left on the disk after.
+    ///
+    /// # Errors
+    /// When the session cannot be replaced.
+    fn replace_session(
+        &mut self,
+        source: &str,
+        session: &str,
+        records: &[Record],
+    ) -> io::Result<()>;
 
     /// Remove every session of a source.
     ///

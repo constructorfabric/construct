@@ -37,12 +37,26 @@ pub struct Reader {
     finished: bool,
     /// The text of the `result`, lower case. Kept in memory to tell a failure, never logged.
     said: String,
+    /// The `result` is an error that says the account cannot use the model asked for.
+    model_unavailable: bool,
+    /// What the turn used, as the `result` says.
+    used: Option<crate::spend::Used>,
 }
 
 impl Reader {
     #[must_use]
+    pub fn used(&self) -> Option<crate::spend::Used> {
+        self.used
+    }
+
+    #[must_use]
     pub fn produced(&self) -> bool {
         self.produced
+    }
+
+    #[must_use]
+    pub fn model_unavailable(&self) -> bool {
+        self.model_unavailable
     }
 
     #[must_use]
@@ -188,6 +202,7 @@ impl Reader {
     }
 
     fn result(&mut self, v: &Value) -> Outcome {
+        self.used = Some(crate::claude_model::Spent::of(v).used());
         self.said = v["result"]
             .as_str()
             .unwrap_or_default()
@@ -195,6 +210,7 @@ impl Reader {
         if v["is_error"].as_bool() != Some(true) && v["subtype"] == "success" {
             return Outcome::Done;
         }
+        self.model_unavailable = crate::claude_model::model_unavailable(v);
         if self.limit_hit || usage_limit(&self.said) {
             return Outcome::Failed(self.limit_reason());
         }

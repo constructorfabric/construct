@@ -15,12 +15,13 @@ class MemoryTextTest {
     }
 
     @Test
-    fun anAbandonedThingHasAPlainBadgeWithNoDotAsOnlyARunningOrNewThingHasOne() {
+    fun anAbandonedThingHasAPlainBadgeWithNoDotAsTheOtherStatusesHaveOne() {
         assertEquals(Tone.Neutral, statusTone("Abandoned"))
-        assertEquals(Tone.Neutral, statusTone("Paused"))
+        assertEquals(Tone.Warning, statusTone("Paused"))
         assertEquals(Tone.Success, statusTone("Active"))
         assertEquals(Tone.Info, statusTone("Pilot"))
         assertEquals(false, statusDot("Abandoned"))
+        assertEquals(true, statusDot("Paused"))
         assertEquals(true, statusDot("Active"))
         assertEquals(true, statusDot("In development"))
     }

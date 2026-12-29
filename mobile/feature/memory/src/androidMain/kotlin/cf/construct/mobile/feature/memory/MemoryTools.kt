@@ -36,22 +36,21 @@ internal fun toolLetter(tool: String): String = initials(tool).take(1)
 @Composable
 internal fun ToolMarks(tools: List<String>) {
     if (tools.isEmpty()) return
-    val chart = LocalDesignColors.current.chart
     Row(
         Modifier.semantics { contentDescription = "Read from " + tools.joinToString() },
         horizontalArrangement = Arrangement.spacedBy(TOOL_GAP.dp),
     ) {
-        tools.forEach { tool -> ToolMark(tool, chart[shadeOf(tool) % chart.size]) }
+        tools.forEach { ToolMark(it) }
     }
 }
 
-/** One tool as a round mark with its first letter. */
+/** One tool as a round mark with its first letter, in the colour the design gives the tool. */
 @Composable
 internal fun ToolMark(
     tool: String,
-    color: Color,
     size: Int = TOOL_MARK,
 ) {
+    val color = Color(OPAQUE or toolColorOf(tool).toLong())
     Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
         val letter = (size * TOOL_LETTER).sp
         // The line is as tall as the letter and centred, so a small mark does not push the letter down.
@@ -65,6 +64,7 @@ internal fun ToolMark(
     }
 }
 
+private const val OPAQUE = 0xFF000000L
 private const val TOOL_MARK = 16
 private const val TOOL_GAP = 4
 private const val TOOL_LETTER = 0.56f
@@ -73,8 +73,7 @@ private val CenteredLine = LineHeightStyle(LineHeightStyle.Alignment.Center, Lin
 /** A tool as the lead of a row: a larger round mark with its first letter. */
 @Composable
 internal fun ToolLead(tool: String) {
-    val chart = LocalDesignColors.current.chart
-    ToolMark(tool, chart[shadeOf(tool) % chart.size], size = TOOL_LEAD)
+    ToolMark(tool, size = TOOL_LEAD)
 }
 
 private const val TOOL_LEAD = 32
@@ -84,13 +83,30 @@ private const val TOOL_LEAD = 32
 internal fun LearnsFromNote(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+) = SettingsNote(
+    "Construct learns this from your connected tools. ",
+    "Choose what it reads",
+    "",
+    onOpenSettings,
+    modifier.padding(horizontal = Spacing.XS.dp),
+)
+
+/** A quiet line of text with a [link] to Settings in it, between [before] and [after]. */
+@Composable
+internal fun SettingsNote(
+    before: String,
+    link: String,
+    after: String,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val ink = LocalDesignColors.current.primaryText
     val text =
         buildAnnotatedString {
-            append("Construct learns this from your connected tools. ")
-            val link = TextLinkStyles(SpanStyle(color = scheme.primary, fontWeight = FontWeight.Medium))
-            withLink(LinkAnnotation.Clickable("settings", link) { onOpenSettings() }) { append("Choose what it reads") }
+            append(before)
+            val style = TextLinkStyles(SpanStyle(color = ink, fontWeight = FontWeight.Medium))
+            withLink(LinkAnnotation.Clickable("settings", style) { onOpenSettings() }) { append(link) }
+            append(after)
         }
-    Text(text, modifier.padding(horizontal = Spacing.XS.dp), color = scheme.onSurfaceVariant, fontSize = 13.sp)
+    Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MemoryType.meta)
 }

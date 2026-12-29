@@ -35,6 +35,7 @@ function start(
     read: vi.fn(async () => current),
     readStatus: vi.fn(async () => status),
     readSetup: vi.fn(async () => ({ ok: false as const, error: '' })),
+    readFirstReadCost: vi.fn(async () => ({ ok: false as const, error: '' })),
     readToday: vi.fn(async () => null),
   };
   const started = startCollectionTray(platform, {
@@ -256,6 +257,19 @@ describe('startCollectionTray', () => {
     await ready('Construct: Collecting. Accessibility is not allowed');
     item('Allow Accessibility…')?.click?.();
     expect(calls).toEqual(['pane accessibility']);
+    started.stop();
+  });
+
+  it('opens the model settings when the model refuses its key', async () => {
+    const { started, calls, item, ready } = start('darwin', settingsResult(true), undefined, {
+      ...running,
+      state: 'running',
+      chat: { harness: 'model', label: 'my model' },
+      modelState: 'key_rejected',
+    });
+    await ready('Construct: Collecting. The chat has nothing to run on');
+    item('Set a model…')?.click?.();
+    expect(calls).toEqual(['page model']);
     started.stop();
   });
 

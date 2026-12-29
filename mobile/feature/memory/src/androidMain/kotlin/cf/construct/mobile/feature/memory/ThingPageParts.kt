@@ -1,36 +1,40 @@
 package cf.construct.mobile.feature.memory
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cf.construct.mobile.core.designsystem.Avatar
 import cf.construct.mobile.core.designsystem.Badge
-import cf.construct.mobile.core.designsystem.DesignIcons
+import cf.construct.mobile.core.designsystem.Design
 import cf.construct.mobile.core.designsystem.LocalDesignColors
-import cf.construct.mobile.core.designsystem.RowDivider
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tile
-import cf.construct.mobile.core.designsystem.TitledCard
-import cf.construct.mobile.core.designsystem.Tone
+import cf.construct.mobile.core.designsystem.lucide
 
 /** The colour of the lead of a thing: the same thing has the same colour on every page. */
 @Composable
@@ -54,90 +58,35 @@ internal fun ThingLead(
     }
 }
 
-/** The quiet icon before the title of a card of a thing's page. */
-@Composable
-internal fun CardIcon(icon: ImageVector) {
-    Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** One entry of a card: [main] text (crossed out when done) and a quiet line of [meta] parts under it. */
-@Composable
-internal fun Entry(
-    main: String,
-    meta: List<@Composable () -> Unit>,
-    done: Boolean = false,
-    extra: String? = null,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-    ) {
-        if (done) {
-            Icon(
-                DesignIcons.check,
-                contentDescription = "Done",
-                Modifier.size(18.dp),
-                tint = LocalDesignColors.current.success,
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(
-                main,
-                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (done) TextDecoration.LineThrough else null,
-            )
-            if (extra != null) Text(extra, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-            if (meta.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) { meta.forEach { it() } }
-            }
-        }
-    }
-}
-
-/** A quiet word of an entry's meta line. */
-@Composable
-internal fun MetaText(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-}
-
-/** The due mark of an item as a badge: red when overdue, yellow when due soon, outlined otherwise. */
-@Composable
-internal fun DueBadge(
-    text: String,
-    tone: DueTone?,
-    done: Boolean,
-) {
-    val badgeTone =
-        when {
-            done -> Tone.Outline
-            tone == DueTone.OVERDUE -> Tone.Danger
-            tone == DueTone.SOON -> Tone.Warning
-            else -> Tone.Outline
-        }
-    Badge(text, tone = badgeTone)
-}
-
 /** The lines of a card that tell a name and a value, such as the details of a thing. */
 @Composable
 internal fun KeyValues(rows: List<PageRow>) {
-    Column(Modifier.padding(horizontal = Spacing.L.dp)) {
+    Column(
+        Modifier.padding(start = Spacing.L.dp, end = Spacing.L.dp, bottom = MemoryGaps.parts + MemoryGaps.details),
+    ) {
         rows.forEachIndexed { index, row ->
-            if (index > 0) RowDivider(0)
+            if (index > 0) Hairline(0.dp)
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(vertical = MemoryGaps.cards),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.L.dp),
             ) {
-                Text(row.label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                Text(
+                    row.label,
+                    Modifier.widthIn(max = LABEL_MAX).alignByBaseline(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MemoryType.detail,
+                )
+                val ticket = isTicket(row.value)
                 Text(
                     row.value,
-                    Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+                    Modifier.weight(1f).alignByBaseline(),
+                    color =
+                        if (ticket) {
+                            LocalDesignColors.current.primaryText
+                        } else {
+                            MaterialTheme.colorScheme.onBackground
+                        },
+                    style = if (ticket) MemoryType.ticket else MemoryType.detailValue,
                     textAlign = TextAlign.End,
                 )
             }
@@ -151,32 +100,98 @@ internal fun MetricCard(
     metric: PageMetric,
     modifier: Modifier = Modifier,
 ) {
-    cf.construct.mobile.core.designsystem.DesignCard(modifier.testTag("thing-metric")) {
+    CardSurface(modifier.testTag("thing-metric")) {
         Column(
-            Modifier.padding(horizontal = 14.dp, vertical = Spacing.M.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            Modifier.padding(horizontal = MemoryGaps.card, vertical = Spacing.M.dp),
+            verticalArrangement = Arrangement.spacedBy(MemoryGaps.lines),
         ) {
             MetaText(metric.label)
-            Text(
-                metric.value,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Text(metric.value, color = MaterialTheme.colorScheme.onBackground, style = MemoryType.metric)
             if (metric.note.isNotEmpty()) MetaText(metric.note)
         }
     }
 }
 
-/** The decisions, which come first as in the design. */
-internal fun LazyListScope.decisions(page: ThingPage) {
-    if (page.decisions.isEmpty()) return
-    item {
-        TitledCard("Latest decisions", lead = { CardIcon(ThingIcons.decisions) }) {
-            page.decisions.forEachIndexed { index, decision ->
-                if (index > 0) RowDivider()
-                Entry(decision.text, meta = listOf({ MetaText(shortDay(decision.date, page.todayYear)) }))
+/** A row of a card: a [lead], the [title] with the [kind] of the thing after it, a quiet line and an end. */
+@Composable
+internal fun PageRowLine(
+    title: String,
+    modifier: Modifier = Modifier,
+    kind: String? = null,
+    sub: String = "",
+    lead: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    trail: @Composable RowScope.() -> Unit = {},
+) {
+    val tap = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Row(
+        modifier
+            .fillMaxWidth()
+            .then(tap)
+            .heightIn(min = Design.rowMin)
+            .padding(horizontal = Spacing.L.dp, vertical = MemoryGaps.row),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+    ) {
+        lead?.invoke()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MemoryGaps.lines)) {
+            // The kind stays beside a short name and goes under a long one.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, color = MaterialTheme.colorScheme.onBackground, style = MemoryType.name)
+                if (kind != null) Badge(kind, compact = true)
+            }
+            if (sub.isNotEmpty()) {
+                Text(
+                    sub,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MemoryType.meta,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+        trail()
+    }
+}
+
+/** The quiet text at the end of a row, such as a count or a time. */
+@Composable
+internal fun RowEnd(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MemoryType.detail)
+}
+
+/** The faint chevron at the end of a row that opens a page. */
+@Composable
+internal fun RowChevron() {
+    Icon(
+        chevron,
+        contentDescription = null,
+        Modifier.size(18.dp).alpha(CHEVRON_ALPHA),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+private val chevron = lucide("chevron-right", "m9 18 6-6-6-6")
+private const val CHEVRON_ALPHA = 0.55f
+
+/** Ask Construct: a soft pill, as wide as its words. */
+@Composable
+internal fun AskButton(onClick: () -> Unit) {
+    val design = LocalDesignColors.current
+    Row(
+        Modifier
+            .height(Design.button)
+            .clip(CircleShape)
+            .background(design.primarySoft)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.M.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
+    ) {
+        Icon(ThingIcons.ask, contentDescription = null, Modifier.size(18.dp), tint = design.primaryText)
+        Text("Ask Construct", color = design.primaryText, style = MemoryType.detailValue)
     }
 }

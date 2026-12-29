@@ -133,8 +133,10 @@ import {
   MEMORY_CLIENT_GET_CHANNEL,
 } from './memory-client-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
+import { createFirstReadCostHandler } from './first-read-cost-calls';
 import {
   SETUP_CANCEL_CHANNEL,
+  SETUP_ESTIMATE_CHANNEL,
   SETUP_START_CHANNEL,
   SETUP_STATUS_CHANNEL,
 } from './dashboard-setup-protocol';
@@ -762,6 +764,7 @@ function startApp(): void {
     handleWorkspace(SETUP_START_CHANNEL, () => setup.start());
     handleWorkspace(SETUP_STATUS_CHANNEL, () => setup.status());
     handleWorkspace(SETUP_CANCEL_CHANNEL, () => setup.cancel());
+    handleWorkspace(SETUP_ESTIMATE_CHANNEL, () => setup.estimate());
     // The window never opens a page itself: a link of an answer comes here, and only a web address
     // goes on to the system browser.
     const openLink = createLinkHandler((address) => shell.openExternal(address));
@@ -926,6 +929,10 @@ function startApp(): void {
         save: (input) => traySettings.saveCollection(input),
         readStatus: () => readAgentStatus(process.env, process.platform),
         readSetup: () => traySetup.status(),
+        readFirstReadCost: createFirstReadCostHandler({
+          env: process.env,
+          platform: process.platform,
+        }),
         readToday: () => todayTracked(trayDashboard, new Date()),
         openPane: (grant) => {
           const address = systemPaneAddress(grant);

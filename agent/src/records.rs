@@ -234,6 +234,29 @@ impl SessionFile {
     }
 }
 
+/// Puts `lines` in place of the file at `path` in one step (a new file, then a rename), so that a
+/// crash leaves the old file or the new one. With no lines the file is removed.
+fn replace_file(path: &Path, lines: &str) -> io::Result<()> {
+    if lines.is_empty() {
+        return fs::remove_file(path);
+    }
+    let temp = path.with_extension("tmp");
+    let written = private_options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(lines.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
 /// [`Sink`] on plain files under a data directory.
 pub struct FileSink {
     dir: PathBuf,
@@ -493,29 +516,38 @@ impl FileSink {
                 continue;
             }
             self.unsynced.remove(&path);
-            if kept.is_empty() {
-                fs::remove_file(&path)?;
-            } else {
-                let temp = path.with_extension("tmp");
-                let written = private_options()
-                    .create(true)
-                    .truncate(true)
-                    .write(true)
-                    .open(&temp)
-                    .and_then(|mut file| {
-                        file.write_all(kept.as_bytes())?;
-                        file.sync_all()
-                    })
-                    .and_then(|()| fs::rename(&temp, &path));
-                if written.is_err() {
-                    let _ = fs::remove_file(&temp);
-                }
-                written?;
-            }
+            replace_file(&path, &kept)?;
             sync_dir(&dir)?;
             removed += dropped;
         }
         Ok(removed)
+    }
+
+    /// Replaces the records of one session with `records`, in one step (a new file, then a
+    /// rename); a session left with no record has no file. What this sink remembers of the old
+    /// file is forgotten.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be replaced or removed.
+    pub fn replace_session(
+        &mut self,
+        tool: &str,
+        session: &str,
+        records: &[Record],
+    ) -> io::Result<()> {
+        let path = self.session_path(tool, session);
+        self.sessions.remove(&path);
+        self.unsynced.remove(&path);
+        let mut lines = String::new();
+        for record in records {
+            lines.push_str(&serde_json::to_string(record)?);
+            lines.push('\n');
+        }
+        match replace_file(&path, &lines) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && lines.is_empty() => return Ok(()),
+            replaced => replaced?,
+        }
+        sync_dir(&self.source_dir(tool))
     }
 
     /// Removes the record files of the sources `tools` name, and the saved progress of the

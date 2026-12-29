@@ -990,18 +990,22 @@ fn with_setup_job(
     let job =
         SetupJob::open(settings.clone(), chat.clone(), workspace, dir).with_feed(activity.clone());
     // The first read of the session files may still go on when the person starts the setup.
-    let job = job.with_scan(scan.clone());
+    let job = job
+        .with_scan(scan.clone())
+        .with_model_state(model_state.clone());
     let job = match manage {
         Some(manage) => job.with_facts(manage.clone()),
         None => job,
     };
     // The sessions are read for notes by the person's own model, or by their Claude Code.
-    let job = match construct_agent::activity::label::gateway(
-        settings,
-        model_state,
-        construct_agent::model::Flow::SessionNotes,
-    ) {
+    let gateway = |flow| construct_agent::activity::label::gateway(settings, model_state, flow);
+    let job = match gateway(construct_agent::model::Flow::SessionNotes) {
         Some(gateway) => job.with_notes(std::sync::Arc::new(gateway)),
+        None => job,
+    };
+    // Their notes are made into the profile by a model of its own.
+    let job = match gateway(construct_agent::model::Flow::Profile) {
+        Some(gateway) => job.with_profile(std::sync::Arc::new(gateway)),
         None => job,
     };
     let job = match construct_agent::rules_files::Roots::from_env() {

@@ -264,6 +264,48 @@ pub async fn read_in_rounds(
     Ok(report)
 }
 
+/// What a reading has left to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ahead {
+    /// The batches of sessions, each a call for the notes and, with guessing, one for the guesses.
+    pub batches: usize,
+    /// The bytes of session text in them.
+    pub bytes: u64,
+}
+
+/// What [`read_in_rounds`], with guessing, would read of `listed`, by the sizes of the sessions
+/// alone: the files need not be there. The rules files are not counted, and a session cut in parts
+/// may take a part more, as a part ends at a line break.
+#[must_use]
+pub fn ahead(workspace: &Workspace, listed: &[Listed], limits: Limits) -> Ahead {
+    let guessed = session_guesses::done_units(workspace);
+    let mut done = done_units(workspace);
+    done.retain(|key| guessed.contains(key));
+    let mut order: Vec<&Listed> = listed.iter().collect();
+    order.sort_by(|a, b| connectors::compare_times(&a.first, &b.first));
+    let mut left = Ahead::default();
+    let mut batch = 0;
+    for session in order {
+        let key = session_key(session);
+        let room = room(&key, limits.call);
+        for part in 0..session.bytes.div_ceil(room) {
+            let key = format!("{key}#{part}");
+            if done.contains(&key) {
+                continue;
+            }
+            let bytes = room.min(session.bytes - part * room);
+            let unit = frame(&key).len() + bytes + 1;
+            if left.batches == 0 || batch + unit > limits.call {
+                left.batches += 1;
+                batch = 0;
+            }
+            batch += unit;
+            left.bytes += bytes as u64;
+        }
+    }
+    left
+}
+
 /// Tells `watch` how many of the `total` sessions are read, when `left` are not begun and `carried`
 /// is what no round has taken yet: a session with a part there is not read.
 fn tell_progress(watch: &dyn Watch, total: usize, left: usize, carried: &[Unit]) {
@@ -603,7 +645,7 @@ fn units_of(
     done: &BTreeSet<String>,
     report: &mut Report,
 ) -> Result<Vec<Unit>, Error> {
-    let key = format!("{}/{}@{}", session.tool, session.session, session.last);
+    let key = session_key(session);
     let whole = format!("{key}#0");
     // A session that fits a call is one unit, known without opening its file.
     if session.bytes <= room(&key, call) && done.contains(&whole) {
@@ -634,6 +676,12 @@ fn units_of(
         });
     }
     Ok(units)
+}
+
+/// What names a session as it was read: with new turns it has another key. The keys of its units
+/// add the number of the part.
+pub(crate) fn session_key(session: &Listed) -> String {
+    format!("{}/{}@{}", session.tool, session.session, session.last)
 }
 
 /// The line that opens a unit in a call.
@@ -867,6 +915,34 @@ mod tests {
             3,
             "a round's calls run together"
         );
+    }
+
+    #[tokio::test]
+    async fn what_is_ahead_is_what_the_reading_then_does() {
+        let stand = Stand::new("ahead");
+        let limits = Limits {
+            call: 1000,
+            round: 2,
+        };
+        // Small sessions that share calls, and one that is cut into parts.
+        let mut listed: Vec<Listed> = (0..9)
+            .map(|n| stand.session(&format!("s{n}"), n, &"x".repeat(150)))
+            .collect();
+        listed.push(stand.session("long", 20, &"a line of it\n".repeat(400)));
+        let before = ahead(&stand.workspace, &listed, limits);
+
+        let report = stand.read(&listed, &Fake::default(), limits).await.unwrap();
+        // Parts end at line breaks, so a long session may take a part more than its size says.
+        assert!(
+            before.batches.abs_diff(report.calls) <= 1,
+            "{before:?} {report:?}"
+        );
+        let text: usize = listed.iter().map(|session| session.bytes).sum();
+        assert_eq!(before.bytes, text as u64);
+
+        // Notes without the answers about the guesses are not a read session: a run reads it again.
+        assert_eq!(ahead(&stand.workspace, &listed, limits), before);
+        assert_eq!(ahead(&stand.workspace, &[], limits), Ahead::default());
     }
 
     #[tokio::test]

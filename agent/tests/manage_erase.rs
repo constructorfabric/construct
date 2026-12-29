@@ -30,6 +30,8 @@ const SETTINGS_ON: &str =
     r#"{"subject_id":"s","personalization_enabled":true,"erasure_in_progress":false}"#;
 const SETTINGS_OFF: &str =
     r#"{"subject_id":"s","personalization_enabled":false,"erasure_in_progress":false}"#;
+/// The list of the facts of a person who has a profile.
+const PROFILE: &str = r#"{"items":[{}],"page_info":{},"version":3}"#;
 const ERASING: &str =
     r#"{"subject_id":"s","personalization_enabled":false,"erasure_in_progress":true}"#;
 
@@ -326,8 +328,9 @@ fn a_timed_pause_during_a_full_read_that_wipes_the_profile_is_kept_at_once() {
     stand.link.set(host.connection());
     // As `main` sets it: the erase command erases the gear's stores itself.
     count_gear_resets(&stand, Ok(()));
-    // The wipe looks, asks for the erasure, and finds the host still erasing.
+    // The wipe looks, finds a profile, asks for the erasure, and finds the host still erasing.
     host.answer(200, SETTINGS_ON);
+    host.answer(200, PROFILE);
     host.answer(202, ERASING);
     host.answer(200, ERASING);
     let (waiting, release) = (
@@ -1221,6 +1224,7 @@ fn a_full_read_cut_off_while_the_host_erases_leaves_the_agents_own_stores_and_co
     // The full read wipes the profile with the host's erasure, and is stopped while the host
     // still erases: the host keeps its mark across the restart.
     host.answer(200, SETTINGS_ON);
+    host.answer(200, PROFILE);
     host.answer(202, ERASING);
     host.answer(200, ERASING);
     assert_eq!(
@@ -1249,7 +1253,7 @@ fn a_full_read_cut_off_while_the_host_erases_leaves_the_agents_own_stores_and_co
     assert!(!finished);
     // What the wipe would have done had it waited: personalization goes back on.
     assert_eq!(
-        calls(&host)[3..],
+        calls(&host)[4..],
         [
             ("GET".to_string(), route("settings")),
             ("GET".to_string(), route("settings")),
@@ -1258,7 +1262,7 @@ fn a_full_read_cut_off_while_the_host_erases_leaves_the_agents_own_stores_and_co
         ]
     );
     assert_eq!(
-        host.calls.lock().unwrap()[6].body,
+        host.calls.lock().unwrap()[7].body,
         json!({ "personalization_enabled": true })
     );
 }

@@ -44,7 +44,7 @@ pub struct FakeHost {
 fn profile_answer(method: &str, path: &str) -> Option<(u16, String)> {
     let settings =
         r#"{"subject_id":"s","personalization_enabled":true,"erasure_in_progress":false}"#;
-    match (method, path.rsplit('/').next()?) {
+    match (method, path.split('?').next()?.rsplit('/').next()?) {
         ("GET" | "PUT", "settings") => Some((200, settings.into())),
         ("POST", "erasure") => Some((202, settings.into())),
         ("GET", "schema") => Some((
@@ -52,6 +52,7 @@ fn profile_answer(method: &str, path: &str) -> Option<(u16, String)> {
             r#"{"subject_id":"s","schema":{"nodes":[{"name":"me"}],"links":[]},"version":1}"#
                 .into(),
         )),
+        ("GET", "facts") => Some((200, r#"{"items":[],"page_info":{},"version":null}"#.into())),
         ("PATCH", "schema") => Some((200, "{}".into())),
         _ => None,
     }

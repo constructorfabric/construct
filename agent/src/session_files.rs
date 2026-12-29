@@ -125,51 +125,34 @@ impl<'a> SessionFiles<'a> {
             bytes: 0,
             removed: false,
         };
-        let cutoff = cutoff(now, days.map_or(DEFAULT_DAYS, NonZeroU32::get))?;
-        let mut cleaner = Cleaner::default();
         let mut folders = BTreeSet::new();
-        for source in sources {
-            let listed = sink.list_sessions(source).map_err(Error::from)?;
-            for info in listed.into_iter().rev() {
-                if compare_times(&info.last_time, &cutoff).is_lt() {
-                    continue;
-                }
-                if !go(run.files.len(), run.bytes) {
-                    return Ok(None);
-                }
-                let records = sink
-                    .read_session(source, &info.session)
-                    .map_err(Error::from)?;
-                // What a script ran alone is not the person's history.
-                if nobody_typed(&records) {
-                    continue;
-                }
-                let Some(text) = render(source, &info.session, &records, &mut cleaner) else {
-                    continue;
-                };
+        let whole = each_session(
+            sink,
+            sources,
+            days,
+            now,
+            go,
+            &mut |mut listed, records, text| {
                 folders.extend(
                     records
                         .iter()
                         .filter_map(|r| folder_of(r).map(str::to_owned)),
                 );
-                let name = format!(
+                listed.path = format!(
                     "{DIR}/{:04}-{}-{}.txt",
                     run.files.len() + 1,
-                    plain(source),
-                    plain(&info.session)
+                    plain(&listed.tool),
+                    plain(&listed.session)
                 );
-                workspace.write(&name, &text)?;
-                run.bytes += text.len() as u64;
-                run.listed.push(Listed {
-                    path: name.clone(),
-                    tool: (*source).to_owned(),
-                    session: info.session.clone(),
-                    first: header_value(&text, "first").to_owned(),
-                    last: header_value(&text, "last").to_owned(),
-                    bytes: text.len(),
-                });
-                run.files.push(name);
-            }
+                workspace.write(&listed.path, text)?;
+                run.bytes += listed.bytes as u64;
+                run.files.push(listed.path.clone());
+                run.listed.push(listed);
+                Ok(())
+            },
+        )?;
+        if !whole {
+            return Ok(None);
         }
         run.folders = folders.iter().cloned().collect();
         let list = Folders {
@@ -416,6 +399,84 @@ fn defang(text: &str) -> String {
     out
 }
 
+/// What is done with a session, its records and the text of its file.
+type Take<'a> = &'a mut dyn FnMut(Listed, &[Record], &str) -> Result<(), Error>;
+
+/// Gives `take` each session of `sources` a run reads, oldest first, with its records and the text
+/// of its file; the path of the file is left empty. `go` is asked as [`SessionFiles::write`] says.
+/// Answers `false` when `go` ended it.
+fn each_session(
+    sink: &FileSink,
+    sources: &[&str],
+    days: Option<NonZeroU32>,
+    now: OffsetDateTime,
+    go: &mut dyn FnMut(usize, u64) -> bool,
+    take: Take<'_>,
+) -> Result<bool, Error> {
+    let cutoff = cutoff(now, days.map_or(DEFAULT_DAYS, NonZeroU32::get))?;
+    let mut cleaner = Cleaner::default();
+    let (mut taken, mut bytes) = (0, 0);
+    for source in sources {
+        let sessions = sink.list_sessions(source).map_err(Error::from)?;
+        for info in sessions.into_iter().rev() {
+            if compare_times(&info.last_time, &cutoff).is_lt() {
+                continue;
+            }
+            if !go(taken, bytes) {
+                return Ok(false);
+            }
+            let records = sink
+                .read_session(source, &info.session)
+                .map_err(Error::from)?;
+            // What a script ran alone is not the person's history.
+            if nobody_typed(&records) {
+                continue;
+            }
+            let Some(text) = render(source, &info.session, &records, &mut cleaner) else {
+                continue;
+            };
+            let listed = Listed {
+                path: String::new(),
+                tool: (*source).to_owned(),
+                session: info.session.clone(),
+                first: header_value(&text, "first").to_owned(),
+                last: header_value(&text, "last").to_owned(),
+                bytes: text.len(),
+            };
+            take(listed, &records, &text)?;
+            taken += 1;
+            bytes += text.len() as u64;
+        }
+    }
+    Ok(true)
+}
+
+/// The sessions [`SessionFiles::write`] would write now, with no file written: their paths are
+/// empty.
+///
+/// # Errors
+/// The store cannot be read.
+pub fn measure(
+    sink: &FileSink,
+    sources: &[&str],
+    days: Option<NonZeroU32>,
+    now: OffsetDateTime,
+) -> Result<Vec<Listed>, Error> {
+    let mut found = Vec::new();
+    each_session(
+        sink,
+        sources,
+        days,
+        now,
+        &mut |_, _| true,
+        &mut |listed, _, _| {
+            found.push(listed);
+            Ok(())
+        },
+    )?;
+    Ok(found)
+}
+
 /// The text of one session; `None` when the store has nothing for it.
 fn render(tool: &str, session: &str, records: &[Record], cleaner: &mut Cleaner) -> Option<String> {
     let first = records
@@ -503,11 +564,17 @@ const LONG_SESSION: usize = 30;
 /// The most turns, and the most characters of each, the excerpt of a long session keeps.
 const LONG_EXCERPT_TURNS: usize = 45;
 const LONG_EXCERPT_TURN: usize = 180;
-/// The most turns of the assistant that name a ticket an excerpt keeps, and the most characters of
-/// each and of one sentence or line of it.
-const TICKET_TURNS: usize = 6;
+/// The most characters of what the assistant said of tickets an excerpt keeps, the tools included:
+/// room for the first and the last word on each of a few dozen tickets.
+const TICKETS: usize = 7_000;
+/// The most characters of one turn of the assistant that names a ticket, and of one sentence or line
+/// of it. A turn has at least the room of one sentence when many turns name a ticket.
 const TICKET_TURN: usize = 600;
 const TICKET_PIECE: usize = 120;
+/// The characters around the text of a turn of the assistant in an excerpt, besides its time.
+const TICKET_LINE: usize = "\n[] assistant: \n".len();
+/// The time of a turn as the files write it, as long as it most often is.
+const TIME: usize = "2026-12-25T10:00:00.000Z".len();
 /// How much of a sentence an excerpt keeps before the ticket it names, in characters.
 const BEFORE_TICKET: usize = 60;
 /// The most names of tools that work on tickets an excerpt keeps.
@@ -518,8 +585,9 @@ const CONTINUED: &str = "This session is being continued";
 /// A short account of a session for the labels: its header and up to [`EXCERPT_TURNS`] of its
 /// turns, spread over the whole session, each with what looks like a secret hidden first and then
 /// cut to [`EXCERPT_TURN`] characters, and the whole cut to `max`. A turn that ran unattended is
-/// left out. Of the assistant it holds only what was said of tickets ([`of_tickets`]). `None` when
-/// the session has nothing to say.
+/// left out. Of the assistant it holds only what was said of tickets ([`of_tickets`]), which the
+/// cut leaves whole: the person's turns make room for it. `None` when the session has nothing to
+/// say.
 pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize) -> Option<String> {
     let first = records
         .iter()
@@ -594,7 +662,12 @@ pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize)
         let text: String = one_line(masked).chars().take(size).collect();
         let _ = write!(out, "\n[{}] user: {text}\n", turn.time);
     }
-    out.push_str(&of_tickets(records.iter().filter(|r| recent(r.time()))));
+    let tickets = of_tickets(records.iter().filter(|r| recent(r.time())));
+    let mut out: String = out
+        .chars()
+        .take(max.saturating_sub(tickets.chars().count()))
+        .collect();
+    out.push_str(&tickets);
     Some(out.chars().take(max).collect())
 }
 
@@ -615,11 +688,14 @@ pub(crate) fn assistant_names_a_ticket(records: &[Record]) -> bool {
     })
 }
 
-/// What the assistant said of tickets, for the end of an excerpt; empty when it named none. A ticket
-/// made in the session has its number only here, never in the person's words. It is the sentences
-/// and lines that name a ticket, of up to [`TICKET_TURNS`] turns: those where a ticket is named for
-/// the first or the last time, since the first says that it was made and the last what came of it.
-/// The tools that work on tickets are named too: they tell a ticket that was made from one read.
+/// What the assistant said of tickets, for the end of an excerpt, in at most [`TICKETS`] characters;
+/// empty when it named none. A ticket made in the session has its number only here, never in the
+/// person's words. It is the turns where a ticket is named for the first or the last time, since the
+/// first says that it was made and the last what came of it, each with only its sentences and lines
+/// that name those tickets. Every such turn is kept while they fit, each shorter the more there are;
+/// when even the shortest do not, the first words on every ticket come before the last, so each
+/// ticket the session made keeps the turn that made it. The tools that work on tickets are named too:
+/// they tell a ticket that was made from one read.
 fn of_tickets<'a>(records: impl Iterator<Item = &'a Record>) -> String {
     let mut said: Vec<(&str, Vec<String>, String)> = Vec::new();
     let mut tools: BTreeSet<&str> = BTreeSet::new();
@@ -630,7 +706,7 @@ fn of_tickets<'a>(records: impl Iterator<Item = &'a Record>) -> String {
                     let text = mask_secrets(&t.text.replace('\0', ""));
                     let named = tickets_named(&text);
                     if !named.is_empty() {
-                        said.push((&t.time, named, sentences_of_tickets(&text)));
+                        said.push((&t.time, named, text));
                     }
                 }
                 &t.tools
@@ -655,29 +731,68 @@ fn of_tickets<'a>(records: impl Iterator<Item = &'a Record>) -> String {
             ends.entry(ticket).or_insert((at, at)).1 = at;
         }
     }
-    let telling: Vec<usize> = ends
+    // The tickets each turn names for the first or the last time.
+    let mut tells: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+    for (&ticket, &(first, last)) in &ends {
+        tells.entry(first).or_default().insert(ticket);
+        tells.entry(last).or_default().insert(ticket);
+    }
+    let firsts: Vec<usize> = ends
         .values()
-        .flat_map(|&(first, last)| [first, last])
+        .map(|&(first, _)| first)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let mut out = "\nWhat the assistant said of tickets, in its words and not the person's. A ticket \
-                   named here may be one created or updated in the session, or one only mentioned:\n"
-        .to_owned();
-    for (time, _, text) in spread(telling.len(), TICKET_TURNS)
+    let lasts: Vec<usize> = ends
+        .values()
+        .map(|&(_, last)| last)
+        .filter(|last| !firsts.contains(last))
+        .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|i| &said[telling[i]])
-    {
-        let _ = write!(out, "\n[{time}] assistant: {text}\n");
-    }
-    if !tools.is_empty() {
+        .collect();
+    let header = "\nWhat the assistant said of tickets, in its words and not the person's. A ticket \
+                  named here may be one created or updated in the session, or one only mentioned:\n";
+    let tools_line = if tools.is_empty() {
+        String::new()
+    } else {
         let names: Vec<&str> = tools.into_iter().take(TICKET_TOOLS).collect();
-        let _ = write!(
-            out,
+        format!(
             "\nThe tools for tickets the session used: {}\n",
             one_line(&mask_secrets(&names.join(", ")))
+        )
+    };
+    let room = TICKETS.saturating_sub(header.chars().count() + tools_line.chars().count());
+    // As many turns as fit at their shortest: the first words on each ticket, then the last.
+    let fit = (room / (TICKET_LINE + TIME + TICKET_PIECE)).max(1);
+    let kept: BTreeSet<usize> = if firsts.len() >= fit {
+        spread(firsts.len(), fit)
+            .into_iter()
+            .map(|i| firsts[i])
+            .collect()
+    } else {
+        let more = spread(lasts.len(), fit - firsts.len())
+            .into_iter()
+            .map(|i| lasts[i]);
+        firsts.iter().copied().chain(more).collect()
+    };
+    let around: usize = kept
+        .iter()
+        .map(|&at| TICKET_LINE + said[at].0.chars().count())
+        .sum();
+    let size = (room.saturating_sub(around) / kept.len().max(1)).clamp(TICKET_PIECE, TICKET_TURN);
+    let mut turns = String::new();
+    for at in kept {
+        let (time, _, text) = &said[at];
+        let wanted = tells.get(&at).cloned().unwrap_or_default();
+        let _ = write!(
+            turns,
+            "\n[{time}] assistant: {}\n",
+            sentences_of_tickets(text, &wanted, size)
         );
     }
+    let mut out = header.to_owned();
+    out.extend(turns.chars().take(room));
+    out.push_str(&tools_line);
     out
 }
 
@@ -703,15 +818,18 @@ fn tickets_named(text: &str) -> Vec<String> {
 static SENTENCE_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\r\n]+|[.!?]\s+").expect("a constant pattern"));
 
-/// The sentences and lines of `text` that name a ticket, each cut around it to [`TICKET_PIECE`]
-/// characters, on one line of at most [`TICKET_TURN`]. The line that introduces a list or a table
-/// ("I created two bugs:") comes with what it introduces, since it says what was done.
-fn sentences_of_tickets(text: &str) -> String {
+/// The sentences and lines of `text` that name one of the `wanted` tickets, each cut around the
+/// first of them to [`TICKET_PIECE`] characters, on one line of at most `size`. The line that
+/// introduces a list or a table ("I created two bugs:") comes with what it introduces, since it says
+/// what was done.
+fn sentences_of_tickets(text: &str, wanted: &BTreeSet<&str>, size: usize) -> String {
     let mut kept: Vec<String> = Vec::new();
     let mut introduced: Option<&str> = None;
     for piece in SENTENCE_END.split(text).map(str::trim) {
-        let first = tickets_named(piece)
+        let named = tickets_named(piece);
+        let first = named
             .iter()
+            .filter(|ticket| wanted.contains(ticket.as_str()))
             .filter_map(|ticket| piece.find(ticket.as_str()))
             .min();
         if let Some(first) = first {
@@ -720,11 +838,13 @@ fn sentences_of_tickets(text: &str) -> String {
             }
             let before = piece[..first].chars().count().saturating_sub(BEFORE_TICKET);
             kept.push(piece.chars().skip(before).take(TICKET_PIECE).collect());
-        } else if piece.trim_end_matches(['*', '_']).ends_with(':') || piece.starts_with('#') {
+        } else if named.is_empty()
+            && (piece.trim_end_matches(['*', '_']).ends_with(':') || piece.starts_with('#'))
+        {
             introduced = Some(piece);
         }
     }
-    kept.join(" ; ").chars().take(TICKET_TURN).collect()
+    kept.join(" ; ").chars().take(size).collect()
 }
 
 /// The blocks a person pastes or runs into a turn, and the marks of their images.
@@ -1261,8 +1381,104 @@ mod tests {
             &format!("{} In the end I created WEB-7.", "y".repeat(5_000)),
         ));
         let out = excerpt("claude-code", "s", &records, 20_000).unwrap();
-        assert!(out.chars().count() < 4_000, "{}", out.chars().count());
+        assert!(
+            out.chars().count() < TICKETS + 200,
+            "{}",
+            out.chars().count()
+        );
         assert!(out.contains("I created WEB-7"), "{out}");
+    }
+
+    /// A part of a long session that filed fourteen bugs, each talked over in turns of its own, with
+    /// other tickets only mentioned between them.
+    fn fourteen_bugs() -> Vec<Record> {
+        let mut records = Vec::new();
+        for i in 0..14 {
+            let minute = i * 4;
+            let at = |m: usize| format!("2026-12-25T{:02}:{:02}:00Z", 10 + m / 60, m % 60);
+            records.push(turn(
+                "s",
+                &at(minute),
+                Role::User,
+                "/w",
+                &format!("File the bug about the chat {i}"),
+            ));
+            records.push(turn(
+                "s",
+                &at(minute + 1),
+                Role::Assistant,
+                "/w",
+                &format!(
+                    "Searched first: ROL-188{i:02} and ROL-187{i:02} are close but not the same."
+                ),
+            ));
+            records.push(turn(
+                "s",
+                &at(minute + 2),
+                Role::Assistant,
+                "/w",
+                &format!(
+                    "{} Created ROL-192{:02}, the chat bug {i}: \
+                     https://tracker.example/issue/ROL-192{:02}",
+                    "Done. ".repeat(40),
+                    50 + i,
+                    50 + i
+                ),
+            ));
+            records.push(turn(
+                "s",
+                &at(minute + 3),
+                Role::Assistant,
+                "/w",
+                &format!("Linked ROL-192{:02} to ROL-188{i:02} as related.", 50 + i),
+            ));
+        }
+        records
+    }
+
+    #[test]
+    fn every_ticket_the_assistant_created_is_in_the_excerpt_with_the_turn_that_made_it() {
+        let records = fourteen_bugs();
+        let out = excerpt("claude-code", "s", &records, 17_500).unwrap();
+        for i in 0..14 {
+            let made = format!("Created ROL-192{:02}", 50 + i);
+            let line = of_tickets(&out)
+                .into_iter()
+                .find(|l| l.contains(&made))
+                .unwrap_or_else(|| panic!("{made}: {out}"));
+            let minute = i * 4 + 2;
+            assert!(
+                line.starts_with(&format!(
+                    "[2026-12-25T{:02}:{:02}:00Z]",
+                    10 + minute / 60,
+                    minute % 60
+                )),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tickets_the_assistant_named_are_kept_whole_when_the_persons_turns_fill_the_excerpt() {
+        let mut records = fourteen_bugs();
+        records.extend((0..40).map(|i| {
+            turn(
+                "s",
+                &format!("2026-12-25T12:{i:02}:00Z"),
+                Role::User,
+                "/w",
+                &"w".repeat(700),
+            )
+        }));
+        let out = excerpt("claude-code", "s", &records, 12_000).unwrap();
+        assert!(out.chars().count() <= 12_000, "{}", out.chars().count());
+        assert!(out.contains("] user: www"), "{out}");
+        for i in 0..14 {
+            assert!(
+                out.contains(&format!("Created ROL-192{:02}", 50 + i)),
+                "{out}"
+            );
+        }
     }
 
     #[test]
@@ -1940,6 +2156,36 @@ mod tests {
         let text = stand.read(&run.files()[0]);
 
         assert!(text.contains("payload one") && text.contains("a longer payload two"));
+    }
+
+    #[test]
+    fn measuring_finds_what_a_run_writes_and_writes_nothing() {
+        let mut stand = Stand::new();
+        for (session, time) in [("a", "2026-11-10T09:00:00Z"), ("b", "2026-11-11T09:00:00Z")] {
+            stand.add(&turn(session, time, Role::User, "/gone", "a question"));
+        }
+        // Out of the period.
+        stand.add(&turn(
+            "old",
+            "2026-01-01T09:00:00Z",
+            Role::User,
+            "/gone",
+            "x",
+        ));
+        let measured = measure(&stand.sink, &["claude-code"], None, now()).unwrap();
+        assert!(!stand.data.join("workspace/history").exists());
+
+        let run = stand.run(30);
+        let written: Vec<Listed> = run
+            .listed()
+            .iter()
+            .map(|session| Listed {
+                path: String::new(),
+                ..session.clone()
+            })
+            .collect();
+        assert_eq!(measured.len(), 2);
+        assert_eq!(measured, written);
     }
 
     #[test]

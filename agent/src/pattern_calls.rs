@@ -29,7 +29,7 @@ use crate::session_files::Listed;
 use crate::session_guesses::{
     self, Guess, Guessing, Status, current, cut, json_object, quote_key, squeeze,
 };
-use crate::session_notes::{self, Error, Limits, Watch};
+use crate::session_notes::{self, Error, Limits, Watch, session_key};
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
 /// The state a read leaves, in the workspace.
@@ -106,10 +106,6 @@ pub fn load(workspace: &Workspace) -> State {
 fn save(workspace: &Workspace, state: &State) -> Result<(), WorkspaceError> {
     let text = serde_json::to_string_pretty(state).map_err(|_| WorkspaceError::NotText)?;
     workspace.write(FILE, &text)
-}
-
-fn key_of(listed: &Listed) -> String {
-    format!("{}/{}@{}", listed.tool, listed.session, listed.last)
 }
 
 /// The notes of the sessions in `sessions` (`tool/session`) that the notes folder holds, each file
@@ -322,7 +318,7 @@ pub async fn read_new(
     let mut state = load(workspace);
     let new: Vec<Listed> = listed
         .iter()
-        .filter(|session| !state.read.contains(&key_of(session)))
+        .filter(|session| !state.read.contains(&session_key(session)))
         .cloned()
         .collect();
     let mut report = Report {
@@ -379,7 +375,7 @@ pub async fn read_new(
             patterns.push(pattern);
         }
     }
-    state.read.extend(new.iter().map(key_of));
+    state.read.extend(new.iter().map(session_key));
     state.guesses = guesses;
     state.patterns = patterns;
     save(workspace, &state)?;

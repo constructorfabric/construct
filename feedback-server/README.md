@@ -47,6 +47,21 @@ the screenshot kept with the feedback as `image/png`, or `404` when there is non
 The table is created by a migration when the service starts. The migration runner takes no lock, so
 start one instance at a time on a new database.
 
+## Retention
+
+The service removes old data itself; there is no route that deletes. A cleanup runs when the service starts and
+then every hour. The periods are days since the feedback was sent, under `gears.feedback.config` in `config.yaml`:
+
+| Key                     | Default | What the cleanup does after it                                            |
+| ----------------------- | ------- | ------------------------------------------------------------------------- |
+| `screenshot_days`       | 90      | removes the screenshot (its route answers `404`), keeps the rest          |
+| `contact_days`          | 365     | removes `name` and `email` (the list gives `null`), keeps the rest        |
+| `feedback_days`         | 0       | deletes the whole feedback                                                |
+| `cleanup_interval_secs` | 3600    | not a period: the seconds between two cleanups, from 1 to 86400 (one day) |
+
+`0` days means no limit. What a cleanup removed cannot be restored, so check a shorter period before setting it. The
+log says how many feedbacks a cleanup changed, never what they held.
+
 ```bash
 curl -G http://localhost:8080/feedback/v1/feedback \
   -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" \
@@ -86,7 +101,8 @@ service at it with `APP__DATABASE__SERVERS__PG__DSN=postgres://feedback:feedback
 
 The service reads `feedback-server/config.yaml`, or the file named by its first argument or by
 `FEEDBACK_SERVER_CONFIG`. Every value can be overridden from the environment as
-`APP__<SECTION>__<KEY>` (for example `APP__GEARS__API_GATEWAY__CONFIG__BIND_ADDR=127.0.0.1:9000`).
+`APP__<SECTION>__<KEY>` (for example `APP__GEARS__API_GATEWAY__CONFIG__BIND_ADDR=127.0.0.1:9000`, or
+`APP__GEARS__FEEDBACK__CONFIG__SCREENSHOT_DAYS=30`).
 `FEEDBACK_ADMIN_TOKEN` is the admin token: the static authentication plugin runs in `static_tokens` mode and
 accepts only the tokens listed in `config.yaml` (it never accepts just any token). Give each further admin an entry of their own with its own variable.
 
@@ -113,3 +129,8 @@ docker compose -f feedback-server/docker-compose.yml up --build
 
 The `feedback-server image` workflow builds it on pull requests that change the crate, and a push to
 `main` publishes it to `ghcr.io/constructorfabric/construct/feedback-server` as `latest` and the commit sha.
+
+## Production
+
+The service runs at `https://feedback.cfabric.org` on its own VM. `deploy/` holds its Docker Compose files:
+copy `deploy/.env.example` to `deploy/.env`, fill it in, and never commit `.env`.

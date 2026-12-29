@@ -516,7 +516,7 @@
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
 }
 
 .grantName {
@@ -532,13 +532,17 @@
   min-width: 0;
 }
 
+/* The browsers of a grant take a line of their own under its state, set in from its name. */
 .grantBrowsers {
+  box-sizing: border-box;
   display: flex;
+  flex: 1 0 100%;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   list-style: none;
   margin: 0;
   padding: 0;
+  padding-inline-start: var(--space-4);
 }
 
 .grantBrowser {
@@ -922,6 +926,35 @@
 .memoryTitle {
   flex: 1 1 20rem;
   min-width: 0;
+}
+
+/*
+ * The sections go on in the next row when one row has no room for all of them. The kit draws a bar
+ * of one row: its tabs share the width of the row, and the line under the open tab stands at the
+ * foot of the bar. Here each tab is as wide as its name, and the line stands under the tab itself.
+ */
+.memoryTabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  max-width: 100%;
+  row-gap: calc(var(--indicator-gap) + var(--indicator-thickness) + var(--space-1));
+}
+
+.memoryTabs > [role='tab'] {
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.memoryTabs.memoryTabs > [data-orientation='horizontal']:not([role='tab']) {
+  bottom: auto;
+  top: 0;
+  transform: translate(
+    var(--active-tab-left),
+    calc(var(--active-tab-top) + var(--active-tab-height) + var(--indicator-gap))
+  );
 }
 
 /*
@@ -1315,6 +1348,23 @@
 
 .setupMuted {
   color: var(--muted-foreground);
+}
+
+/* What a setup takes. In a card of the chat it is the first thing, so it brings no space of its own. */
+.setupEstimate > :first-child {
+  margin-top: 0;
+}
+
+.setupEstimateWaiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.setupText + .setupEstimate,
+.outcome + .setupEstimate {
+  margin-top: var(--space-3);
 }
 
 /* The finished run: one framed box, so the line, the heading and the report read as one result. */

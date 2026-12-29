@@ -711,3 +711,109 @@ fn a_bad_email_or_a_context_past_its_limit_gets_400_and_is_not_kept() {
     }
     assert_eq!(count_with_marker(&marker), 0);
 }
+
+/// Makes the feedback look as if it was sent `days` ago.
+fn send_back(id: &str, days: u32) {
+    query(
+        &format!(
+            "UPDATE feedback SET created_at = now() - interval '{days} days' \
+             WHERE id = $1::uuid RETURNING id"
+        ),
+        id,
+    )
+    .unwrap();
+}
+
+/// Which parts of a feedback are still kept: the text, the name, the email and the screenshot;
+/// `None` when the feedback is gone.
+fn kept(id: &str) -> Option<[bool; 4]> {
+    let row = query(
+        "SELECT text <> '' AS text, name IS NOT NULL AS name, email IS NOT NULL AS email, \
+         screenshot IS NOT NULL AS screenshot FROM feedback WHERE id = $1::uuid",
+        id,
+    )?;
+    Some(["text", "name", "email", "screenshot"].map(|column| row.try_get("", column).unwrap()))
+}
+
+/// Waits until the parts kept of a feedback are `expected`; the cleanup runs beside the requests.
+fn wait_until_kept(id: &str, expected: Option<[bool; 4]>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while kept(id) != expected {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "kept {:?}, expected {expected:?}",
+            kept(id)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Sends a feedback with every part a cleanup may remove; returns its id.
+fn send_full(service: &Service, marker: &str) -> String {
+    let (status, body) = send(
+        service,
+        &json!({
+            "text": format!("{marker}full"),
+            "name": "Ada",
+            "email": "ada@example.com",
+            "source": "computer",
+            "screenshot": encode(&png(100)),
+        }),
+    );
+    assert_eq!(status, 201);
+    body["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_screenshot_and_the_contact_are_removed_when_they_are_old() {
+    let home = TempDir::new("retention");
+    let marker = marker("retention");
+    let service = Service::start(&home);
+    let [new, before_90, after_90, before_365, after_365] =
+        [0, 89, 91, 364, 366].map(|days| (send_full(&service, &marker), days));
+    for (id, days) in [&new, &before_90, &after_90, &before_365, &after_365] {
+        send_back(id, *days);
+    }
+    service.stop();
+
+    // The first cleanup runs when the service starts, with the periods it is shipped with.
+    let service = Service::start(&home);
+    wait_until_kept(&after_90.0, Some([true, true, true, false]));
+    wait_until_kept(&before_365.0, Some([true, true, true, false]));
+    wait_until_kept(&after_365.0, Some([true, false, false, false]));
+    assert_eq!(kept(&new.0), Some([true; 4]));
+    assert_eq!(kept(&before_90.0), Some([true; 4]));
+
+    // An admin still reads the feedback, without the parts that are gone.
+    let (status, _, _) = get_screenshot(&service, &after_90.0, Some(TOKEN));
+    assert_eq!(status, 404);
+    let (status, _, _) = get_screenshot(&service, &before_90.0, Some(TOKEN));
+    assert_eq!(status, 200);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_cleanup_repeats_and_deletes_the_whole_feedback_only_when_asked() {
+    let home = TempDir::new("retention-repeats");
+    let marker = marker("retention-repeats");
+    let service = Service::start_with(
+        &home,
+        &[
+            ("APP__GEARS__FEEDBACK__CONFIG__FEEDBACK_DAYS", "5000"),
+            ("APP__GEARS__FEEDBACK__CONFIG__SCREENSHOT_DAYS", "0"),
+            ("APP__GEARS__FEEDBACK__CONFIG__CONTACT_DAYS", "4000"),
+            ("APP__GEARS__FEEDBACK__CONFIG__CLEANUP_INTERVAL_SECS", "1"),
+        ],
+    );
+    let [kept_whole, without_contact, deleted] =
+        [3999, 4001, 5001].map(|days| (send_full(&service, &marker), days));
+    for (id, days) in [&kept_whole, &without_contact, &deleted] {
+        send_back(id, *days);
+    }
+
+    // They became old after the start, so a later cleanup found them.
+    wait_until_kept(&deleted.0, None);
+    wait_until_kept(&without_contact.0, Some([true, false, false, true]));
+    assert_eq!(kept(&kept_whole.0), Some([true; 4]));
+}

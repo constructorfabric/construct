@@ -464,8 +464,9 @@ fn a_deleted_chat_is_not_learned_from_or_recorded_again_and_what_was_learned_is_
     assert_eq!(recorded, 2);
 
     // The chat is deleted on the computer. What was learned stays learned and what was recorded
-    // stays recorded: the turns are still in the chat's records. The delete tells the recorder
-    // of its own mark, a hidden call and its result, which no activity counts.
+    // stays recorded, though no text of the turns is left in the chat's records, only the minute
+    // they were said in. The delete tells the recorder of its own mark, a hidden call and its
+    // result, which no activity counts.
     assert_eq!(stand.chat.delete(id), r#"{"deleted":1}"#);
     let after_delete: Vec<connectors::Record> = stand.recorded.lock().unwrap().clone();
     assert_eq!(after_delete.len(), recorded + 2);
@@ -481,12 +482,15 @@ fn a_deleted_chat_is_not_learned_from_or_recorded_again_and_what_was_learned_is_
         .find(|(c, _)| c == id)
         .unwrap()
         .1;
-    assert_eq!(
+    assert!(
         stored
             .iter()
-            .filter(|r| matches!(r, connectors::Record::Turn(_)))
-            .count(),
-        2
+            .all(|r| !matches!(r, connectors::Record::Turn(_)))
+    );
+    assert!(
+        stored
+            .iter()
+            .any(|r| matches!(r, connectors::Record::Mark(_)))
     );
 
     // The phone sends the same turns again, and then a new one: nothing is stored, learned or

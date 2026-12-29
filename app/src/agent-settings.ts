@@ -247,8 +247,11 @@ export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed'
 export const TRAY_SHOW_CHANNEL = 'tray:show';
 export const TRAY_LISTENING_CHANNEL = 'tray:listening';
 
-/** What an item of the menu bar icon's menu asks the window to show. */
-export type TrayTarget = 'question' | 'status' | 'settings' | 'tracker';
+/**
+ * What an item of the menu bar icon's menu asks the window to show. `settings` is what Construct
+ * may read, and `model` the model: each is a tab of Settings.
+ */
+export type TrayTarget = 'question' | 'status' | 'settings' | 'model' | 'tracker';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';

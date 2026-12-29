@@ -94,8 +94,11 @@ test('with no model set the page links to Settings, before and after a message',
   page,
 }) => {
   await expect(page.locator('#chat-no-model')).toBeVisible({ timeout: 10_000 });
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true });
   await page.locator('#chat-open-settings').click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(tab('Model')).toHaveAttribute('aria-selected', 'true');
+  await tab('Your data').click();
   await page.locator('#chat-new').click();
 
   await ask(page, 'hello');
@@ -104,6 +107,7 @@ test('with no model set the page links to Settings, before and after a message',
   await expect(user(page)).toHaveText(['hello']);
   await page.locator('#chat-failure-settings').click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(tab('Model')).toHaveAttribute('aria-selected', 'true');
 
   // Try again sends the same message once more, and the thread keeps one copy of it.
   await page.locator('#chat-retry').click();

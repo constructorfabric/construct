@@ -27,7 +27,7 @@ import {
   useMessageScrollerScrollable,
 } from '@gears-frontx/ui-kit';
 import { ArrowUp, Brain, ChevronDown, ChevronRight, Code, Square } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
@@ -91,6 +91,7 @@ export function ChatPage({
   focusToken,
   asPage,
   onboarding,
+  onboardingStage,
   onScreen,
   onOpenLink,
 }: {
@@ -100,6 +101,8 @@ export function ChatPage({
   readonly asPage: boolean;
   /** The first-run walk-through, shown before the messages while the first start is not over. */
   readonly onboarding: ReactNode;
+  /** Where the walk-through stands: another value is a step the person just went on to. */
+  readonly onboardingStage: string;
   /** The person's first name for the greeting of the empty chat; empty when it is not known. */
   readonly userName: string;
   /** Changes whenever the composer should take the focus, such as when the chat is opened. */
@@ -203,6 +206,19 @@ export function ChatPage({
     // Only a change of `onScreen` matters; the thread's own restore is above.
   }, [onScreen]);
 
+  const noteScroll = useCallback(
+    (element: HTMLElement): void => {
+      atBottom.current =
+        element.scrollHeight - element.scrollTop - element.clientHeight <= bottomSlackPx;
+      position.atBottom = atBottom.current;
+      position.top = element.scrollTop;
+    },
+    [position],
+  );
+  const content = useRef<HTMLDivElement>(null);
+  // The sizes `FollowOnboarding` last followed; null while there is no walk-through.
+  const followed = useRef<string | null>(null);
+
   return (
     <div className={styles.chat}>
       {/* A new conversation is a new transcript, so it gets a new scroller. */}
@@ -214,15 +230,27 @@ export function ChatPage({
             role="log"
             aria-label={t('Thread.Label')}
             onScroll={(event) => {
-              const element = event.currentTarget;
-              atBottom.current =
-                element.scrollHeight - element.scrollTop - element.clientHeight <= bottomSlackPx;
-              position.atBottom = atBottom.current;
-              position.top = element.scrollTop;
+              // A thread that got shorter is scrolled by the browser, which tells it a frame later:
+              // what was added by then is no sign that the person scrolled up. `FollowOnboarding`
+              // is about to hear of the new size, and settles it.
+              if (followed.current === null || followed.current === sizesOf(content, viewport)) {
+                noteScroll(event.currentTarget);
+              }
             }}
           >
-            <MessageScrollerContent className={styles.threadContent}>
-              {onboarding}
+            <MessageScrollerContent ref={content} className={styles.threadContent}>
+              {onboarding === null ? null : (
+                <FollowOnboarding
+                  stage={onboardingStage}
+                  viewport={viewport}
+                  content={content}
+                  followed={followed}
+                  atBottom={atBottom}
+                  onScrolled={noteScroll}
+                >
+                  {onboarding}
+                </FollowOnboarding>
+              )}
               {threadRows(messages).map((row) => {
                 if (row.kind === 'tools') {
                   return (
@@ -429,6 +457,81 @@ function FollowNewest({
     };
   }, [lastId, size, lastIsUser, atBottom, scrollToEnd]);
   return null;
+}
+
+/** The height of the thread and of the part of it that is shown, to tell whether either changed. */
+function sizesOf(
+  content: RefObject<HTMLElement | null>,
+  viewport: RefObject<HTMLElement | null>,
+): string {
+  return `${String(content.current?.offsetHeight)}/${String(viewport.current?.clientHeight)}`;
+}
+
+/**
+ * Keeps the walk-through in view, as `FollowNewest` does the messages. A step the person went on to
+ * is always shown: to its end, or from the start of its question when that does not fit. After that
+ * the thread follows what the step adds, and a chat that gets another size, as long as the person
+ * is at the bottom; one who scrolled up is left where they are.
+ */
+function FollowOnboarding({
+  stage,
+  viewport,
+  content,
+  followed,
+  atBottom,
+  onScrolled,
+  children,
+}: {
+  readonly stage: string;
+  readonly viewport: RefObject<HTMLDivElement | null>;
+  readonly content: RefObject<HTMLDivElement | null>;
+  /** Set to the sizes the thread was last followed at. */
+  readonly followed: RefObject<string | null>;
+  readonly atBottom: RefObject<boolean>;
+  /** Told where the thread is after it was followed; a scroll that moves nothing gives no event. */
+  readonly onScrolled: (viewport: HTMLElement) => void;
+  readonly children: ReactNode;
+}): ReactNode {
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useRef(stage);
+  useLayoutEffect(() => {
+    const thread = viewport.current;
+    if (shown.current === stage || thread === null) {
+      return;
+    }
+    shown.current = stage;
+    thread.scrollTop = thread.scrollHeight;
+    const question = box.current?.querySelector('[data-question]');
+    if (question) {
+      const above = thread.getBoundingClientRect().top - question.getBoundingClientRect().top;
+      thread.scrollTop -= Math.max(0, above);
+    }
+    onScrolled(thread);
+  }, [stage, viewport, onScrolled]);
+  useEffect(() => {
+    const thread = viewport.current;
+    if (content.current === null || thread === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      // A closed chat has no size; it is put back where it was when it is shown again.
+      if (thread.clientHeight === 0) {
+        return;
+      }
+      if (atBottom.current) {
+        thread.scrollTop = thread.scrollHeight;
+      }
+      followed.current = sizesOf(content, viewport);
+      onScrolled(thread);
+    });
+    observer.observe(content.current);
+    observer.observe(thread);
+    return () => {
+      observer.disconnect();
+      followed.current = null;
+    };
+  }, [viewport, content, followed, atBottom, onScrolled]);
+  return <div ref={box}>{children}</div>;
 }
 
 function EmptyChat({

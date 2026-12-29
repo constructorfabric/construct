@@ -170,7 +170,7 @@ pub(crate) struct Spent {
 impl Spent {
     /// What the result object says. Each field is read on its own: one that is missing or of
     /// another shape counts 0 and leaves the others as they are.
-    fn of(result: &Value) -> Self {
+    pub(crate) fn of(result: &Value) -> Self {
         let model_usage = result["modelUsage"]
             .as_object()
             .map(|models| {
@@ -184,6 +184,17 @@ impl Spent {
             usage: Tokens::of(&result["usage"]),
             total_cost_usd: result["total_cost_usd"].as_f64().unwrap_or(0.0),
             model_usage,
+        }
+    }
+
+    /// The run as one call.
+    pub(crate) fn used(&self) -> Used {
+        Used {
+            calls: 1,
+            prompt: self.usage.prompt(),
+            answer: self.usage.output,
+            usd: self.total_cost_usd,
+            unpriced: 0,
         }
     }
 
@@ -514,15 +525,7 @@ impl ClaudeModel {
             let elapsed = started.elapsed();
             if let Some(spend) = &self.spend {
                 spend.add(spent.total_cost_usd);
-                if flow == Flow::Planner {
-                    spend.add_planner(Used {
-                        calls: 1,
-                        prompt: spent.usage.prompt(),
-                        answer: spent.usage.output,
-                        usd: spent.total_cost_usd,
-                        unpriced: 0,
-                    });
-                }
+                spend.add_used(flow, spent.used());
             }
             Event::Usage(flow, spent, elapsed).emit();
         }
@@ -646,7 +649,7 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
 
 /// Whether an error result says the model asked for does not exist or the account may not use
 /// it: the API does not find the model (`not_found_error`), or Claude Code says so.
-fn model_unavailable(result: &Value) -> bool {
+pub(crate) fn model_unavailable(result: &Value) -> bool {
     result["api_error_type"] == "not_found_error"
         || result["result"]
             .as_str()

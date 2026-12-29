@@ -34,6 +34,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::browser_endpoint::{Live, SERVER_NAME};
 use crate::claude_code::Search;
 use crate::claude_stream::{Event, Reader, Steps, signed_out};
+use crate::model::ClaudeModelName;
 use crate::settings::{Harness, Settings};
 
 /// How long after the interrupt the turn may take to end by itself. With the kill and the wait
@@ -329,6 +330,8 @@ pub(crate) struct SessionTurn<'a> {
     /// Continue the session `id`, or start it.
     pub(crate) resume: bool,
     pub(crate) id: &'a str,
+    /// The model asked for; with none, the default of the person's account.
+    pub(crate) model: Option<ClaudeModelName>,
     /// The content blocks of the message.
     pub(crate) content: Vec<serde_json::Value>,
     /// The Browser page, when the turn has it.
@@ -414,6 +417,41 @@ impl ClaudeSession {
         crate::claude_code::find(search).map(|found| found.path)
     }
 
+    /// Removes the files Claude Code keeps of `sessions` it ran in the folder: their logs and the
+    /// folders next to them. Only an id made of hexadecimal digits and hyphens names a file; a
+    /// session that has none is passed over.
+    pub(crate) fn forget(&self, sessions: &[String]) -> std::io::Result<()> {
+        let Ok(folder) = std::fs::canonicalize(&self.cwd) else {
+            // No turn ever ran in a folder that is not there.
+            return Ok(());
+        };
+        let search = self.search.clone().unwrap_or_else(Search::from_env);
+        let env = crate::claude_code::scrubbed_env(&search);
+        let var = |name: &str| {
+            env.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        let Some(home) = var("HOME").map(PathBuf::from).or(search.home) else {
+            return Ok(());
+        };
+        let config_dir = var("CLAUDE_CONFIG_DIR");
+        for session in sessions
+            .iter()
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        {
+            let [log, beside] =
+                connectors::ClaudeCode::session_paths(&home, config_dir.clone(), &folder, session);
+            for removed in [std::fs::remove_file(log), std::fs::remove_dir_all(beside)] {
+                match removed {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `claude` and the checked folder, or the plain reason a turn cannot start.
     pub(crate) fn ready(&self) -> Result<Ready, String> {
         let search = self.search.clone().unwrap_or_else(Search::from_env);
@@ -449,6 +487,17 @@ impl ClaudeSession {
         turn: &SessionTurn<'_>,
         step: Steps<'_>,
     ) -> Attempt {
+        self.attempt_counted(ready, turn, step).await.0
+    }
+
+    /// As [`Self::attempt`], with what the turn used when Claude Code gave its result. Since its
+    /// version 2.1.277 the dollars of a resumed session hold what the session cost before.
+    pub(crate) async fn attempt_counted(
+        &self,
+        ready: &Ready,
+        turn: &SessionTurn<'_>,
+        step: Steps<'_>,
+    ) -> (Attempt, Option<crate::spend::Used>) {
         let Ready {
             program,
             search,
@@ -468,6 +517,9 @@ impl ClaudeSession {
                 session,
             ),
         );
+        if let Some(model) = turn.model {
+            command.args(["--model", model.as_str()]);
+        }
         if crate::vault::worker_root().is_some() {
             command.arg("--no-session-persistence");
         }
@@ -475,7 +527,8 @@ impl ClaudeSession {
             command.env("MCP_TIMEOUT", MCP_WAIT_MS);
         }
         let Ok(mut child) = command.spawn() else {
-            return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
+            let failed = Outcome::Failed("Claude Code does not start".into());
+            return (Attempt::Ended(failed), None);
         };
         let mut group = Group(child.id());
         let stderr = child.stderr.take().map(drain_stderr);
@@ -501,11 +554,16 @@ impl ClaudeSession {
             } else {
                 said.contains("already in use")
             };
-        match driven {
+        let attempt = match driven {
             Driven::Ended(_) | Driven::Closed if wrong_session && !stopped => Attempt::WrongSession,
+            // Claude Code says so in a text of its own, so the turn did produce something.
+            Driven::Ended(_) if turn.model.is_some() && reader.model_unavailable() && !stopped => {
+                Attempt::ModelUnavailable
+            }
             Driven::Ended(outcome) => Attempt::Ended(outcome),
             Driven::Closed => Attempt::Ended(Outcome::Failed(closed_reason(&said))),
-        }
+        };
+        (attempt, reader.used())
     }
 
     /// Send the message and read the turn until it ends, is stopped, goes quiet or closes.
@@ -689,6 +747,8 @@ impl ClaudeChat {
             let attempt = SessionTurn {
                 resume,
                 id,
+                // The chat is the person's own Claude Code, on the model they have there.
+                model: None,
                 content: content(&turn, resume, &page, self.session.standing()),
                 browser: browser.as_ref(),
                 cancel: turn.cancel,
@@ -697,6 +757,10 @@ impl ClaudeChat {
                 Attempt::Ended(outcome) => return outcome,
                 // The session is not where it was thought to be: try the other way once.
                 Attempt::WrongSession => resume = !resume,
+                // It asked for none.
+                Attempt::ModelUnavailable => {
+                    return Outcome::Failed("Claude Code could not answer".into());
+                }
             }
         }
         Outcome::Failed("Claude Code could not open the conversation".into())
@@ -710,6 +774,10 @@ impl External for ClaudeChat {
 
     fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a> {
         Box::pin(self.turn(turn, step))
+    }
+
+    fn forget(&self, sessions: &[String]) -> std::io::Result<()> {
+        self.session.forget(sessions)
     }
 }
 
@@ -749,6 +817,8 @@ pub(crate) fn claude_command(
 pub(crate) enum Attempt {
     Ended(Outcome),
     WrongSession,
+    /// The account cannot use the model the turn asked for.
+    ModelUnavailable,
 }
 
 enum Driven {

@@ -223,7 +223,7 @@ pub trait Data: Send + Sync {
         Err("chats unavailable")
     }
 
-    /// Marks the chat `id` deleted at `time`, as the phone did (see [`delete`]): its records stay.
+    /// Marks the chat `id` deleted at `time`, as the phone did (see [`delete`]): its text goes.
     /// `erased` is asked once the chat's records are held, as for [`Data::take_chat`], and nothing
     /// is written when it says yes (see `manage::Manager::erasures`).
     ///
@@ -389,7 +389,7 @@ pub fn chat_read(
     line: &dyn Fn(&str, &str) -> String,
 ) -> Option<ChatRead> {
     let started = records.first()?.time().to_owned();
-    // A deleted chat keeps its records, and nothing of them goes out.
+    // A deleted chat keeps no text, and nothing of what it keeps goes out.
     if let Some(deleted) = chat_core::handoff::deleted_at(records) {
         return Some(ChatRead {
             id,

@@ -181,6 +181,9 @@ pub trait SetupFiles {
 
     /// The session wrote the file `path` of the workspace.
     fn wrote(&self, path: &str);
+
+    /// A turn of the session on Claude Code used this much.
+    fn used(&self, _used: crate::spend::Used) {}
 }
 
 /// No check and nothing noted, for a setup run on its own.

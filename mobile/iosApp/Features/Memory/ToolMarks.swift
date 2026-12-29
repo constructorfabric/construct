@@ -16,7 +16,7 @@ struct ToolMarks: View {
     }
 }
 
-/// One tool as a round mark with its first letter, in the colour of its name, as Android colours it.
+/// One tool as a round mark with its first letter, in the colour the design gives the tool.
 struct ToolMark: View {
     let tool: String
     let size: CGFloat
@@ -35,7 +35,7 @@ struct ToolMark: View {
             .font(.system(size: size * ConstructTheme.ControlSize.toolLetter, weight: .bold))
             .foregroundColor(Color.white)
             .frame(width: size, height: size)
-            .background(ConstructTheme.slice(Int(MemoryPeopleKt.shadeOf(name: tool))), in: Circle())
+            .background(ConstructTheme.tool(tool), in: Circle())
             .accessibilityHidden(true)
     }
 }

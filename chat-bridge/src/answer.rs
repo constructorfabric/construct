@@ -113,6 +113,10 @@ impl Records for CopyRecords {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    fn replace_session(&mut self, _: &str, _: &str, _: &[Record]) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn delete_source(&mut self, _: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }

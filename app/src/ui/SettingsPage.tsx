@@ -1,6 +1,6 @@
 import { Alert, Button, Heading, Tabs, TabsList, TabsTrigger } from '@gears-frontx/ui-kit';
 import { Smartphone } from 'lucide-react';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { withCollectionReply } from '../agent-settings';
@@ -23,14 +23,25 @@ import { useDashboardSetup } from './useDashboardSetup';
 import type { Erasing } from './useErasing';
 
 const tabs = ['collection', 'model', 'dashboard', 'data', 'privacy'] as const;
-type SettingsTab = (typeof tabs)[number];
+export type SettingsTab = (typeof tabs)[number];
 
 /** The tab last chosen, kept while the app runs: the page opens on it again. */
 let lastTab: SettingsTab = 'collection';
+const tabWatchers = new Set<() => void>();
 
-/** The tab the page shows when it opens next. */
-export function openSettingsOn(tab: SettingsTab): void {
+function watchTab(watcher: () => void): () => void {
+  tabWatchers.add(watcher);
+  return () => {
+    tabWatchers.delete(watcher);
+  };
+}
+
+/** The tab the page shows: at once when it is open, as it may be beside the chat, or when it opens next. */
+export function showSettingsTab(tab: SettingsTab): void {
   lastTab = tab;
+  for (const watcher of tabWatchers) {
+    watcher();
+  }
 }
 
 export function SettingsPage({
@@ -54,18 +65,15 @@ export function SettingsPage({
   const [pairing, setPairing] = useState(false);
   const vault = useContext(ActiveVault);
   const available = tabs.filter((name) => name !== 'privacy' || vault !== null);
-  const [tab, setTab] = useState<SettingsTab>(available.includes(lastTab) ? lastTab : 'collection');
-  const showTab = (next: SettingsTab): void => {
-    lastTab = next;
-    setTab(next);
-  };
+  const chosen = useSyncExternalStore(watchTab, () => lastTab);
+  const tab = available.includes(chosen) ? chosen : 'collection';
   const setup = useDashboardSetup();
   const { look } = erasing;
 
   // "Go to the model" in the Dashboard tab: the Model tab opens, and its first field takes the focus.
   useEffect(() => {
     const open = (): void => {
-      showTab('model');
+      showSettingsTab('model');
     };
     window.addEventListener(goToModelEvent, open);
     return () => {
@@ -181,7 +189,7 @@ export function SettingsPage({
     <Tabs
       value={tab}
       onValueChange={(value) => {
-        showTab(value as SettingsTab);
+        showSettingsTab(value as SettingsTab);
       }}
     >
       <TabsList variant="line" aria-label={t('SettingsPage.Tabs')} className={styles.settingsTabs}>

@@ -18,6 +18,54 @@ export const setupStates: readonly SetupState[] = [
   'cancelled',
 ];
 
+/** Who pays for what a setup uses. */
+export type SetupPayer =
+  /** A Claude subscription, by its name when the agent knows it: the run takes from its limits. */
+  | { readonly kind: 'plan'; readonly name?: string }
+  /** Claude Code with an API key or another provider: each call is paid for. */
+  | { readonly kind: 'key' }
+  /** The person's own model, at the prices of its provider. */
+  | { readonly kind: 'model' }
+  /** Claude Code, which does not say how the person is signed in. */
+  | { readonly kind: 'account' };
+
+/** What a run has used, its pauses left out. */
+export interface SetupUsed {
+  readonly calls: number;
+  /** The tokens in and out together. */
+  readonly tokens: number;
+  /** Dollars at API prices; `null` when a call had no price. */
+  readonly usd: number | null;
+  readonly seconds: number;
+  readonly payer: SetupPayer;
+}
+
+/** The least and the most something may be. */
+export interface SetupRange {
+  readonly low: number;
+  readonly high: number;
+}
+
+/** What a run started now would take, as far as the agent can tell without starting it. */
+export type SetupEstimate =
+  | {
+      /**
+       * `loading`: the sessions are still being collected. `counting`: ask again. `empty`: the
+       * period has no session. `failed`: it cannot be told, by an agent of before the estimate too.
+       */
+      readonly state: 'loading' | 'counting' | 'empty' | 'failed';
+    }
+  | {
+      readonly state: 'ready';
+      /** The sessions it would read: those of the period that no run has read. */
+      readonly sessions: number;
+      readonly minutes: SetupRange;
+      readonly tokens: SetupRange;
+      /** Dollars at API prices; `null` for a model with no known price. */
+      readonly usd: SetupRange | null;
+      readonly payer: SetupPayer;
+    };
+
 /** What the agent says of the run: counts and states, and the report once it is done. */
 export interface SetupStatus {
   readonly state: SetupState;
@@ -40,6 +88,8 @@ export interface SetupStatus {
    * since (`incomplete`). Missing when Memory is whole.
    */
   readonly memory?: 'rebuilding' | 'incomplete';
+  /** What the run has used; missing before the first run. */
+  readonly used?: SetupUsed;
 }
 
 export type SetupResult =
@@ -50,17 +100,21 @@ export interface DashboardSetupApi {
   readonly startDashboardSetup: () => Promise<SetupResult>;
   readonly getDashboardSetup: () => Promise<SetupResult>;
   readonly cancelDashboardSetup: () => Promise<SetupResult>;
+  readonly getSetupEstimate: () => Promise<SetupEstimate>;
 }
 
 export const SETUP_START_CHANNEL = 'dashboard-setup:start';
 export const SETUP_STATUS_CHANNEL = 'dashboard-setup:status';
 export const SETUP_CANCEL_CHANNEL = 'dashboard-setup:cancel';
+export const SETUP_ESTIMATE_CHANNEL = 'dashboard-setup:estimate';
 
 /** The period a run reads, in days. The agent reads the same when it is not told. */
 export const setupDays = 30;
 
 /** The window asks for the period above and nothing else: it sends no argument of its own. */
 export const setupStartLine = `dashboard-setup-start ${JSON.stringify({ days: setupDays })}`;
+/** The same period, so that the estimate is of the run a press starts. */
+export const setupEstimateLine = `dashboard-setup-estimate ${JSON.stringify({ days: setupDays })}`;
 export const setupStatusLine = 'dashboard-setup-status';
 export const setupCancelLine = 'dashboard-setup-cancel';
 
@@ -76,6 +130,57 @@ function parseProgress(value: unknown): SetupStatus['progress'] {
   return value.total > 0 && value.read <= value.total
     ? { read: value.read, total: value.total }
     : undefined;
+}
+
+function parsePayer(reply: Record<string, unknown>): SetupPayer {
+  const { pays, plan } = reply;
+  if (pays === 'plan') {
+    return { kind: 'plan', ...(typeof plan === 'string' ? { name: plan } : {}) };
+  }
+  return { kind: pays === 'key' || pays === 'model' ? pays : 'account' };
+}
+
+function parseUsed(value: unknown): SetupUsed | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { calls, in: tokensIn, out: tokensOut, seconds, usd } = value;
+  if (!isCount(calls) || !isCount(tokensIn) || !isCount(tokensOut) || !isCount(seconds)) {
+    return undefined;
+  }
+  return {
+    calls,
+    tokens: tokensIn + tokensOut,
+    usd: isCount(usd) ? usd : null,
+    seconds,
+    payer: parsePayer(value),
+  };
+}
+
+function parseRange(value: unknown): SetupRange | null {
+  return isRecord(value) && isCount(value.low) && isCount(value.high) && value.low <= value.high
+    ? { low: value.low, high: value.high }
+    : null;
+}
+
+/** Turns the reply of the estimate command into one; anything it cannot read is no estimate. */
+export function parseEstimateReply(line: string): SetupEstimate {
+  let reply: Record<string, unknown>;
+  try {
+    reply = parseLine(line);
+  } catch {
+    return { state: 'failed' };
+  }
+  const { state, sessions } = reply;
+  if (state === 'loading' || state === 'counting' || state === 'empty') {
+    return { state };
+  }
+  const minutes = parseRange(reply.minutes);
+  const tokens = parseRange(reply.tokens);
+  if (state !== 'ready' || !isCount(sessions) || minutes === null || tokens === null) {
+    return { state: 'failed' };
+  }
+  return { state, sessions, minutes, tokens, usd: parseRange(reply.usd), payer: parsePayer(reply) };
 }
 
 /** Turns a reply of one of the three setup commands into a result; anything else is an error. */
@@ -99,6 +204,7 @@ export function parseSetupReply(line: string): SetupResult {
   const status: SetupStatus = { state, sessions, textBytes, sent, received };
   const progress = parseProgress(reply.progress);
   const { memory } = reply;
+  const used = parseUsed(reply.used);
   return {
     ok: true,
     status: {
@@ -107,6 +213,7 @@ export function parseSetupReply(line: string): SetupResult {
       ...(typeof reply.error === 'string' ? { error: reply.error } : {}),
       ...(typeof reply.report === 'string' ? { report: reply.report } : {}),
       ...(progress === undefined ? {} : { progress }),
+      ...(used === undefined ? {} : { used }),
       ...(memory === 'rebuilding' || memory === 'incomplete' ? { memory } : {}),
     },
   };

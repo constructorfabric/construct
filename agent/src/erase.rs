@@ -5,7 +5,8 @@
 //! keeps something about the person, joins the list in [`own_stores`], with one line.** Its handle
 //! is one more argument there, given by `main`, or one the activity feed already holds (see the
 //! line in [`own_stores`]). A store's `erase` must leave nothing of it on the disk or in memory, and must touch no file of the tools whose
-//! sessions are read (the Claude Code and Codex folders): only the agent's own files.
+//! sessions are read (the Claude Code and Codex folders): only the agent's own files, and the
+//! sessions the chat itself ran in Claude Code.
 //!
 //! The model and the settings are not on the list: they are not about the person's work.
 

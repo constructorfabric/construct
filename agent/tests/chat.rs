@@ -946,11 +946,11 @@ fn list_names_a_conversation_after_its_first_message_and_delete_removes_it() {
 }
 
 #[test]
-fn a_deleted_conversation_keeps_its_records_and_a_mark_and_is_gone_for_every_reader() {
-    let fake = Fake::start(replying(&["ok", "ok", "ok"]));
+fn a_deleted_conversation_keeps_a_mark_and_its_minutes_no_text_and_is_gone_for_every_reader() {
+    let fake = Fake::start(replying(&["the answer ", "is mauve"]));
     let env = Env::new("soft-delete", &fake.url(), short());
-    let (kept, _, _) = summary(&env.send("", "first").rest());
-    let (gone, _, _) = summary(&env.send("", "second").rest());
+    let (kept, _, _) = summary(&env.send("", "first plum").rest());
+    let (gone, _, _) = summary(&env.send("", "second quince").rest());
     let stored = |id: &str| -> Vec<Record> {
         env.chat
             .conversations()
@@ -984,15 +984,23 @@ fn a_deleted_conversation_keeps_its_records_and_a_mark_and_is_gone_for_every_rea
         reason(&env.send(&gone, "are you there?").rest()),
         "unknown conversation"
     );
-    // The records stay as they were, with the mark and the time of the delete after them.
+    // No text is left: a mark for the minute it was active, from its first record, and the
+    // mark and the time of the delete.
+    assert!(common::files_with(&env.data, "second quince").is_empty());
     let after = stored(&gone);
-    assert_eq!(after[..before.len()], before[..]);
-    assert_eq!(after.len(), before.len() + 2);
+    assert!(
+        after.iter().all(|r| matches!(
+            r,
+            Record::Mark(_) | Record::ToolCall(_) | Record::ToolResult(_)
+        )),
+        "{after:?}"
+    );
+    assert_eq!(after[0].time(), before[0].time());
     let deleted_at = chat_core::handoff::deleted_at(&after).unwrap();
     assert!(deleted_at.ends_with('Z'), "{deleted_at}");
     // The other conversation is untouched.
     assert!(chat_core::handoff::deleted_at(&stored(&kept)).is_none());
-    assert!(env.get(&kept).iter().any(|r| r["text"] == "first"));
+    assert!(env.get(&kept).iter().any(|r| r["text"] == "first plum"));
     // Deleted again, it is not marked again: the first time stays.
     assert_eq!(
         env.connect(&format!("chat-delete {gone}")).rest(),
@@ -1009,6 +1017,52 @@ fn a_deleted_conversation_keeps_its_records_and_a_mark_and_is_gone_for_every_rea
         vec![json!({ "conversations": [] })]
     );
     assert_eq!(env.chat.conversations().unwrap().len(), 2);
+    assert!(common::files_with(&env.data, "first plum").is_empty());
+    assert!(common::files_with(&env.data, "mauve").is_empty());
+}
+
+#[test]
+fn delete_all_removes_the_text_of_a_conversation_that_was_only_marked_deleted() {
+    let fake = Fake::start(replying(&["the answer ", "is mauve"]));
+    let env = Env::new("delete-all-old", &fake.url(), short());
+    let (old, _, _) = summary(&env.send("", "an old secret").rest());
+    // A conversation deleted when the delete only marked it: all its records, then the mark.
+    let mut sink = FileSink::new(&env.data);
+    sink.append(&Record::ToolCall(ToolCall {
+        tool: "chat".into(),
+        session: old.clone(),
+        time: "2999-01-01T00:00:00Z".into(),
+        call_id: "call_old".into(),
+        name: chat_core::handoff::DELETED.into(),
+        arguments: chat_core::handoff::deleted_arguments("2026-01-01T00:00:00Z"),
+    }))
+    .unwrap();
+    sink.append(&Record::ToolResult(ToolResult {
+        tool: "chat".into(),
+        session: old.clone(),
+        time: "2999-01-01T00:00:01Z".into(),
+        call_id: "call_old".into(),
+        text: chat_core::handoff::DELETED_RESULT.into(),
+    }))
+    .unwrap();
+    sink.flush_session("chat", &old).unwrap();
+    assert_eq!(
+        env.connect("chat-list").rest(),
+        vec![json!({ "conversations": [] })]
+    );
+    assert_eq!(common::files_with(&env.data, "an old secret").len(), 1);
+
+    assert_eq!(
+        env.connect("chat-delete all").rest(),
+        vec![json!({ "deleted": 0 })]
+    );
+    assert!(common::files_with(&env.data, "an old secret").is_empty());
+    assert!(common::files_with(&env.data, "mauve").is_empty());
+    let records = &env.chat.conversations().unwrap()[0].1;
+    assert_eq!(
+        chat_core::handoff::deleted_at(records).as_deref(),
+        Some("2026-01-01T00:00:00Z")
+    );
 }
 
 #[test]

@@ -310,3 +310,26 @@ pub fn raw_chunk(stream: &mut TcpStream, data: &Value) {
     write!(stream, "data: {data}\n\n").unwrap();
     stream.flush().unwrap();
 }
+
+/// The files under `dir` that hold `needle`, in their name or in their text.
+pub fn files_with(dir: &std::path::Path, needle: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.to_string_lossy().contains(needle)
+                || std::fs::read(&path)
+                    .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found
+}

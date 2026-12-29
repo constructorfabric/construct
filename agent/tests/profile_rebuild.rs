@@ -19,6 +19,7 @@ use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::dashboard_setup::SetupJob;
 use construct_agent::erase::OwnStore;
 use construct_agent::host::Connection;
+use construct_agent::manage::Manager;
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::session_guesses::{self, id_of};
 use construct_agent::{pattern_calls, profile_build, session_notes};
@@ -27,7 +28,7 @@ use serde_json::{Value, json};
 mod common;
 
 use common::setup_rig::{Rig, at, dashboard, run_of};
-use common::stand::{use_provider, wait_for};
+use common::stand::{timing, use_provider, wait_for};
 use common::{read_http, status};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -42,6 +43,13 @@ struct State {
     erasing: u32,
     facts: Vec<String>,
     kinds: Vec<String>,
+    /// The version of the profile; none while the person has none. A profile whose facts are all
+    /// removed still has one.
+    version: Option<u64>,
+    /// How many times the schema was changed, an erasure included.
+    schema_version: u64,
+    /// The list of the facts is answered with a failure.
+    facts_unreadable: bool,
     /// What the host saw, in order.
     events: Vec<String>,
     /// Fact lines refused because an erasure ran or personalization was off.
@@ -55,6 +63,18 @@ struct State {
     refuse_next: u32,
     /// Every message the route got, in order, the ones that timed out or were refused included.
     messages: Vec<String>,
+}
+
+impl State {
+    /// The erasure ends: no profile, the default schema, personalization off.
+    fn erased(&mut self) {
+        self.facts.clear();
+        self.kinds = DEFAULT_KINDS.iter().map(ToString::to_string).collect();
+        self.personalization = false;
+        self.version = None;
+        self.schema_version += 1;
+        self.events.push("erased".into());
+    }
 }
 
 /// A host that holds a profile.
@@ -76,6 +96,8 @@ impl Host {
                 .map(ToString::to_string)
                 .chain(["old_kind".to_string()])
                 .collect(),
+            version: Some(7),
+            schema_version: 1,
             ..State::default()
         }));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -134,11 +156,24 @@ fn correct(state: &mut State, message: &str) -> Option<&'static str> {
     Some("stored")
 }
 
+/// The first page of the facts, with the version of the profile.
+fn facts_page(state: &State) -> (u16, String) {
+    if state.facts_unreadable {
+        return (503, "{}".into());
+    }
+    let items: Vec<Value> = state.facts.iter().map(|f| json!({ "value": f })).collect();
+    let page = json!({ "items": items, "page_info": {}, "version": state.version });
+    (200, page.to_string())
+}
+
 fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
     let mut state = shared.lock().unwrap();
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     let route = request
         .path
+        .split('?')
+        .next()
+        .unwrap_or_default()
         .rsplit('/')
         .next()
         .unwrap_or_default()
@@ -153,11 +188,7 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
             if state.erasing > 0 {
                 state.erasing -= 1;
                 if state.erasing == 0 {
-                    // The erasure ends: no fact, the default schema, personalization off.
-                    state.facts.clear();
-                    state.kinds = DEFAULT_KINDS.iter().map(ToString::to_string).collect();
-                    state.personalization = false;
-                    state.events.push("erased".into());
+                    state.erased();
                 }
             }
             (200, out)
@@ -174,10 +205,12 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
         }
         ("GET", _, "schema") => {
             let nodes: Vec<Value> = state.kinds.iter().map(|k| json!({ "name": k })).collect();
-            (200, json!({ "subject_id": "s", "schema": { "nodes": nodes, "links": [] }, "version": 1 }).to_string())
+            (200, json!({ "subject_id": "s", "schema": { "nodes": nodes, "links": [] }, "version": state.schema_version }).to_string())
         }
+        ("GET", _, "facts") => facts_page(&state),
         ("PATCH", _, "schema") => {
             state.events.push("schema changed".into());
+            state.schema_version += 1;
             let changes = body["changes"].as_array().unwrap().clone();
             for change in &changes {
                 assert_eq!(change["op"], "add_node_kind", "{change}");
@@ -224,6 +257,7 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
             state.events.push("facts".into());
             let added = lines.len();
             state.facts.extend(lines);
+            state.version = Some(state.version.unwrap_or(0) + 1);
             (
                 200,
                 format!(
@@ -492,6 +526,49 @@ fn a_full_read_leaves_only_what_it_found_and_adds_a_kind_proposed_in_many_sessio
 }
 
 #[test]
+fn the_profile_is_written_by_the_model_chosen_for_it_and_the_sessions_are_read_by_the_other() {
+    let short = "I like short answers.";
+    let guesses = [
+        seen(short, "work on the shop", None),
+        seen(short, "work on the blog", None),
+    ];
+    let stand = Stand::new(
+        &guesses,
+        &json!({ "statements": ["Not this one."], "kinds": [] }),
+    );
+    let writer = Arc::new(Model {
+        guesses: Mutex::new(String::new()),
+        profile: Mutex::new(
+            json!({ "statements": ["I work on the shop."], "kinds": [] }).to_string(),
+        ),
+        sentences: Mutex::new(BTreeMap::new()),
+        asked: Mutex::new(Vec::new()),
+    });
+    let job = stand
+        .rig
+        .open_job(None)
+        .with_notes(stand.model.clone())
+        .with_profile(writer.clone());
+    let _ = job.start("");
+    let mut last = Value::Null;
+    wait_for("the end of the read", || {
+        last = job.status();
+        last["state"] == "done" || last["state"] == "failed"
+    });
+    assert_eq!(last["state"], "done", "{last}");
+
+    // The profile is one call, and the only one of its model.
+    assert_eq!(writer.asked.lock().unwrap().len(), 1);
+    assert_eq!(writer.calls(profile_build::INSTRUCTION), 1);
+    assert_eq!(stand.model.calls(profile_build::INSTRUCTION), 0);
+    assert!(stand.model.calls(session_notes::INSTRUCTION) > 0);
+    assert_eq!(stand.model.calls(pattern_calls::INSTRUCTION), 1);
+    let state = stand.host.state.lock().unwrap();
+    assert!(state.facts.contains(&"I work on the shop.".to_string()));
+    assert!(!state.facts.contains(&"Not this one.".to_string()));
+}
+
+#[test]
 fn a_history_that_proposes_no_kind_adds_no_kind_whatever_the_model_names() {
     let short = "I like short answers.";
     let guesses = [
@@ -616,6 +693,86 @@ fn patterns_stand() -> Stand {
         seen(TEA, "work on the lab", None),
     ];
     Stand::new(&guesses, &json!({ "statements": [], "kinds": [] }))
+}
+
+/// Makes the host one that nobody has written to: no profile, and the schema it starts with.
+fn never_written(stand: &Stand) {
+    let mut state = stand.host.state.lock().unwrap();
+    state.facts.clear();
+    state.kinds = DEFAULT_KINDS.iter().map(ToString::to_string).collect();
+    state.version = None;
+    state.schema_version = 0;
+}
+
+#[test]
+fn a_first_read_does_not_wait_for_an_erasure_when_there_is_no_profile() {
+    let stand = patterns_stand();
+    never_written(&stand);
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["read"]["full"], true, "{done}");
+    assert!(done.get("memory").is_none(), "{done}");
+    assert_eq!(erasures(&stand), 0);
+    let state = stand.host.state.lock().unwrap();
+    assert!(state.personalization);
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+}
+
+#[test]
+fn a_first_read_that_fails_without_a_wipe_does_not_say_that_memory_was_emptied() {
+    let stand = patterns_stand();
+    never_written(&stand);
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    use_provider(&stand.rig.settings, closed);
+    let failed = stand.read();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert!(failed.get("memory").is_none(), "{failed}");
+}
+
+/// A host that is not known to be without a profile is erased, as before every full read.
+fn is_wiped(change: impl FnOnce(&Stand)) {
+    let stand = patterns_stand();
+    never_written(&stand);
+    change(&stand);
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(erasures(&stand), 1);
+}
+
+#[test]
+fn a_profile_that_lost_its_last_fact_is_still_wiped() {
+    // The host keeps what it waits to hear again with the profile, though it lists no fact.
+    is_wiped(|stand| stand.host.state.lock().unwrap().version = Some(3));
+}
+
+#[test]
+fn a_schema_that_was_changed_is_wiped_though_there_is_no_profile() {
+    is_wiped(|stand| stand.host.state.lock().unwrap().schema_version = 1);
+}
+
+#[test]
+fn a_host_that_does_not_say_whether_it_holds_a_profile_is_wiped() {
+    is_wiped(|stand| stand.host.state.lock().unwrap().facts_unreadable = true);
+}
+
+#[test]
+fn a_host_that_was_sent_something_is_wiped_as_it_may_still_be_writing_it() {
+    is_wiped(|stand| {
+        let manager = Manager::open_with(
+            &stand.base.join("other"),
+            stand.rig.settings.clone(),
+            stand.rig.link.clone(),
+            timing(),
+        )
+        .unwrap();
+        let said = manager.remember(&["I drink water.".into()], &|| true);
+        assert_eq!(said.error, None);
+        // The host has not written it yet.
+        never_written(stand);
+    });
 }
 
 #[test]

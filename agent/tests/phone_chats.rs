@@ -211,26 +211,7 @@ impl Rig {
     /// How many files under the agent's data directory hold `needle`: a name of a file, or a text
     /// in one.
     fn files_with(&self, needle: &str) -> usize {
-        fn walk(dir: &std::path::Path, needle: &str, found: &mut usize) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, needle, found);
-                } else {
-                    let named = path.to_string_lossy().contains(needle);
-                    let holds = std::fs::read_to_string(&path).is_ok_and(|t| t.contains(needle));
-                    if named || holds {
-                        *found += 1;
-                    }
-                }
-            }
-        }
-        let mut found = 0;
-        walk(&self.base.join("data"), needle, &mut found);
-        found
+        common::files_with(&self.base.join("data"), needle).len()
     }
 
     /// The `sync-chats` item of `id`.
@@ -919,13 +900,10 @@ fn a_chat_deleted_on_the_computer_is_gone_from_the_list_and_given_to_the_phone_a
     let live = rig.listed_chat(&kept);
     assert!(live.get("deleted").is_none() && live.get("deleted_at").is_none());
     assert_eq!(live["count"], 2);
-    // The records stay, and the delete is no item of any chat.
+    // No text of it stays, only its mark, and the delete is no item of any chat.
     let stored = rig.stored(&id);
-    assert!(
-        stored
-            .iter()
-            .any(|r| matches!(r, Record::Turn(t) if t.text == "What is the plan for Monday?"))
-    );
+    assert!(stored.iter().all(|r| !matches!(r, Record::Turn(_))));
+    assert_eq!(rig.files_with("What is the plan for Monday?"), 0);
     assert_eq!(
         chat_core::handoff::deleted_at(&stored).as_deref(),
         Some(deleted_at)
@@ -955,14 +933,13 @@ fn a_chat_deleted_on_the_phone_does_the_same_and_the_first_time_stays() {
     assert_eq!(gone["deleted_at"], NOON);
     assert_eq!(gone["count"], 0);
     assert_eq!(gone["origin"], "phone");
-    // The turns the phone had pushed are kept.
-    assert_eq!(
+    // The turns the phone had pushed are gone; the origin stays.
+    assert!(
         rig.stored(PHONE_CHAT)
             .iter()
-            .filter(|r| matches!(r, Record::Turn(_)))
-            .count(),
-        3
+            .all(|r| !matches!(r, Record::Turn(_)))
     );
+    assert_eq!(rig.files_with("the blue folder"), 0);
     // The delete of a chat of the computer works the same way.
     assert_eq!(
         rig.delete_from_the_phone(&computers, "2026-12-03T12:30:00Z")["ok"],

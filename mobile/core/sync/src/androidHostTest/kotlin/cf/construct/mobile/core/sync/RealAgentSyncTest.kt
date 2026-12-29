@@ -19,7 +19,12 @@ import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.TrackerSpan
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -56,6 +61,9 @@ private const val COMPUTER_LATER = "2026-11-02T09:00:00Z"
 private const val COMPUTER_TURN = "2026-11-05T09:00:00Z"
 private const val COMPUTER_REPLY = "2026-11-05T09:00:05Z"
 private const val PHONE_NEXT_TURN = "2026-11-05T09:10:00Z"
+
+/** Two pings of the watch, and a margin: the phone reads the computer's revocation at its next ping. */
+private const val WATCH_TIMEOUT = 15_000L
 
 /**
  * The sync against the agent's own test program, a real process that speaks the real protocol over real TLS: what the
@@ -96,6 +104,7 @@ class RealAgentSyncTest {
             networkAvailable = { true },
             protocolVersion = version,
             adoptComputer = copy::adoptComputer,
+            removeComputerCopy = copy::removeComputerCopy,
         )
 
     private fun counting(inner: ComputerAccess) =
@@ -410,6 +419,30 @@ class RealAgentSyncTest {
 
         assertEquals(2, copy.facts().facts.size)
         assertEquals(1, copy.conversations().size)
+    }
+
+    @Test
+    fun aPhoneThatTheComputerUnpairsWhileItWatchesRemovesTheComputersCopyAndKeepsItsOwnChats() {
+        val agent = start("a", someData("a"))
+        pair(agent)
+        assertEquals(SyncResult.Done, sync())
+        driver.execute(null, INSERT_PHONE_CHAT, 0)
+        assertNotNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-02"))
+
+        val link = MutableStateFlow<ComputerLink?>(null)
+        runBlocking {
+            val watch = launch { phone.monitor { link.value = it.link } }
+            withTimeout(WATCH_TIMEOUT) { link.first { it == ComputerLink.Connected } }
+            assertEquals("unpaired", agent.control("unpair"))
+            withTimeout(WATCH_TIMEOUT) { link.first { it == ComputerLink.NotPaired } }
+            watch.cancelAndJoin()
+        }
+
+        assertEquals(emptyList(), copy.facts().facts)
+        assertEquals(listOf("phone"), copy.conversations().map { it.id })
+        assertNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-02"))
+        assertNull(copy.document().document)
+        assertNull(copy.syncRecord().computer)
     }
 
     @Test
