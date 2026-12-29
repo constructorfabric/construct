@@ -2,6 +2,7 @@ package cf.construct.mobile.core.sync
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import cf.construct.mobile.core.database.CopyStore
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.model.RunStatus
 import cf.construct.mobile.core.model.SuggestionAsk
@@ -21,10 +22,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The suggestions the computer sends, as the copy on the phone keeps them and the page reads them. */
-class SyncSuggestionsTest {
+abstract class SyncSuggestionsCases(
+    private val format: Int,
+) {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ConstructDatabase.Schema.create(it) }
     private val copy = CopyStore(driver)
-    private val computer = FakeComputer()
+    private val computer = FakeComputer().also { it.format = format }
+    private val listing = if (format < FORMAT_TYPES) "sync-suggestions" else "sync-objects"
     private val engine = SyncEngine(computer, copy, now = { "2026-12-08T12:00:00Z" })
 
     private fun suggestionItem(
@@ -88,7 +92,8 @@ class SyncSuggestionsTest {
             put("option", "do_it")
             put("message", "Reading the thread")
             put("skills", JsonArray(listOf(JsonPrimitive("mail"))))
-            put("began", "2026-12-08T09:00:00Z")
+            put("began", true)
+            put("reply_failed", "The agent lost the session")
         }
 
     @Test
@@ -111,11 +116,9 @@ class SyncSuggestionsTest {
             assertEquals(listOf("c"), held.inGroup(SuggestionGroup.DONE).map { it.id })
             assertEquals(2, held.newCount())
             // The computer gives two items to a page, so four are read in two asks.
-            assertEquals(2, computer.asked("sync-suggestions").size)
+            assertEquals(2, computer.asked(listing).size)
             assertEquals(
-                computer.suggestions
-                    .hashCode()
-                    .let { "suggestions-$it" },
+                if (format < FORMAT_TYPES) "suggestions-${computer.suggestions.hashCode()}" else null,
                 copy.syncRecord().suggestionsToken,
             )
         }
@@ -137,6 +140,8 @@ class SyncSuggestionsTest {
             assertEquals(listOf("do_it"), card.choices.map { it.id })
             assertEquals("Writes the answer", card.choices.single().does)
             assertTrue(card.links.isEmpty())
+            assertEquals(true, card.run?.sessionBegan)
+            assertEquals("The agent lost the session", card.run?.replyFailed)
             assertEquals("Atlas", card.facts.single().name)
             val run = checkNotNull(card.run)
             assertEquals(RunStatus.RUNNING, run.status)
@@ -178,7 +183,7 @@ class SyncSuggestionsTest {
             computer.suggestions = null
             assertEquals(SyncResult.Done, engine.sync())
             assertEquals(listOf("a"), copy.suggestions().map { it.id })
-            assertEquals(emptyList(), computer.asked("sync-suggestions"))
+            assertEquals(emptyList(), computer.asked(listing))
         }
 
     @Test
@@ -257,3 +262,9 @@ class SyncSuggestionsTest {
             assertNull(copy.syncRecord().suggestionsToken)
         }
 }
+
+/** The same suggestions from a computer that gives them as objects of a type. */
+class SyncSuggestionsAsObjectsTest : SyncSuggestionsCases(FORMAT_TYPES)
+
+/** The suggestions from a computer that lists them by their own command. */
+class SyncSuggestionsTest : SyncSuggestionsCases(FORMAT_TYPES - 1)

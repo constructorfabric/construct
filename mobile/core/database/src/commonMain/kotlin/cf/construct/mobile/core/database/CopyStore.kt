@@ -31,6 +31,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * The phone's copy of the conversations, the linked profile and the dashboard, in SQLite. It has one method
@@ -323,8 +325,9 @@ class CopyStore(
     /** What the copy remembers about the computer it came from and how far it was brought up to date. */
     fun syncRecord(): SyncRecord =
         queries
-            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions ->
-                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at)
+            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions, format ->
+                val first = done == 1L
+                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, first, at, format.toInt())
             }.executeAsOneOrNull() ?: SyncRecord()
 
     /** The chats the copy holds, as the sync reads the computer's list against them. */
@@ -534,8 +537,12 @@ class CopyStore(
             update.chats?.let(::applyChats)
             update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
+            // An older computer changes what a type holds by the older commands: its token says nothing of it any more.
+            if (update.format < FORMAT_TYPES) queries.deleteTypeTokens()
+            update.types.forEach(::applyType)
             update.resetMarker?.let(queries::saveResetMarker)
             queries.saveSyncedAt(update.syncedAt)
+            queries.saveComputerFormat(update.format.toLong())
             queries.saveFirstCopyDone()
         }
 
@@ -656,13 +663,41 @@ class CopyStore(
         queries.saveDashboardToken(update.token, update.zone)
     }
 
+    private fun applyType(update: TypeUpdate) {
+        update.write()
+        queries.saveTypeToken(update.type, update.token)
+    }
+
+    /** The token of the objects of this type that the copy holds; null when it has none of them from this computer. */
+    fun typeToken(type: String): String? = queries.typeToken(type).executeAsOneOrNull()
+
+    /**
+     * What the copy holds of the suggestions, the objects of [type], is not what it was when their token came: the
+     * list is read at the next chance, also when the computer has the same token for it again (a run that ended as the
+     * one before it).
+     */
+    fun readSuggestionsAgain(type: String) =
+        queries.transaction {
+            queries.deleteTypeToken(type)
+            queries.saveSuggestionsToken(null)
+        }
+
     private fun applySuggestions(update: SuggestionsUpdate) {
-        saveSuggestions(update.suggestions)
-        // A press on a suggestion the computer no longer lists has nothing to act on.
-        val listed = update.suggestions.map { it.id }.toSet()
-        for (act in suggestionActs()) if (act.suggestionId !in listed) queries.deleteSuggestionAct(act.suggestionId)
+        replaceSuggestions(update.suggestions)
         queries.saveSuggestionsToken(update.token)
     }
+
+    /**
+     * The suggestions are now these, whichever way they came. A press on one the computer no longer lists has nothing
+     * to act on, and the token of the older command no longer stands for what the copy holds.
+     */
+    fun replaceSuggestions(suggestions: List<Suggestion>) =
+        queries.transaction {
+            saveSuggestions(suggestions)
+            val listed = suggestions.map { it.id }.toSet()
+            for (act in suggestionActs()) if (act.suggestionId !in listed) queries.deleteSuggestionAct(act.suggestionId)
+            queries.saveSuggestionsToken(null)
+        }
 
     /** Replaces the suggestions when they differ from the ones held; the same list is not written again. */
     internal fun saveSuggestions(suggestions: List<Suggestion>) {
@@ -686,28 +721,41 @@ class CopyStore(
     /**
      * The person pressed [act] on the suggestion [id]: it waits in the copy until the computer takes it. A press on a
      * suggestion that already has one waiting replaces it, and so does a new press after a refusal. False when the copy
-     * holds no such suggestion.
+     * holds no such suggestion. [press] is the id of the press, another one each time.
      */
     fun requestSuggestionAct(
         id: String,
         act: SuggestionAct,
         at: String,
+        press: String = newPressId(),
     ): Boolean =
         queries.transactionWithResult {
             val known = suggestions().any { it.id == id }
-            if (known) queries.saveSuggestionAct(id, act.kind.name, act.option, at)
+            if (known) queries.saveSuggestionAct(id, act.kind.name, act.option, at, act.words, press)
             known
         }
 
     /** What waits for the computer, the oldest first. */
     fun suggestionActs(): List<WaitingAct> =
         queries
-            .listSuggestionActs { id, kind, option, _, refused ->
-                WaitingAct(id, SuggestionAct(ActKind.valueOf(kind), option), refused)
+            .listSuggestionActs { id, kind, option, refused, words, press ->
+                WaitingAct(id, SuggestionAct(ActKind.valueOf(kind), option, words), refused, press)
             }.executeAsList()
 
     /** The computer took the press on this suggestion (or it is done there already): it does not wait any more. */
     fun suggestionActTaken(id: String) = queries.deleteSuggestionAct(id)
+
+    /**
+     * The computer did the press on this suggestion, and keeps it as [now] (null: in no list any more). Both are
+     * written at once, so the card is never as if nothing had been pressed until the sync ends.
+     */
+    fun suggestionActDone(
+        id: String,
+        now: Suggestion?,
+    ) = queries.transaction {
+        queries.deleteSuggestionAct(id)
+        saveSuggestions(suggestions().mapNotNull { if (it.id == id) now else it })
+    }
 
     /** The computer will not do the press on this suggestion, for [reason]: it stays, shown as refused. */
     fun suggestionActRefused(
@@ -716,7 +764,21 @@ class CopyStore(
     ) = queries.refuseSuggestionAct(reason, id)
 
     /** The waiting presses as a change signal, see [dashboardChanges]. */
-    internal fun suggestionActChanges(): Flow<Unit> = queries.listSuggestionActs { _, _, _, _, _ -> }.asFlow().map { }
+    internal fun suggestionActChanges(): Flow<Unit> =
+        queries
+            .listSuggestionActs {
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                ->
+            }.asFlow()
+            .map { }
+
+    /** The record of the sync as a change signal, see [dashboardChanges]. */
+    internal fun syncRecordChanges(): Flow<Unit> = queries.lastSync().asFlow().map { }
 
     /** A signal, not the suggestions: a change signal for the list, see [dashboardChanges]. */
     internal fun suggestionChanges(): Flow<Unit> = queries.listSuggestions().asFlow().map { }
@@ -767,6 +829,7 @@ class CopyStore(
         queries.deleteAllTracker()
         queries.deleteAllSuggestions()
         queries.deleteAllSuggestionActs()
+        queries.deleteTypeTokens()
         queries.deleteSync()
     }
 
@@ -834,3 +897,6 @@ class CopyStore(
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+@OptIn(ExperimentalUuidApi::class)
+private fun newPressId(): String = Uuid.random().toString()

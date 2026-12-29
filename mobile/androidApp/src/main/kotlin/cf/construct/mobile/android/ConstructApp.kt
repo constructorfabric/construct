@@ -5,7 +5,9 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import cf.construct.mobile.core.chat.initChatCore
+import cf.construct.mobile.core.construct.StepsReader
 import cf.construct.mobile.core.feedback.FeedbackClient
+import cf.construct.mobile.core.sync.ComputerSteps
 import cf.construct.mobile.core.sync.Syncer
 
 /** Holds the app's one [cf.construct.mobile.core.construct.Construct], so a new screen reuses its open copy. */
@@ -27,6 +29,7 @@ class ConstructApp : Application() {
     val versionName: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
     val phoneConnection by lazy { createPhoneConnection(this, PhonePolling.intervalMillis, copy) }
     internal val syncer: Syncer by lazy { createSyncer(phoneConnection, copy) }
+    internal val stepsReader: StepsReader by lazy { ComputerSteps(phoneConnection) }
 
     /** The name the person gave the phone, else its model. */
     private fun deviceName(): String =

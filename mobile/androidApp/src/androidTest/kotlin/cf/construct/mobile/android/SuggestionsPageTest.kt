@@ -1,7 +1,9 @@
 package cf.construct.mobile.android
 
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -15,28 +17,43 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.construct.FakeSteps
+import cf.construct.mobile.core.construct.StepsReader
 import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionSteps
 import cf.construct.mobile.feature.chat.ChatHistoryButton
 import cf.construct.mobile.feature.suggestions.CUT_NOTE
 import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TEXT
 import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TITLE
+import cf.construct.mobile.feature.suggestions.StepsHolder
+import cf.construct.mobile.feature.suggestions.SuggestionActions
 import cf.construct.mobile.feature.suggestions.SuggestionsButton
 import cf.construct.mobile.feature.suggestions.SuggestionsHolder
 import cf.construct.mobile.feature.suggestions.SuggestionsScreen
@@ -102,17 +119,35 @@ class SuggestionsPageTest {
         return holder
     }
 
-    private fun show(copy: Copy = copy()) {
+    private fun show(
+        copy: Copy = copy(),
+        reader: StepsReader = FakeSteps(),
+    ) {
         val holder = holderOf(copy)
+        lateinit var follower: StepsHolder
+        compose.runOnUiThread {
+            follower = StepsHolder(copy, reader, holder.state, scope)
+            follower.setOnScreen(true)
+        }
         compose.setContent {
             ConstructTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by holder.state.collectAsState()
+                    val steps by follower.state.collectAsState()
                     SuggestionsScreen(
                         state,
                         onRefresh = holder::refresh,
                         onGroup = holder::showGroup,
                         onOpen = holder::open,
+                        actions =
+                            SuggestionActions(
+                                onRun = holder::run,
+                                onClose = holder::close,
+                                onDismiss = holder::dismiss,
+                                onWords = holder::edit,
+                                onSend = holder::sendWords,
+                            ),
+                        steps = steps,
                     )
                 }
             }
@@ -173,7 +208,6 @@ class SuggestionsPageTest {
 
         chip("In progress").performClick()
         waitForText("Reply to the invoice question from Finance")
-        compose.onNodeWithText("Reading the invoice thread", substring = true).assertExists()
         shot("suggestions-in-progress")
 
         chip("Done").performClick()
@@ -195,15 +229,132 @@ class SuggestionsPageTest {
         shot("card-new")
     }
 
+    /** The field for the person's words on the open card. */
+    private fun field() = compose.onNode(hasSetTextAction())
+
+    private fun open(title: String) {
+        waitForText(title)
+        compose.onNode(hasText(title) and hasClickAction()).performClick()
+    }
+
     @Test
-    fun theCardOfASuggestionInProgressSaysConstructIsWorkingOnIt() {
+    fun aReplyToAFinishedRunIsWrittenOnTheCardAndWaitsForTheComputer() {
         show()
         waitForText("Send the updated pricing deck")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        field().performScrollTo()
+        shot("card-reply")
+
+        field().performTextInput("Name the two people who asked")
+        compose.onNodeWithText("Send").assertIsEnabled()
+        shot("card-reply-written")
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+
+        waitForText("Waiting for the computer: Your message")
+        compose.onNodeWithText("Name the two people who asked").assertExists()
+        field().assertDoesNotExist()
+        shot("card-reply-waiting")
+    }
+
+    @Test
+    fun onALongCardSendStaysAboveTheKeyboardWhileThePersonWrites() {
+        // As the app's own window: its content goes under the bars, and the page leaves the room for the keyboard.
+        compose.runOnUiThread {
+            compose.activity.enableEdgeToEdge()
+            compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        show(copy(Outcome.Ok(listOf(SuggestionSample.done.copy(line = "A long line of the card. ".repeat(LONG))))))
+        waitForText("Done")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        field().performScrollTo().performClick()
+        compose.waitUntil(WAIT_MS) { keyboardIsUp() }
+        for (line in listOf("Name the people", "\nand the dates", "\nand the version")) field().performTextInput(line)
+        compose.waitUntil(WAIT_MS) { compose.onNodeWithText("Send").isDisplayed() }
+        field().assertIsDisplayed()
+        shot("card-reply-keyboard")
+    }
+
+    private fun keyboardIsUp(): Boolean {
+        val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+        return insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }
+
+    @Test
+    fun aSuggestionConstructHasNoActionForTakesWhatToDoAboutIt() {
+        show(copy(Outcome.Ok(listOf(SuggestionSample.newOne.copy(choices = SuggestionSample.done.choices.drop(1))))))
+        open("Send the updated pricing deck")
+        waitForText("Tell Construct what to do")
+        field().performTextInput("Send it from my address")
+        shot("card-instruct")
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+        waitForText("Waiting for the computer: Your message")
+    }
+
+    @Test
+    fun moreWordsThanTheComputerTakesAreNotSentAndTheCardSaysSo() {
+        show(copy(Outcome.Ok(listOf(SuggestionSample.done))))
+        waitForText("Done")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        field().performTextReplacement("a".repeat(TOO_MANY))
+        waitForText("Construct takes 4000 characters at most. This has 4001.")
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+    }
+
+    private fun openTheOneInProgress() {
+        waitForText("Send the updated pricing deck")
         chip("In progress").performClick()
-        waitForText("Reply to the invoice question from Finance")
-        compose.onNode(hasText("Reply to the invoice question from Finance") and hasClickAction()).performClick()
+        open("Reply to the invoice question from Finance")
         waitForText("Construct is working on it.")
+    }
+
+    @Test
+    fun theCardOfASuggestionInProgressListsWhatConstructIsDoing() {
+        show()
+        openTheOneInProgress()
+        waitForText("What it does shows below, step by step.")
+        val first = "I will find the invoice and the cost centre it belongs to."
+        compose.onNodeWithText("Writing drafts/invoice-reply.md").assertIsDisplayed()
+        compose.onNodeWithText("You asked for changes").assertExists()
+        compose.onNodeWithText(first).assertDoesNotExist()
         shot("card-in-progress")
+
+        compose.onNodeWithText("Show earlier steps (2 more)").performClick()
+        compose.onNodeWithText(first).assertExists()
+        shot("card-in-progress-all")
+        compose.onNodeWithText("Show less").performClick()
+        compose.onNodeWithText(first).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRunThatHasDoneNothingYetIsStartingUp() {
+        show(reader = FakeSteps(SuggestionSteps(running = true, session = "new")))
+        openTheOneInProgress()
+        waitForText("Starting up…")
+        shot("card-starting")
+    }
+
+    @Test
+    fun aComputerThatDoesNotTellTheStepsLeavesOnlyTheNote() {
+        show(
+            reader =
+                object : StepsReader {
+                    override suspend fun steps(
+                        id: String,
+                        after: Int,
+                    ): SuggestionSteps? = null
+                },
+        )
+        openTheOneInProgress()
+        waitForText("This page updates when the run ends.")
+        compose.onNodeWithText("What Construct is doing", ignoreCase = true).assertDoesNotExist()
+        shot("card-no-steps")
     }
 
     @Test
@@ -361,7 +512,7 @@ class SuggestionsPageTest {
     fun backGoesFromTheCardToTheListAndFromTheListToTheChat() {
         val copy = copy()
         lateinit var model: SuggestionsViewModel
-        compose.runOnUiThread { model = SuggestionsViewModel(copy) }
+        compose.runOnUiThread { model = SuggestionsViewModel(copy, FakeSteps()) }
         compose.setContent {
             ConstructTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -423,6 +574,8 @@ class SuggestionsPageTest {
         const val MANY_NEW = 12
         const val REASON = "The copy on the phone could not be read."
         const val NOW = "2026-01-03T10:40:00Z"
+        const val TOO_MANY = 4001
+        const val LONG = 40
         const val WAIT_MS = 10_000L
         const val CAPTURE_TRIES = 8
         const val CAPTURE_PAUSE_MS = 2_000L

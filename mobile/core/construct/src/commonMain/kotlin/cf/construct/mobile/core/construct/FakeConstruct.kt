@@ -85,6 +85,10 @@ class FakeConstruct(
 
     override val waitingActs: Flow<Outcome<List<WaitingAct>>> = waiting.map { Outcome.Ok(it) }
 
+    override val wordsTaken: Flow<Boolean> = MutableStateFlow(true)
+
+    override val stepsTold: Flow<Boolean> = MutableStateFlow(true)
+
     /** The fake has no computer to take a press: it waits. */
     override suspend fun actOnSuggestion(
         id: String,

@@ -29,7 +29,18 @@ data class SyncRecord(
     val firstCopyDone: Boolean = false,
     /** When the copy was last brought up to date (RFC 3339). */
     val syncedAt: String? = null,
+    /** The version of the sync format the computer said it has at the last sync. */
+    val computerFormat: Int = 0,
 )
+
+/** The first format of the computer that takes the person's words on a suggestion with the id of the press. */
+const val FORMAT_WORDS = 6
+
+/** The first format of the computer that tells the steps of a run while it goes. */
+const val FORMAT_STEPS = 7
+
+/** The first format of the computer that gives and takes objects of any type. */
+const val FORMAT_TYPES = 8
 
 /**
  * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
@@ -112,9 +123,19 @@ class SuggestionsUpdate(
 )
 
 /**
+ * What one type of the sync has to write, and the [token] the computer gave for it. [write] runs in the transaction of
+ * the whole sync, so a write that fails leaves the copy as it was.
+ */
+class TypeUpdate(
+    val type: String,
+    val token: String,
+    val write: () -> Unit,
+)
+
+/**
  * One sync, whole. A part that is null did not change and is not touched. [computer] is the identity of the
  * computer it came from: the copy refuses it unless it is the copy's own computer. [resetMarker] is the marker
- * the computer gave in this sync.
+ * the computer gave in this sync, and [format] the version of its sync format.
  */
 class CopyUpdate(
     val computer: String,
@@ -124,6 +145,8 @@ class CopyUpdate(
     val chats: ChatsUpdate? = null,
     val dashboard: DashboardUpdate? = null,
     val suggestions: SuggestionsUpdate? = null,
+    val types: List<TypeUpdate> = emptyList(),
+    val format: Int = 0,
 )
 
 /** The copy is not what the update was made for: another computer was paired meanwhile, or two syncs ran at once. */

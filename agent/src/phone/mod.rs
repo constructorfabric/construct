@@ -44,13 +44,16 @@
 pub mod act;
 pub mod delete;
 pub mod live;
+pub mod objects;
 pub mod paired;
 pub mod pairing;
 pub mod push;
 mod service;
+pub mod steps;
 pub mod suggestions;
 pub mod sync;
 mod tls;
+pub mod types;
 
 use std::fmt;
 use std::future::Future;

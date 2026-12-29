@@ -87,6 +87,11 @@ export interface SpentRow {
   readonly share: number;
 }
 
+export function taskPlaces(task: Pick<TaskRow, 'product' | 'project'>): string[] {
+  const same = task.product.trim().toLocaleLowerCase() === task.project.trim().toLocaleLowerCase();
+  return task.product === '' || same ? [task.project] : [task.product, task.project];
+}
+
 /** The agent's group key of the time with no ticket, which a by-ticket row opens by. */
 export const noTicket = 'No ticket';
 

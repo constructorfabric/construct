@@ -2,8 +2,11 @@ package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.database.CopyStore
+import cf.construct.mobile.core.database.FORMAT_TYPES
+import cf.construct.mobile.core.database.FORMAT_WORDS
 import cf.construct.mobile.core.database.PendingChat
 import cf.construct.mobile.core.database.PendingTurn
+import cf.construct.mobile.core.model.WaitingAct
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
@@ -17,6 +20,7 @@ import kotlin.time.Instant
 internal class SyncPush(
     private val channel: ComputerChannel,
     private val copy: CopyStore,
+    private val sources: List<SyncSource>,
     private val now: () -> String,
 ) {
     private var took = false
@@ -29,7 +33,8 @@ internal class SyncPush(
     fun run(format: Int): Boolean {
         if (format < FORMAT_PUSH) return false
         if (format >= FORMAT_DELETE) sendDeletes()
-        if (format >= FORMAT_ACT) sendActs()
+        if (format >= FORMAT_ACT) sendActs(format)
+        if (channel.sendObjects(sources, format)) took = true
         for (id in stored { copy.chatsToSend() }) {
             if (stopped) break
             sendChat(id)
@@ -46,24 +51,12 @@ internal class SyncPush(
         }
     }
 
-    /** The presses on suggestions, the oldest first. One the computer cannot take now stops the rest. */
-    private fun sendActs() {
-        for (waiting in stored { copy.suggestionActs() }) {
-            if (waiting.refused != null) continue
-            when (val answer = channel.act(waiting.suggestionId, waiting.act)) {
-                ActAnswer.Taken -> {
-                    stored { copy.suggestionActTaken(waiting.suggestionId) }
-                    took = true
-                }
-
-                is ActAnswer.Refused -> {
-                    stored { copy.suggestionActRefused(waiting.suggestionId, answer.reason) }
-                }
-
-                ActAnswer.Unavailable -> {
-                    return
-                }
-            }
+    /** The presses that go by a command, the oldest first. One the computer cannot take now stops the rest of them. */
+    private fun sendActs(format: Int) {
+        for (waiting in stored { copy.suggestionActs() }.filter { it.goesAsCommand(format) }) {
+            val answer = channel.act(waiting, format)
+            if (!stored { copy.write(waiting, answer) }) return
+            if (answer !is ActAnswer.Refused) took = true
         }
     }
 
@@ -179,6 +172,15 @@ internal class SyncPush(
         stored { copy.replacePending(id, pending.sent, 1, parts) }
         return parts + pending.turns.drop(1)
     }
+}
+
+/** False for a press that was refused, and for one that does not go to a computer of this [format] by a command. */
+private fun WaitingAct.goesAsCommand(format: Int): Boolean {
+    // The person's words wait for a computer that takes them.
+    val wordsWait = act.words.isNotEmpty() && format < FORMAT_WORDS
+    // A press with an id goes as an object of its type.
+    val asObject = press.isNotEmpty() && format >= FORMAT_TYPES
+    return refused == null && !wordsWait && !asObject
 }
 
 private fun turnBytes(turn: PendingTurn): Int = turnJson(turn).toString().encodeToByteArray().size

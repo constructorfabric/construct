@@ -26,6 +26,8 @@ pub const MAX_SUGGESTIONS: usize = 500;
 pub const MAX_ALSO: usize = 5;
 /// The most earlier runs one suggestion remembers, so their sessions stay the agent's own.
 pub const MAX_EARLIER: usize = 10;
+/// The most presses of a phone kept with a suggestion; the oldest go first.
+pub const MAX_PRESSES: usize = 16;
 
 /// What a suggestion is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +376,10 @@ pub struct Suggestion {
     /// The runs before the last one, oldest first. Their sessions are the agent's own too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Run>,
+    /// The ids of the last presses of a phone that started or went on with a run here: a press
+    /// that comes again, as its answer was lost, is not done again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presses: Vec<String>,
 }
 
 /// How a run of an option stands.
@@ -408,6 +414,10 @@ pub struct Run {
     /// replied to or continued after a failure.
     #[serde(default)]
     pub began: bool,
+    /// Why the last reply to a finished run failed, in one line: the run is `Done` with its
+    /// earlier message, so nothing else says it. Empty when the last reply did not fail.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reply_failed: String,
 }
 
 impl Run {
@@ -419,6 +429,20 @@ impl Run {
 }
 
 impl Suggestion {
+    /// Whether a phone's press with this id was done on it.
+    #[must_use]
+    pub fn took(&self, press: &str) -> bool {
+        self.presses.iter().any(|p| p == press)
+    }
+
+    /// Keeps the id of a phone's press that is being done.
+    fn take_press(&mut self, press: Option<&str>) {
+        let Some(press) = press else { return };
+        self.presses.push(press.to_owned());
+        let extra = self.presses.len().saturating_sub(MAX_PRESSES);
+        self.presses.drain(..extra);
+    }
+
     /// Whether an option of Construct did the work: its last run is finished.
     fn done_by_run(&self) -> bool {
         self.run
@@ -559,6 +583,15 @@ impl Suggestions {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Suggestion> {
         lock(&self.inner).list.iter().find(|s| s.id == id).cloned()
+    }
+
+    /// Whether the press of a phone with this id was done on the suggestion `id`.
+    #[must_use]
+    pub fn took_press(&self, id: &str, press: &str) -> bool {
+        lock(&self.inner)
+            .list
+            .iter()
+            .any(|s| s.id == id && s.took(press))
     }
 
     /// All suggestions, any state, oldest first.
@@ -833,11 +866,12 @@ impl Suggestions {
     /// with a failed one, can start one; a running or finished one cannot (a finished one is
     /// replied to, see [`Self::resume_run`]), except that Implement it follows a finished run of
     /// another option once the suggestion has a task. The run it replaces is kept among the
-    /// earlier ones.
+    /// earlier ones. `press` is the id of the phone's press that asked for it, kept in the same
+    /// write: either both are kept or none.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn begin_run(&self, id: &str, run: Run) -> io::Result<Begin> {
+    pub fn begin_run(&self, id: &str, run: Run, press: Option<&str>) -> io::Result<Begin> {
         let epoch = self.epoch();
         let mut refused = None;
         let changed = self.change(epoch, id, |s| {
@@ -860,6 +894,7 @@ impl Suggestions {
                 s.earlier.drain(..extra);
             }
             s.run = Some(run);
+            s.take_press(press);
             true
         })?;
         Ok(if changed {
@@ -878,11 +913,16 @@ impl Suggestions {
     /// or interrupted, and goes on where it was). The suggestion is open, or closed with a
     /// finished run (it stays closed while the reply runs, and after it). Returns that run as it
     /// was before, so the caller knows what to restore when the reply fails; `None` when the
-    /// suggestion has no run to reply to.
+    /// suggestion has no run to reply to. `press` is kept as [`Self::begin_run`] keeps it.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn resume_run(&self, id: &str, allowed: impl Fn(&Run) -> bool) -> io::Result<Option<Run>> {
+    pub fn resume_run(
+        &self,
+        id: &str,
+        press: Option<&str>,
+        allowed: impl Fn(&Run) -> bool,
+    ) -> io::Result<Option<Run>> {
         let epoch = self.epoch();
         let mut found = None;
         self.change(epoch, id, |s| {
@@ -898,12 +938,30 @@ impl Suggestions {
                 {
                     found = Some(r.clone());
                     r.status = RunStatus::Running;
-                    true
+                    r.reply_failed.clear();
                 }
-                _ => false,
+                _ => return false,
             }
+            s.take_press(press);
+            true
         })?;
         Ok(found)
+    }
+
+    /// Notes why the reply to the finished run of `id` failed. The next reply clears it.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn reply_failed(&self, id: &str, reason: &str) -> io::Result<()> {
+        let epoch = self.epoch();
+        self.change(epoch, id, |s| {
+            let Some(r) = s.run.as_mut().filter(|r| r.status == RunStatus::Done) else {
+                return false;
+            };
+            reason.clone_into(&mut r.reply_failed);
+            true
+        })
+        .map(|_| ())
     }
 
     /// Ends the running run of `id` with `status`, `message` and the `skills` it used; `began` is
@@ -1420,8 +1478,10 @@ mod tests {
                 message: String::new(),
                 skills: Vec::new(),
                 began: false,
+                reply_failed: String::new(),
             }),
             earlier: Vec::new(),
+            presses: Vec::new(),
         }
     }
 
@@ -1581,7 +1641,7 @@ mod tests {
             ("held", false),
         ] {
             let before = store.get(id).unwrap().run.map(|r| r.status);
-            let found = store.resume_run(id, |_| true).unwrap();
+            let found = store.resume_run(id, None, |_| true).unwrap();
             assert_eq!(found.is_some(), taken, "{id}");
             // The run comes back as it was, and is running now.
             assert_eq!(found.map(|r| r.status), before.filter(|_| taken), "{id}");
@@ -1593,7 +1653,12 @@ mod tests {
         assert!(store.listed().iter().any(|s| s.id == "closed"));
         // The caller may refuse a run (another agent's).
         let refusing = kept(vec![suggestion("done", State::Open, Some(RunStatus::Done))]);
-        assert!(refusing.resume_run("done", |_| false).unwrap().is_none());
+        assert!(
+            refusing
+                .resume_run("done", None, |_| false)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1975,6 +2040,7 @@ mod tests {
             message: "Stopped".into(),
             skills: Vec::new(),
             began: true,
+            reply_failed: String::new(),
         }];
         let store = kept(vec![card]);
         store

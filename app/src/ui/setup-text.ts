@@ -44,15 +44,21 @@ const planText = ({ name }: Extract<SetupPayer, { kind: 'plan' }>): string =>
   name === undefined ? t('SetupCost.SomePlan') : t('SetupCost.NamedPlan', { name });
 
 /** What the run uses and who pays for it. */
-function payText({ payer, tokens, usd }: Extract<SetupEstimate, { state: 'ready' }>): string {
+function payText({
+  payer,
+  usd,
+  ...estimate
+}: Extract<SetupEstimate, { state: 'ready' }>): string {
+  const { low, high } = estimate.tokens;
+  const tokens = t('SetupCost.Range', { low: roughCount(low), high: roughCount(high) });
   if (payer.kind === 'plan') {
-    return t('SetupCost.Plan', { plan: planText(payer) });
+    return t('SetupCost.Plan', { tokens, plan: planText(payer) });
   }
   if (payer.kind === 'model' || usd === null) {
-    const range = { low: roughCount(tokens.low), high: roughCount(tokens.high) };
-    return t('SetupCost.Model', { tokens: t('SetupCost.Range', range) });
+    return t('SetupCost.Model', { tokens });
   }
   return t(payer.kind === 'key' ? 'SetupCost.Key' : 'SetupCost.Account', {
+    tokens,
     dollars: t('SetupCost.Range', { low: `$${usd.low}`, high: `$${usd.high}` }),
   });
 }

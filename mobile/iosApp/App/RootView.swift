@@ -28,7 +28,9 @@ struct RootView: View {
             version: GlasshouseStartAddress.appVersion()
         ))
         // The shell keeps the Suggestions page, so the count on the lightbulb is there before the page is opened.
-        _suggestions = StateObject(wrappedValue: SuggestionsModel(construct: composition.construct))
+        _suggestions = StateObject(wrappedValue: SuggestionsModel(
+            construct: composition.construct, reader: composition.stepsReader
+        ))
         _memory = StateObject(wrappedValue: MemoryModel(
             construct: composition.construct,
             record: { [copy = composition.copy] in copy.syncRecord() }
@@ -50,8 +52,15 @@ struct RootView: View {
                         .accessibilityAddTraits(.isModal)
                 }
             }
-            .onAppear { setForeground(scenePhase == .active) }
+            .onAppear {
+                suggestions.onActed { [sync] in sync.holder.syncChange() }
+                // The run of the open card has ended: a sync nobody waits for brings its final message now.
+                suggestions.onEnded { [sync] in sync.holder.checkNow() }
+                suggestions.setOnScreen(suggestionsShown)
+                setForeground(scenePhase == .active)
+            }
             .onChange(of: scenePhase) { phase in setForeground(phase == .active) }
+            .onChange(of: suggestionsShown) { suggestions.setOnScreen($0) }
             .onChange(of: sync.state.value.notice) { SyncAnnouncement.post($0) }
     }
 
@@ -61,6 +70,11 @@ struct RootView: View {
     private var firstCopy: FirstCopy? {
         guard connection.state.value.kind == .connected else { return nil }
         return sync.state.value.firstCopy.flatMap { $0.running ? $0 : nil }
+    }
+
+    /// Whether the Suggestions page is what the person sees now.
+    private var suggestionsShown: Bool {
+        scenePhase == .active && selected == .chat && suggestionsOpen
     }
 
     private func setForeground(_ active: Bool) {
@@ -104,7 +118,11 @@ struct RootView: View {
                             suggestionsOpen = true
                         }
                     },
-                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) },
+                    pageExtra: {
+                        SuggestionsPage(
+                            state: suggestions.state, steps: suggestions.steps, actions: suggestions.actions
+                        )
+                    },
                     ask: ask,
                     asked: { ask = nil }
                 )

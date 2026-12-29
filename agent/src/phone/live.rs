@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::act::Act;
+use super::act::{Act, Asked};
+use super::steps::{GONE, Steps};
 use super::sync::{ChatRead, Data, FactsRead, ProfileRead, Reason, chat_read};
 use crate::chat::from_phone::{Push, Taken};
 use crate::chat::{Chat, Link};
@@ -259,14 +260,25 @@ impl Data for Live {
             .collect())
     }
 
-    fn act_on_suggestion(&self, id: &str, act: Act<'_>) -> Result<Option<Value>, Reason> {
+    fn suggestion_steps(&self, id: &str, after: u64) -> Result<Steps, Reason> {
         let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
-        let done = match act {
+        let (suggestion, page) = suggest.steps(id, after).ok_or(GONE)?;
+        if !suggestion.is_listed() {
+            return Err(GONE);
+        }
+        let running = suggestion.is_running();
+        Ok(Steps { running, page })
+    }
+
+    fn act_on_suggestion(&self, asked: &Asked<'_>) -> Result<Option<Value>, Reason> {
+        let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
+        let (id, press) = (asked.id, asked.press);
+        let done = match asked.act {
             Act::Close => suggest.settle(id, State::Closed),
             Act::Dismiss => suggest.settle(id, State::Dismissed),
-            Act::Run(option) => suggest.begin_option(id, option),
-            Act::Instruct(words) => suggest.begin_instruction(id, words),
-            Act::Reply(words) => suggest.begin_reply(id, words),
+            Act::Run(option) => suggest.begin_option(id, option, press),
+            Act::Instruct(words) => suggest.begin_instruction(id, words, press),
+            Act::Reply(words) => suggest.begin_reply(id, words, press),
         }
         .map_err(|line| reason_of(&line))?;
         Ok(done.is_listed().then(|| super::suggestions::item(&done)))
@@ -300,6 +312,8 @@ fn reason_of(line: &str) -> Reason {
         "no folder to work in" => "no folder",
         "this suggestion has an option to run" => "has option",
         "no finished run to reply to" => "no run to reply to",
+        "another suggestion for this period is going on"
+        | "a newer suggestion covers this period: reply there" => "reply elsewhere",
         "a reply is needed" | "an instruction is needed" => "invalid sync request",
         words if words.contains(" is of up to ") && words.ends_with(" characters") => {
             "invalid sync request"
@@ -327,7 +341,12 @@ mod tests {
             ("no folder to work in", "no folder"),
             ("runs are not available", "suggestions unavailable"),
             ("the suggestions file could not be written", "cannot write"),
+            (
+                "a newer suggestion covers this period: reply there",
+                "reply elsewhere",
+            ),
             ("a suggestion id is needed", "cannot act"),
+            ("this press is being started", "cannot act"),
             ("Not signed in to Anna's account", "cannot act"),
         ] {
             assert_eq!(reason_of(line), reason, "{line}");

@@ -38,10 +38,17 @@ internal fun ComputerChannel.suggestions(): SuggestionsUpdate {
  * A card that was cut down to its id and state (the computer's last way to fit a big one in a line) has no run, so
  * the phone cannot tell that it is in progress: an open one shows in New and a closed one in Done.
  */
-internal fun suggestion(item: JsonObject): Suggestion? =
+internal fun suggestion(item: JsonObject): Suggestion? {
+    val id = item.text("id").takeIf { item.text("kind") == "suggestion" } ?: return null
+    return suggestion(id, item)
+}
+
+/** The suggestion [id] from its fields, whichever way they came. */
+internal fun suggestion(
+    id: String,
+    item: JsonObject,
+): Suggestion? =
     readOrNull {
-        item.text("kind").takeIf { it == "suggestion" }.required()
-        val id = item.text("id").required()
         val state = item.text("state").takeIf { it == STATE_OPEN || it == STATE_CLOSED }.required()
         // A card that was cut down to its id and state has nothing more to show, but it is still a card.
         Suggestion(
@@ -106,7 +113,8 @@ private fun suggestionRun(item: JsonObject): SuggestionRun? =
             option = item.text("option").orEmpty(),
             message = item.text("message").orEmpty(),
             skills = (item["skills"] as? JsonArray).orEmpty().mapNotNull { skill -> skill.skillName() },
-            began = item.text("began").orEmpty(),
+            sessionBegan = (item["began"] as? JsonPrimitive)?.booleanOrNull == true,
+            replyFailed = item.text("reply_failed").orEmpty(),
         )
     }
 

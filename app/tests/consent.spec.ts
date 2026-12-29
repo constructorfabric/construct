@@ -501,7 +501,9 @@ test('the first read says how long it takes and who pays, and starts only when S
     await expect(estimate(page)).toContainText(
       'I will read 59 sessions from the last 30 days. This takes about 20 to 55 minutes.',
     );
-    await expect(estimate(page)).toContainText('It uses the limits of your Claude Team plan');
+    await expect(estimate(page)).toContainText(
+      'It uses about 2.8M to 10.2M tokens from the limits of your Claude Team plan',
+    );
     await expect(page.locator('#onboarding-read')).not.toContainText('a few minutes');
     await expect(page.locator('#onboarding-skip-read')).toBeVisible();
     await screenshotBothThemes(page, 'onboarding-estimate');
@@ -538,7 +540,9 @@ test('with an API key the first read says the dollars before it starts', async (
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
-    await expect(estimate(page)).toContainText('This is real money: about $25 to $74');
+    await expect(estimate(page)).toContainText(
+      'This is real money: about $25 to $74 for about 2.8M to 10.2M tokens',
+    );
     await expect(estimate(page)).not.toContainText('limits');
     await screenshotBothThemes(page, 'onboarding-estimate-key');
   });
@@ -586,6 +590,29 @@ test('while the sessions load the first read says so, and can be started when th
     await expect(running).toHaveText('Reading and building your projects…', { timeout: waitMs });
     await expect(tool).toContainText('Connected', { timeout: waitMs });
     expect(agent.starts).toHaveLength(1);
+  });
+});
+
+test('that there is no session is said only once the loading is over', async ({ session }) => {
+  const none = 'There is no session to read';
+  const agent = standIn({
+    estimate: { state: 'loading' },
+    connectors: { 'claude-code': { turns: 0, skipped: 0, scanning: true } },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText('Loading your sessions');
+    const before = agent.looks;
+    await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 1);
+    await expect(page.locator('#onboarding-read')).not.toContainText(none);
+
+    agent.connectors = { 'claude-code': { turns: 0, skipped: 0, scanning: false } };
+    agent.estimate = { state: 'empty' };
+    await expect(estimate(page)).toHaveText(`${none} in the last 30 days yet.`, {
+      timeout: waitMs,
+    });
+    await screenshotBothThemes(page, 'onboarding-no-session');
   });
 });
 
@@ -736,6 +763,30 @@ test('beside a page the chat shows what each step of the first read adds', async
     await page.locator('#onboarding-start-read').click();
     await expect(page.locator('#onboarding-ready')).toBeInViewport({ ratio: 1, timeout: waitMs });
     await screenshotBothThemes(page, 'onboarding-side-chat-ready');
+  });
+});
+
+test('the chat says the first read was cancelled and offers it again', async ({ session }) => {
+  const agent = standIn({ run: { state: 'writing_files', loading: true } });
+  await readInSideChat(session, agent, async (page) => {
+    agent.model = 'example-model';
+    await startRead(page);
+    await expect(page.locator('#onboarding-read-card')).toBeVisible({ timeout: waitMs });
+
+    agent.run = { state: 'cancelled' };
+    const cancelled = page.locator('#onboarding-read-cancelled');
+    await expect(cancelled).toHaveText(
+      'The setup was cancelled. The dashboard is as it was before.',
+      { timeout: waitMs },
+    );
+    await expect(page.locator('#onboarding-read-card')).toHaveCount(0);
+    await expect(page.locator('#onboarding-start-read')).toHaveText('Retry');
+    await screenshotBothThemes(page, 'onboarding-side-chat-cancelled');
+
+    agent.run = { state: 'writing_files', loading: true };
+    await page.locator('#onboarding-start-read').click();
+    await expect(page.locator('#onboarding-read-card')).toBeVisible({ timeout: waitMs });
+    await expect(cancelled).toHaveCount(0);
   });
 });
 

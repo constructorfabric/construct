@@ -2,11 +2,14 @@ package cf.construct.mobile.core.construct
 
 import cf.construct.mobile.core.model.RunStatus
 import cf.construct.mobile.core.model.STATE_CLOSED
+import cf.construct.mobile.core.model.StepKind
 import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.SuggestionAsk
 import cf.construct.mobile.core.model.SuggestionChoice
 import cf.construct.mobile.core.model.SuggestionFact
 import cf.construct.mobile.core.model.SuggestionRun
+import cf.construct.mobile.core.model.SuggestionStep
+import cf.construct.mobile.core.model.SuggestionSteps
 import cf.construct.mobile.core.model.SuggestionTask
 
 /**
@@ -46,11 +49,23 @@ object SuggestionSample {
                 SuggestionRun(
                     status = RunStatus.RUNNING,
                     option = "do_it",
-                    message = "Reading the invoice thread",
                     skills = listOf("mail"),
-                    began = "2026-01-03T09:00:00Z",
+                    sessionBegan = true,
                 ),
         )
+
+    /** What the run of [inProgress] has done so far. */
+    val steps: SuggestionSteps =
+        listOf(
+            StepKind.TEXT to "I will find the invoice and the cost centre it belongs to.",
+            StepKind.TOOL to "Reading notes/finance.md",
+            StepKind.TOOL to "Searching for cost centre",
+            StepKind.TEXT to "The March invoice is for the Atlas project, cost centre 4100.",
+            StepKind.REPLY to "",
+            StepKind.TOOL to "Reading drafts/invoice-reply.md",
+            StepKind.TOOL to "Writing drafts/invoice-reply.md",
+        ).mapIndexed { index, (kind, text) -> SuggestionStep(index + 1, kind, text) }
+            .let { SuggestionSteps(running = true, session = "sample", last = it.size, entries = it) }
 
     val done =
         Suggestion(
@@ -69,7 +84,7 @@ object SuggestionSample {
                     status = RunStatus.DONE,
                     option = "create_task",
                     message = "Created ATL-14 in your tracker.",
-                    began = "2026-01-02T16:30:00Z",
+                    sessionBegan = true,
                 ),
         )
 

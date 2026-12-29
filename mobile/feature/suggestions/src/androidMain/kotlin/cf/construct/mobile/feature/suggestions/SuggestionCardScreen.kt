@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,27 +27,30 @@ import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
+ * The card of one suggestion: what it is and who it is from, where it was seen and the words it was made
  * from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
- * is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
- * card the computer had to shorten says so at the top.
+ * is working on it and lists the [steps] of the run; a done one shows what the run ended with. A part the suggestion
+ * does not have is left off, and a card the computer had to shorten says so at the top. The buttons and the field for
+ * the person's words are at the end, and the card stays above the keyboard.
  */
 @Composable
 fun SuggestionCardScreen(
     card: SuggestionCard,
     modifier: Modifier = Modifier,
     actions: SuggestionActions = SuggestionActions(),
+    steps: StepsState = StepsState(),
 ) {
     Column(
         modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(Spacing.L.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
     ) {
         Head(card)
         if (card.cut) DesignAlert(CUT_NOTE, tone = AlertTone.Warning)
-        if (card.working.isNotEmpty() || card.note == RowNote.WORKING) Working(card)
+        if (card.note == RowNote.WORKING) Working(steps)
         if (card.summary.isNotEmpty()) Text(card.summary, color = MaterialTheme.colorScheme.onBackground)
         TimeLines(card)
         Text(card.where, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -81,19 +85,6 @@ private fun Head(card: SuggestionCard) {
             fontWeight = FontWeight.SemiBold,
         )
         Text(card.byline, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun Working(card: SuggestionCard) {
-    DesignAlert("Construct is working on it.", tone = AlertTone.Info) {
-        if (card.working.isNotEmpty()) {
-            Text(
-                card.working,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
     }
 }
 

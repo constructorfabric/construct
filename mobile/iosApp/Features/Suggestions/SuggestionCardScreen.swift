@@ -1,47 +1,55 @@
 import ConstructShared
 import SwiftUI
 
-/// The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
-/// from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
-/// is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
-/// card the computer had to shorten says so at the top. A failed read shows its reason above the card.
+/// The card of one suggestion: what it is and who it is from, where it was seen and the words it was made from, what
+/// Construct knows about the work, and what Construct can do, with the buttons that do it. A suggestion in progress
+/// says that Construct is working on it and lists the steps of the run; a done one shows what the run ended with. A
+/// part the suggestion does not have is left off, and a card the computer had to shorten says so at the top. A failed
+/// read shows its reason above the card.
 struct SuggestionCardScreen: View {
     let card: SuggestionCard
+    /// What the run of a card in progress has done so far.
+    let steps: StepsState
     let failure: String?
-    let tryAgain: () -> Void
+    let actions: SuggestionsActions
 
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
-            SuggestionsFailureRow(failure: failure, tryAgain: tryAgain)
-            ScrollView {
-                VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-                    head
-                    if card.cut { DesignAlert(text: SuggestionLabelsKt.CUT_NOTE, tone: .warning) }
-                    if !card.working.isEmpty || card.note == .working {
-                        DesignAlert(text: "Construct is working on it.", tone: .info, detail: card.working)
-                    }
-                    if !card.summary.isEmpty { paragraph(card.summary) }
-                    timeLines
-                    Text(card.where)
-                        .font(.system(size: ConstructTheme.TextSize.secondary))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    if !card.quote.isEmpty { quote }
-                    if !card.linked.isEmpty { linked }
-                    known
-                    if !card.problem.isEmpty {
-                        Text(card.problem)
+            SyncNoticeRow()
+            SuggestionsFailureRow(failure: failure, tryAgain: actions.refresh)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
+                        head
+                        if card.cut { DesignAlert(text: SuggestionLabelsKt.CUT_NOTE, tone: .warning) }
+                        if card.note == .working { SuggestionSteps(steps: steps) }
+                        if !card.summary.isEmpty { paragraph(card.summary) }
+                        timeLines
+                        Text(card.where)
                             .font(.system(size: ConstructTheme.TextSize.secondary))
                             .foregroundColor(ConstructTheme.color(.mutedForeground))
+                        if !card.quote.isEmpty { quote }
+                        if !card.linked.isEmpty { linked }
+                        known
+                        if !card.problem.isEmpty {
+                            Text(card.problem)
+                                .font(.system(size: ConstructTheme.TextSize.secondary))
+                                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                        }
+                        if card.note != .none && card.note != .working {
+                            DesignBadge(
+                                text: SuggestionTextKt.noteText(note: card.note), tone: card.note.tone, dot: true
+                            )
+                        }
+                        answer
+                        skills
+                        options
+                        SuggestionButtons(card: card, actions: actions, scroll: scroll)
                     }
-                    if card.note != .none && card.note != .working {
-                        DesignBadge(text: SuggestionTextKt.noteText(note: card.note), tone: card.note.tone, dot: true)
-                    }
-                    answer
-                    skills
-                    options
+                    .padding(ConstructTheme.Space.large)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(ConstructTheme.Space.large)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

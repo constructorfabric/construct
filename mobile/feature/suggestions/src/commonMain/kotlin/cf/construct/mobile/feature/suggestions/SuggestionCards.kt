@@ -24,7 +24,6 @@ internal fun rowOf(
         title = suggestion.what,
         where = whereText(suggestion, now, zone, onCard = false),
         note = if (working) RowNote.WORKING else loggedNote(suggestion),
-        latest = if (working) suggestion.run?.message.orEmpty() else "",
         waiting = act != null && act.refused == null,
     )
 }
@@ -35,11 +34,14 @@ internal fun cardOf(
     now: Instant,
     zone: TimeZone,
     act: WaitingAct? = null,
+    typed: Typed = Typed(),
 ): SuggestionCard {
     val group = suggestion.group
     val run = suggestion.run
     val note = loggedNote(suggestion)
     val lines = timeLinesOf(suggestion)
+    val waits = act?.takeIf { it.refused == null }?.act
+    val refused = act?.takeIf { it.refused != null }
     return SuggestionCard(
         id = suggestion.id,
         title = suggestion.what,
@@ -53,34 +55,82 @@ internal fun cardOf(
         timeNote = if (lines.isEmpty()) "" else timeNoteText(group),
         timeLines = lines.map(::plannedLine),
         note = if (group == SuggestionGroup.IN_PROGRESS) RowNote.WORKING else note,
-        problem =
-            if (group == SuggestionGroup.NEW && run?.status == RunStatus.FAILED) {
-                "The last run failed: ${run.message}"
-            } else {
-                ""
-            },
+        problem = problemText(suggestion),
         answer = if (run?.status == RunStatus.DONE) run.message else "",
-        working = if (group == SuggestionGroup.IN_PROGRESS) run?.message.orEmpty() else "",
         skills = if (run?.status == RunStatus.DONE) run.skills else emptyList(),
-        options =
-            if (group == SuggestionGroup.NEW) {
-                suggestion.choices.filter { it.id !in NOT_RUN_ON_PHONE }.map {
-                    SuggestionOption(
-                        it.id,
-                        it.label,
-                        it.does,
-                    )
-                }
-            } else {
-                emptyList()
-            },
+        options = optionsOf(suggestion),
         cut = suggestion.cut,
         canSettle = suggestion.state == STATE_OPEN && group != SuggestionGroup.IN_PROGRESS,
-        waiting = act != null && act.refused == null,
-        waitingFor = if (act != null && act.refused == null) waitingText(act.act, suggestion) else "",
-        refused = act?.refused?.let(::refusalText).orEmpty(),
+        waiting = waits != null,
+        waitingFor = waits?.let { waitingText(it, suggestion) }.orEmpty(),
+        waitingWords = waits?.words.orEmpty(),
+        refused = refused?.refused?.let(::refusalText).orEmpty(),
+        words = if (typed.taken) wordsOf(suggestion) else null,
+        draft = typed.draft ?: refused?.act?.words.orEmpty(),
     )
 }
+
+/** What Construct can do on a press here, for a new suggestion; any other has nothing to run. */
+private fun optionsOf(suggestion: Suggestion): List<SuggestionOption> =
+    suggestion.choices
+        .filter { suggestion.group == SuggestionGroup.NEW && it.id !in NOT_RUN_ON_PHONE }
+        .map { SuggestionOption(it.id, it.label, it.does) }
+
+/** What the card says about the person's words: whether the computer takes any, and what is written and not sent. */
+internal class Typed(
+    val taken: Boolean = false,
+    val draft: String? = null,
+)
+
+private fun problemText(suggestion: Suggestion): String {
+    val run = suggestion.run
+    return when {
+        suggestion.group == SuggestionGroup.NEW && run?.status == RunStatus.FAILED -> {
+            "The last run failed: ${run.message}"
+        }
+
+        run?.status == RunStatus.DONE && run.replyFailed.isNotEmpty() -> {
+            "Your last message did not go through: ${run.replyFailed}"
+        }
+
+        else -> {
+            ""
+        }
+    }
+}
+
+/** The field of the card in the words of the computer's page; null when the suggestion takes none. */
+private fun wordsOf(suggestion: Suggestion): SuggestionWords? =
+    when {
+        suggestion.takesReply -> {
+            SuggestionWords(
+                ActKind.REPLY,
+                label = "Tell Construct what to change",
+                hint =
+                    if (suggestion.run?.status == RunStatus.FAILED) {
+                        "The run stopped before it was done. Say what to change and Construct picks it up from " +
+                            "there, in the same session."
+                    } else {
+                        "Construct carries on in the same session, with everything it did so far."
+                    },
+                placeholder = "Say what should be different",
+            )
+        }
+
+        suggestion.takesInstruction -> {
+            SuggestionWords(
+                ActKind.INSTRUCT,
+                label = "Tell Construct what to do",
+                hint =
+                    "Construct has no action for this one. Say what to do and it does it with your coding agent.",
+                placeholder = "Say what to do about this",
+            )
+        }
+
+        else -> {
+            null
+        }
+    }
 
 /** The options the phone does not run: the others are run by the computer as its own page runs them. */
 private val NOT_RUN_ON_PHONE = setOf("add_item", "dismiss", "instruct")
@@ -93,6 +143,7 @@ internal fun waitingText(
     when (act.kind) {
         ActKind.CLOSE -> "Close"
         ActKind.DISMISS -> "Dismiss"
+        ActKind.INSTRUCT, ActKind.REPLY -> "Your message"
         ActKind.RUN -> suggestion.choices.firstOrNull { it.id == act.option }?.label ?: "Run"
     }
 
@@ -102,6 +153,11 @@ internal fun refusalText(reason: String): String =
         "suggestions unavailable" -> "Construct cannot run suggestions on the computer now."
         "finished" -> "This suggestion has a final message already."
         "no run" -> "The computer cannot run that option."
+        "busy" -> "Construct is working on this one already. Send your message when it has ended."
+        "no open suggestion" -> "This suggestion is closed on the computer."
+        "has option" -> "Construct can run an option for this one now. Use its button."
+        "no run to reply to" -> "There is no run to go on with."
+        "reply elsewhere" -> "A newer suggestion covers the same time. Reply to that one."
         "no folder" -> "The computer has no folder to run it in."
         else -> "The computer did not take it."
     }

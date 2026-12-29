@@ -4,11 +4,16 @@ import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.model.ActKind
+import cf.construct.mobile.core.model.MAX_WORDS
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.RunStatus
 import cf.construct.mobile.core.model.STATE_CLOSED
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.SuggestionAct
+import cf.construct.mobile.core.model.SuggestionChoice
 import cf.construct.mobile.core.model.SuggestionGroup
+import cf.construct.mobile.core.model.SuggestionRun
 import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +40,10 @@ class SuggestionsHolderTest {
         val list = MutableStateFlow<Outcome<List<Suggestion>>>(Outcome.Ok(SuggestionSample.all))
 
         override val suggestions: Flow<Outcome<List<Suggestion>>> = list
+
+        val takesWords = MutableStateFlow(true)
+
+        override val wordsTaken: Flow<Boolean> = takesWords
 
         val acts = MutableStateFlow<List<WaitingAct>>(emptyList())
         val pressed = mutableListOf<Pair<String, SuggestionAct>>()
@@ -89,7 +98,6 @@ class SuggestionsHolderTest {
                     .single()
             assertEquals("s-invoice", working.id)
             assertEquals(RowNote.WORKING, working.note)
-            assertEquals("Reading the invoice thread", working.latest)
             assertEquals("Seen in Mail, 3 h ago", working.where)
 
             holder.showGroup(SuggestionGroup.DONE)
@@ -99,7 +107,6 @@ class SuggestionsHolderTest {
                     .single()
             assertEquals("s-review", done.id)
             assertEquals("18 h ago", done.where.substringAfter(", "))
-            assertEquals("", done.latest)
         }
 
     @Test
@@ -155,7 +162,6 @@ class SuggestionsHolderTest {
             val card = assertNotNull(holder.state.value.card)
             assertEquals("Your idea", card.byline)
             assertEquals(RowNote.WORKING, card.note)
-            assertEquals("Reading the invoice thread", card.working)
             assertTrue(card.options.isEmpty())
         }
 
@@ -403,5 +409,218 @@ class SuggestionsHolderTest {
             holder.dismiss()
             runCurrent()
             assertEquals(1, copy.pressed.size)
+        }
+
+    private val finished = SuggestionSample.done.copy(state = STATE_OPEN)
+    private val failed =
+        SuggestionSample.newOne.copy(run = SuggestionRun(RunStatus.FAILED, "do_it", "Stopped", sessionBegan = true))
+    private val nothingToRun = SuggestionSample.newOne.copy(choices = SuggestionSample.newOne.choices.takeLast(1))
+
+    /** The card of [suggestion], opened in a holder over a copy that holds only it. */
+    private fun TestScope.opened(
+        suggestion: Suggestion,
+        copy: Copy = copy(),
+    ): SuggestionsHolder {
+        copy.list.value = Outcome.Ok(listOf(suggestion))
+        val holder = holder(copy)
+        runCurrent()
+        holder.open(suggestion.id)
+        runCurrent()
+        return holder
+    }
+
+    @Test
+    fun aRunThatEndedTakesAReplyWithTheWordsOfTheComputersPage() =
+        runTest {
+            for (suggestion in listOf(finished, finished.copy(state = STATE_CLOSED))) {
+                val words =
+                    assertNotNull(
+                        opened(suggestion)
+                            .state.value.card
+                            ?.words,
+                    )
+                assertEquals(ActKind.REPLY, words.kind)
+                assertEquals("Tell Construct what to change", words.label)
+                assertEquals("Say what should be different", words.placeholder)
+                assertEquals(
+                    "Construct carries on in the same session, with everything it did so far.",
+                    words.hint,
+                )
+            }
+            val again =
+                assertNotNull(
+                    opened(failed)
+                        .state.value.card
+                        ?.words,
+                )
+            assertEquals(ActKind.REPLY, again.kind)
+            assertTrue(again.hint.startsWith("The run stopped before it was done."))
+        }
+
+    @Test
+    fun aNewSuggestionWithNothingToRunTakesWords() =
+        runTest {
+            val addItem = SuggestionChoice("add_item", "Add as my item")
+            for (choices in listOf(emptyList(), nothingToRun.choices, nothingToRun.choices + addItem)) {
+                val card = assertNotNull(opened(nothingToRun.copy(choices = choices)).state.value.card)
+                val words = assertNotNull(card.words)
+                assertEquals(ActKind.INSTRUCT, words.kind)
+                assertEquals("Tell Construct what to do", words.label)
+                assertEquals("Say what to do about this", words.placeholder)
+                assertTrue(words.hint.startsWith("Construct has no action for this one."))
+            }
+        }
+
+    @Test
+    fun noFieldWhereTheComputerTakesNoWords() =
+        runTest {
+            val neverBegan = failed.copy(run = failed.run?.copy(sessionBegan = false))
+            for (suggestion in listOf(
+                SuggestionSample.newOne,
+                SuggestionSample.inProgress,
+                neverBegan,
+                failed.copy(state = STATE_CLOSED),
+                nothingToRun.copy(state = STATE_CLOSED),
+            )) {
+                assertNull(
+                    opened(suggestion)
+                        .state.value.card
+                        ?.words,
+                    suggestion.id,
+                )
+            }
+            // A computer that is too old for it.
+            val copy = copy()
+            copy.takesWords.value = false
+            val holder = opened(finished, copy)
+            assertNull(
+                holder.state.value.card
+                    ?.words,
+            )
+            copy.takesWords.value = true
+            runCurrent()
+            assertNotNull(
+                holder.state.value.card
+                    ?.words,
+            )
+        }
+
+    @Test
+    fun theWordsWaitOnTheCardAndTheFieldIsEmptyAfterIt() =
+        runTest {
+            val copy = copy()
+            val holder = opened(finished, copy)
+            var asked = 0
+            holder.onActed = { asked++ }
+            holder.sendWords()
+            holder.edit("  ")
+            holder.sendWords()
+            runCurrent()
+            assertEquals(0, copy.pressed.size, "nothing to send")
+
+            holder.edit(" Name the author \n")
+            assertEquals(
+                " Name the author \n",
+                holder.state.value.card
+                    ?.draft,
+                "at once, for the cursor",
+            )
+            holder.sendWords()
+            runCurrent()
+            assertEquals(
+                listOf(finished.id to SuggestionAct(ActKind.REPLY, words = "Name the author")),
+                copy.pressed,
+            )
+            assertEquals(1, asked)
+            val card = assertNotNull(holder.state.value.card)
+            assertTrue(card.waiting)
+            assertEquals("Your message", card.waitingFor)
+            assertEquals("Name the author", card.waitingWords)
+            assertEquals("", card.draft)
+        }
+
+    @Test
+    fun refusedWordsAreBackInTheFieldAndCanBeChanged() =
+        runTest {
+            val copy = copy()
+            val holder = opened(finished, copy)
+            val act = SuggestionAct(ActKind.REPLY, words = "Name the author")
+            copy.acts.value = listOf(WaitingAct(finished.id, act, refused = "busy"))
+            runCurrent()
+            val card = assertNotNull(holder.state.value.card)
+            assertEquals("Name the author", card.draft)
+            assertEquals("", card.waitingWords)
+            assertTrue(card.refused.startsWith("Construct is working on this one already."))
+            holder.edit("")
+            assertEquals(
+                "",
+                holder.state.value.card
+                    ?.draft,
+            )
+            runCurrent()
+            assertEquals(
+                "",
+                holder.state.value.card
+                    ?.draft,
+            )
+        }
+
+    @Test
+    fun aDraftStaysWithItsSuggestionWhileTheCopyChangesAndTheCardIsClosed() =
+        runTest {
+            val copy = copy()
+            val holder = opened(finished, copy)
+            holder.edit("Name the")
+            copy.list.value = Outcome.Ok(listOf(SuggestionSample.newOne, finished))
+            runCurrent()
+            assertEquals(
+                "Name the",
+                holder.state.value.card
+                    ?.draft,
+            )
+            holder.closeCard()
+            holder.open(SuggestionSample.newOne.id)
+            runCurrent()
+            assertEquals(
+                "",
+                holder.state.value.card
+                    ?.draft,
+            )
+            holder.open(finished.id)
+            runCurrent()
+            assertEquals(
+                "Name the",
+                holder.state.value.card
+                    ?.draft,
+            )
+        }
+
+    @Test
+    fun moreWordsThanTheComputerTakesAreNotSent() =
+        runTest {
+            val copy = copy()
+            val holder = opened(finished, copy)
+            holder.edit("x".repeat(MAX_WORDS))
+            assertTrue(
+                holder.state.value.card!!
+                    .canSend,
+            )
+            holder.edit("x".repeat(MAX_WORDS + 1))
+            val card = holder.state.value.card!!
+            assertFalse(card.canSend)
+            assertTrue(card.tooLong)
+            assertEquals("Construct takes 4000 characters at most. This has 4001.", card.tooLongText)
+            holder.sendWords()
+            runCurrent()
+            assertEquals(0, copy.pressed.size)
+        }
+
+    @Test
+    fun aReplyThatFailedOnTheComputerSaysWhyUnderTheMessageItLeft() =
+        runTest {
+            val run = finished.run!!.copy(replyFailed = "The agent lost the session")
+            val card = assertNotNull(opened(finished.copy(run = run)).state.value.card)
+            assertEquals("Created ATL-14 in your tracker.", card.answer)
+            assertEquals("Your last message did not go through: The agent lost the session", card.problem)
         }
 }

@@ -5,6 +5,7 @@ import SwiftUI
 /// opened. The Back arrow, or a swipe, closes the card first and then the page.
 struct SuggestionsPage: View {
     @ObservedObject var state: FlowState<SuggestionsState>
+    @ObservedObject var steps: FlowState<StepsState>
     let actions: SuggestionsActions
 
     var body: some View {
@@ -16,7 +17,9 @@ struct SuggestionsPage: View {
                 set: { if !$0 { actions.closeCard() } }
             )) {
                 if let card = state.value.card {
-                    SuggestionCardScreen(card: card, failure: state.value.failure, tryAgain: actions.refresh)
+                    SuggestionCardScreen(
+                        card: card, steps: steps.value.of(id: card.id), failure: state.value.failure, actions: actions
+                    )
                         .navigationTitle("Suggestion")
                         .navigationBarTitleDisplayMode(.inline)
                 }

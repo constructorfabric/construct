@@ -8,7 +8,7 @@ import SwiftUI
 enum DesignTone {
     case neutral, outline, success, warning, danger, info, primary
 
-    fileprivate var fill: Color {
+    var fill: Color {
         switch self {
         case .neutral: ConstructTheme.color(.muted)
         case .outline: Color.clear
@@ -21,7 +21,7 @@ enum DesignTone {
     }
 
     /// The text of a badge, and the dot before it: the dot is drawn in the colour of the text, as in the design.
-    fileprivate var ink: Color {
+    var ink: Color {
         switch self {
         case .neutral, .outline: ConstructTheme.color(.mutedForeground)
         case .success: ConstructTheme.design(.successText)
@@ -330,29 +330,6 @@ struct SectionNote: View {
             .foregroundColor(ConstructTheme.color(.mutedForeground))
             .padding(.horizontal, ConstructTheme.Space.extraSmall)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// A coloured note with a line of text, and under it a line that says more.
-struct DesignAlert: View {
-    let text: String
-    var tone = DesignTone.info
-    var detail: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-            Text(text)
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .foregroundColor(tone.ink)
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.system(size: ConstructTheme.TextSize.caption))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(ConstructTheme.Space.medium)
-        .background(tone.fill, in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
     }
 }
 

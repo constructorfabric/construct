@@ -155,6 +155,59 @@ class SyncHolderTest {
         }
 
     @Test
+    fun whatThePersonDidDuringASyncGoesWithAnotherOneRightAfterIt() =
+        runTest {
+            val syncer = FakeSyncer()
+            val holder = holder(syncer)
+            val first = CompletableDeferred<SyncResult>()
+            syncer.next = first
+            holder.setForeground(true)
+            runCurrent()
+
+            holder.syncChange()
+            holder.syncChange()
+            runCurrent()
+            assertEquals(1, syncer.started, "one sync at a time")
+
+            val second = CompletableDeferred<SyncResult>()
+            syncer.next = second
+            first.complete(SyncResult.Done)
+            runCurrent()
+            assertEquals(2, syncer.started)
+            assertEquals(SyncNotice.Syncing, holder.state.value.notice, "it is not up to date before the change went")
+
+            second.complete(SyncResult.Done)
+            runCurrent()
+            assertEquals(2, syncer.started)
+            assertEquals(SyncNotice.JustSynced, holder.state.value.notice)
+        }
+
+    @Test
+    fun aChangeDuringASyncThatMissesTheComputerWaitsForTheNextCheck() =
+        runTest {
+            val syncer = FakeSyncer()
+            val holder = holder(syncer)
+            val first = CompletableDeferred<SyncResult>()
+            syncer.next = first
+            holder.setForeground(true)
+            runCurrent()
+            holder.syncChange()
+            first.complete(SyncResult.Missed(ComputerLink.Unreachable))
+            runCurrent()
+            assertEquals(1, syncer.started)
+            assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+
+            syncer.next = null
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(2, syncer.started)
+            // With no sync running, a change starts one.
+            holder.syncChange()
+            runCurrent()
+            assertEquals(3, syncer.started)
+        }
+
+    @Test
     fun theCheckEveryMinuteIsSilentTenTimesInARow() =
         runTest {
             val syncer = FakeSyncer()
