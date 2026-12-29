@@ -199,16 +199,14 @@ class SyncHolder(
             }
         }
         val firstCopy = mutable.value.firstCopy != null
-        var result = syncOnce()
-        while (again && result == SyncResult.Done) result = syncOnce()
+        var result: SyncResult
+        do {
+            again = false
+            result = syncer.sync { progress -> mutable.update { it.copy(firstCopy = it.firstCopy?.with(progress)) } }
+        } while (again && result == SyncResult.Done)
         again = false
         // A sync that was cancelled never gets here: the cancel moves on.
         finish(result, firstCopy)
-    }
-
-    private suspend fun syncOnce(): SyncResult {
-        again = false
-        return syncer.sync { progress -> mutable.update { it.copy(firstCopy = it.firstCopy?.with(progress)) } }
     }
 
     /** The first copy has its own screen, so it is not followed by "Synced just now". */
@@ -247,21 +245,6 @@ class SyncHolder(
         }
     }
 
-    /**
-     * "Not reachable" shows when a sync misses the computer, and stays until a sync works, so the checks that follow
-     * do not show it again. A phone that is no longer paired has no computer to miss, so it shows nothing. A miss for
-     * another reason ends "syncing" and shows nothing: the Computer page says why.
-     */
-    private fun noticeAfterMiss(
-        current: SyncState,
-        link: ComputerLink,
-    ): SyncNotice =
-        when {
-            link == ComputerLink.Unreachable || link == ComputerLink.NoNetwork -> SyncNotice.NotReachable
-            link == ComputerLink.NotPaired || current.notice == SyncNotice.Syncing -> SyncNotice.None
-            else -> current.notice
-        }
-
     private fun hideJustSyncedLater() {
         hiding =
             scope.launch {
@@ -275,6 +258,21 @@ class SyncHolder(
         val JUST_SYNCED_TIME = JUST_SYNCED_MILLIS.milliseconds
     }
 }
+
+/**
+ * "Not reachable" shows when a sync misses the computer, and stays until a sync works, so the checks that follow
+ * do not show it again. A phone that is no longer paired has no computer to miss, so it shows nothing. A miss for
+ * another reason ends "syncing" and shows nothing: the Computer page says why.
+ */
+private fun noticeAfterMiss(
+    current: SyncState,
+    link: ComputerLink,
+): SyncNotice =
+    when {
+        link == ComputerLink.Unreachable || link == ComputerLink.NoNetwork -> SyncNotice.NotReachable
+        link == ComputerLink.NotPaired || current.notice == SyncNotice.Syncing -> SyncNotice.None
+        else -> current.notice
+    }
 
 /** How often the app checks the computer while it is in front of the person. */
 const val SYNC_INTERVAL_MILLIS = 60_000L
