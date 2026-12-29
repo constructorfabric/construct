@@ -77,9 +77,35 @@ function parseBrowsers(browsers: unknown): BrowserGrant[] {
   );
 }
 
+/** The name macOS lists the agent under in System Settings: the file name of its program. */
+export const agentInSettings = 'construct-agent';
+
+function isMissing(grant: Grant): boolean {
+  return grant.state === 'denied' || grant.state === 'not_asked';
+}
+
 /** The permissions the person has not given: a browser that is not running is not one. */
 export function missingGrants(grants: readonly Grant[] | undefined): GrantName[] {
-  return (grants ?? [])
-    .filter((grant) => grant.state === 'denied' || grant.state === 'not_asked')
-    .map((grant) => grant.name);
+  return (grants ?? []).filter(isMissing).map((grant) => grant.name);
+}
+
+/**
+ * Whether the pane of `grant` in System Settings has something to turn on. macOS lists a program
+ * under Automation only once the program has asked for a browser, so before that the pane is empty.
+ */
+export function hasPane(grant: Grant): boolean {
+  return grant.name !== 'automation' || grant.state !== 'not_asked';
+}
+
+/** The first permission the person can give in System Settings now, in the order the agent lists them. */
+export function nextGrant(grants: readonly Grant[] | undefined): Grant | undefined {
+  return (grants ?? []).find((grant) => isMissing(grant) && hasPane(grant));
+}
+
+/**
+ * Whether the walk-through stops at the permissions: one is not given, or the agent has not told
+ * them, which the step then shows as not known. A browser that is not running is nothing to stop for.
+ */
+export function grantsToGive(grants: readonly Grant[] | undefined): boolean {
+  return grants === undefined || grants.length === 0 || grants.some(isMissing);
 }

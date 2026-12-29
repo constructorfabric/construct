@@ -38,6 +38,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { LoadedSettings } from '../agent-settings';
 import type { AgentStatus } from '../agent-status';
 import { isRunning, setupPercent } from '../dashboard-setup-protocol';
+import { nextGrant } from '../screen-grants';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { connectorName } from './connector-name';
@@ -176,14 +177,11 @@ function Start({ onboarding }: { readonly onboarding: OnboardingState }): ReactN
   );
 }
 
-/** The question: what may be read. Every source the agent lists, none ticked. Nothing is saved until the answer. */
-function Pick({
-  onboarding,
-  status,
-}: {
-  readonly onboarding: OnboardingState;
-  readonly status: AgentStatus | null;
-}): ReactNode {
+/**
+ * The question: what may be read. Every source the agent lists, none ticked. Nothing is saved until
+ * the answer. Continue is the only button: the permissions of apps and websites are the next step.
+ */
+function Pick({ onboarding }: { readonly onboarding: OnboardingState }): ReactNode {
   const { sources, chosen, saving, error, starting } = onboarding;
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -236,7 +234,6 @@ function Pick({
           </Questionnaire>
         </CardContent>
       </Card>
-      {chosen.screen === true ? <ScreenGrants status={status} /> : null}
       <Text tone="muted" className={styles.detail}>
         {t('Onboarding.Pick.Afterwards')}
       </Text>
@@ -248,6 +245,54 @@ function Pick({
       {error === null ? null : (
         <OutcomeMessage id="consent-error" outcome={{ kind: 'error', text: error }} />
       )}
+    </div>
+  );
+}
+
+/**
+ * The permissions of apps and websites, after the answer and before anything else is shown. They are
+ * shown in the order they are given, and only the next one has a button; the step's own button is
+ * Continue once System Settings has nothing left to turn on, so there is one thing to press at any
+ * moment. Until then the person may go on without them, and is told what the next one leaves out.
+ */
+function Grants({
+  onboarding,
+  status,
+}: {
+  readonly onboarding: OnboardingState;
+  readonly status: AgentStatus | null;
+}): ReactNode {
+  const next = nextGrant(status?.state === 'running' ? status.grants : undefined);
+  return (
+    <div id="onboarding-grants" data-question className={styles.onboardingStep}>
+      <Card size="sm">
+        <CardContent>
+          <ScreenGrants status={status} oneAtATime />
+        </CardContent>
+      </Card>
+      {next === undefined ? null : (
+        <Text id="onboarding-grants-without-text" tone="muted" className={styles.detail}>
+          {t(`ScreenGrants.Without.${next.name}`)} {t('Onboarding.Grants.Later')}
+        </Text>
+      )}
+      <div className={styles.onboardingActions}>
+        {next === undefined ? (
+          <Button
+            id="onboarding-grants-continue"
+            onClick={() => onboarding.leaveGrants('continue')}
+          >
+            {t('Onboarding.Grants.continue')}
+          </Button>
+        ) : (
+          <Button
+            id="onboarding-grants-without"
+            variant="outline"
+            onClick={() => onboarding.leaveGrants('without')}
+          >
+            {t('Onboarding.Grants.without')}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -361,11 +406,6 @@ function ToolRow({
         </ItemContent>
         <ItemActions>{badge}</ItemActions>
       </Item>
-      {source === 'screen' &&
-      status?.state === 'running' &&
-      status.screen?.state === 'needs_permission' ? (
-        <ScreenGrants status={status} />
-      ) : null}
       {reason === undefined ? null : (
         <Text tone="muted" className={styles.detail}>
           {reason}
@@ -537,13 +577,14 @@ function Read({
   );
 }
 
-const order = { start: 0, later: 1, declined: 1, pick: 2, read: 3 } as const;
+const order = { start: 0, later: 1, declined: 1, pick: 2, grants: 3, read: 4 } as const;
 
 /**
  * The first-run walk-through, said in the chat as the design has it: a greeting and the question
- * whether to set Construct up, what it may read, the tools it connects, the first read and the
- * pages that fills. Each answered question stays as the person's reply. Only the answer to the
- * second question lets the agent collect anything; the later steps read what it collected.
+ * whether to set Construct up, what it may read, the permissions of apps and websites when they are
+ * chosen and not given, the tools it connects, the first read and the pages that fills. Each
+ * answered question stays as the person's reply. Only the answer to the second question lets the
+ * agent collect anything; the later steps read what it collected.
  */
 export function Onboarding({
   onboarding,
@@ -605,9 +646,21 @@ export function Onboarding({
             </ol>
           </Say>
           {stage === 'pick' ? (
-            <Pick onboarding={onboarding} status={status} />
+            <Pick onboarding={onboarding} />
           ) : (
             <Answer id="onboarding-answer-pick">{kept.map(sourceLabel).join(', ')}</Answer>
+          )}
+        </>
+      ) : null}
+      {stage === 'grants' || onboarding.grantsAnswer !== null ? (
+        <>
+          <Say>{t('Onboarding.Grants.Text')}</Say>
+          {onboarding.grantsAnswer === null ? (
+            <Grants onboarding={onboarding} status={status} />
+          ) : (
+            <Answer id="onboarding-answer-grants">
+              {t(`Onboarding.Grants.${onboarding.grantsAnswer}`)}
+            </Answer>
           )}
         </>
       ) : null}
