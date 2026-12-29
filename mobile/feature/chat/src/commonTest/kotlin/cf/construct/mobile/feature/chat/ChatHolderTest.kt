@@ -95,6 +95,87 @@ class ChatHolderTest {
             )
         }
 
+    /** A computer that writes in the chat `c1`, which is open on the phone. */
+    private class WrittenElsewhere(
+        fake: Construct,
+    ) : Construct by fake {
+        var saved = listOf(ChatMessage(ChatRole.USER, "Plan my week"))
+        override val conversationChanges = MutableSharedFlow<Unit>()
+
+        override suspend fun getConversation(conversation: String): Outcome<List<ChatMessage>> = Outcome.Ok(saved)
+    }
+
+    private val added = ChatMessage(ChatRole.USER, "Added on the computer")
+
+    private suspend fun TestScope.opened(construct: WrittenElsewhere): ChatHolder {
+        val holder = holder(construct)
+        runCurrent()
+        holder.open(
+            holder.state.value.conversations
+                .first(),
+        )
+        runCurrent()
+        assertEquals(construct.saved, holder.state.value.thread.messages)
+        return holder
+    }
+
+    @Test
+    fun theChatThatIsOpenShowsWhatASyncAddsToIt() =
+        runTest {
+            val construct = WrittenElsewhere(FakeConstruct(backgroundScope))
+            val holder = opened(construct)
+            holder.changeDraft("Half a thought")
+
+            construct.saved += added
+            construct.conversationChanges.emit(Unit)
+            runCurrent()
+
+            assertEquals(construct.saved, holder.state.value.thread.messages)
+            assertEquals("Half a thought", holder.state.value.draft)
+        }
+
+    @Test
+    fun aSyncTakesNoLineAwayFromTheChatThatIsOpenAndTheListReadsItAsItIs() =
+        runTest {
+            val construct = WrittenElsewhere(FakeConstruct(backgroundScope))
+            val holder = opened(construct)
+            val shown = construct.saved
+            holder.changeDraft("Half a thought")
+
+            // Both sides wrote: what the phone said is in a chat of its own now, and this one is the computer's.
+            construct.saved = listOf(added)
+            construct.conversationChanges.emit(Unit)
+            runCurrent()
+            assertEquals(shown, holder.state.value.thread.messages)
+
+            holder.openHistory()
+            holder.open(
+                holder.state.value.conversations
+                    .first(),
+            )
+            runCurrent()
+            assertEquals(listOf(added), holder.state.value.thread.messages)
+            assertEquals("Half a thought", holder.state.value.draft)
+            assertFalse(holder.state.value.historyOpen)
+        }
+
+    @Test
+    fun aSyncChangesNothingInAChatThatIsBeingAnswered() =
+        runTest {
+            val construct = WrittenElsewhere(FakeConstruct(backgroundScope, deltaDelayMillis = 100))
+            val holder = opened(construct)
+            holder.send("And Tuesday?")
+            runCurrent()
+            assertTrue(holder.state.value.answering)
+            val shown = holder.state.value.thread.messages
+
+            construct.saved = shown + added
+            construct.conversationChanges.emit(Unit)
+            runCurrent()
+
+            assertFalse(added in holder.state.value.thread.messages)
+        }
+
     @Test
     fun retryReusesThePersistedUnansweredTurnEvenAfterAToolLine() =
         runTest {

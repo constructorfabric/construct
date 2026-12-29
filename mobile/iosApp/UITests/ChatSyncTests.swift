@@ -50,13 +50,9 @@ final class ChatSyncTests: ModelChatTestCase {
         send(list)
         assertText("Socks, shirts and a jacket.")
         _ = try exchange("started", with: fixture)
-        openHistory()
-        // The list follows the sync, and a chat shows what it held when it was opened.
-        let added = NSPredicate(format: "label CONTAINS %@", "Add an umbrella")
-        XCTAssertTrue(app.buttons.matching(added).firstMatch.waitForExistence(timeout: 30), "no line of the computer")
-        open(list, from: "This phone", inTheList: true)
+        // The chat is open all the while: the line comes to it with the next sync.
+        assertText("Add an umbrella: it rains there in May.", timeout: 30)
         assertText("Socks, shirts and a jacket.")
-        assertText("Add an umbrella: it rains there in May.")
         shot("chat-sync-phone")
     }
 
