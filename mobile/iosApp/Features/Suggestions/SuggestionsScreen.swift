@@ -16,7 +16,7 @@ struct SuggestionsScreen: View {
 }
 
 /// Draws one `SuggestionsState`. A failed read shows its reason above what is on screen; the computer being off and
-/// the time of the last sync are told by the notice that is the first row of the page.
+/// the time of the last sync are told by the notice at the top of the page.
 struct SuggestionsContent: View {
     let state: SuggestionsState
     let actions: SuggestionsActions
@@ -76,6 +76,7 @@ struct SuggestionsContent: View {
             }
             .refreshable { actions.refresh() }
         }
+        .syncNoticeLabel()
     }
 
     /// The three lists as chips, each with how many suggestions it holds.

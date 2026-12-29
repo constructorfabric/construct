@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -32,14 +33,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.DesignTopBar
+import cf.construct.mobile.feature.status.SyncNoticeLabel
 import cf.construct.mobile.feature.status.SyncNoticeRow
 import cf.construct.mobile.feature.status.SyncState
 
 /**
  * The frame every page sits in: the navigation bar, a top app bar when the page has actions or is one step down,
- * and above the page's own content the notice of the sync ("Syncing with your computer.", "not reachable"). When
- * all is fine the notice is not there. No page draws its title: the navigation bar says where the person is, and
- * TalkBack reads the title as a heading. [content] draws the selected page.
+ * and the notice of the sync: "not reachable" above the page's own content, and "Syncing with your computer." and
+ * "Synced just now" over it, so that the page does not move for them. When all is fine the notice is not there. No
+ * page draws its title: the navigation bar says where the person is, and TalkBack reads the title as a heading.
+ * [content] draws the selected page.
  *
  * A page that is itself one step down (the chats' history) gives [onPageBack] for the Back arrow, and [pageTitle]
  * for TalkBack in place of the name of the page. [pageLeading] puts actions next to the arrow, at the start.
@@ -77,7 +80,8 @@ fun AppFrame(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             // The Glasshouse page and the pages one step down (the Computer page) tell nothing of the sync.
-            if (detail == null && selected != Page.Glasshouse) {
+            val tellsSync = detail == null && selected != Page.Glasshouse
+            if (tellsSync) {
                 SyncNoticeRow(sync.notice, sync.lastSyncedAt, onTryAgain, Modifier.fillMaxWidth())
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -87,6 +91,7 @@ fun AppFrame(
                     computerContent(detail) { computer = it }
                 }
                 if (!hasBar) PageHeading(detail?.title ?: stringResource(selected.title))
+                if (tellsSync) SyncNoticeLabel(sync.notice, Modifier.align(Alignment.TopCenter))
             }
         }
     }

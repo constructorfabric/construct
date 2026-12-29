@@ -89,6 +89,7 @@ struct ChatHistoryScreen: View {
             }
         }
         .refreshable { actions.refresh() }
+        .syncNoticeLabel()
     }
 
     private func row(_ chat: ConversationSummary) -> some View {

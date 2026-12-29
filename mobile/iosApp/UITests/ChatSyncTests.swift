@@ -133,8 +133,6 @@ final class ChatSyncTests: ModelChatTestCase {
         if !inTheList { openHistory() }
         let row = chat(title, from: origin)
         XCTAssertTrue(row.waitForExistence(timeout: 20), "no chat \(title) from \(origin)")
-        // The rows move up when this notice goes, and a tap at that moment opens the chat below.
-        XCTAssertTrue(app.staticTexts["Up to date. Synced just now."].waitForNonExistence(timeout: 10))
         row.tap()
     }
 }

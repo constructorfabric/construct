@@ -40,6 +40,7 @@ struct ThingPageScreen: View {
             .id(page.id)
             .accessibilityIdentifier("thing-page")
         }
+        .syncNoticeLabel()
         .background(ConstructTheme.color(.background))
     }
 

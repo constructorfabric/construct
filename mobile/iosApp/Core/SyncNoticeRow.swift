@@ -14,7 +14,7 @@ private struct SyncNoticeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Set by the frame for every page that has something to sync, and read by the first row of that page. A page
+    /// Set by the frame for every page that has something to sync, and read by that page's row and label. A page
     /// without it (the Glasshouse page, a page one step down) shows no notice.
     var syncNotice: SyncNoticeContent? {
         get { self[SyncNoticeKey.self] }
@@ -45,39 +45,62 @@ enum SyncText {
     }
 }
 
-/// The notice at the top of a page: "Syncing with your computer.", "Up to date. Synced just now." for a few seconds,
-/// and "The computer is not reachable" with "Try again". It is the first row of the page's list, so it scrolls away
-/// with the page, and it draws nothing when the sync has nothing to tell.
+/// "The computer is not reachable" with "Try again". It is the first row of the page's list, so it scrolls away with
+/// the page, and it stays until a sync works. It draws nothing for any other notice: see `SyncNoticeLabel`.
 struct SyncNoticeRow: View {
     @Environment(\.syncNotice) private var content
 
     var body: some View {
-        if let content {
-            switch content.notice {
-            case .syncing:
-                row(InlineNotice(text: SyncText.syncing, busy: true))
-            case .justSynced:
-                row(InlineNotice(text: SyncText.justSynced, icon: "NoticeCheck"))
-            case .notReachable:
-                row(InlineNotice(
-                    text: SyncText.notReachable(lastSynced: content.lastSynced),
-                    icon: "NoticeMonitorOff",
-                    actions: [.init(title: "Try again", run: content.tryAgain)]
-                ))
-            default:
-                EmptyView()
-            }
-        }
-    }
-
-    private func row(_ notice: InlineNotice) -> some View {
-        notice
+        if let content, content.notice == .notReachable {
+            InlineNotice(
+                text: SyncText.notReachable(lastSynced: content.lastSynced),
+                icon: "NoticeMonitorOff",
+                actions: [.init(title: "Try again", run: content.tryAgain)]
+            )
             .padding(.horizontal, ConstructTheme.Space.large)
             .padding(.vertical, ConstructTheme.Space.medium)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(ConstructTheme.color(.background))
+        }
+    }
+}
+
+/// "Syncing with your computer." and "Up to date. Synced just now.", which come and go by themselves: a small label
+/// over the top of the page. It takes no room, so nothing moves under a finger, and a touch goes through it.
+private struct SyncNoticeLabel: View {
+    @Environment(\.syncNotice) private var content
+
+    var body: some View {
+        Group {
+            switch content?.notice {
+            case .syncing: label(SyncText.syncing) { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+            case .justSynced: label(SyncText.justSynced) { FeatureIcon("NoticeCheck", size: iconSize) }
+            default: EmptyView()
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private let iconSize = ConstructTheme.ControlSize.smallIcon
+
+    private func label(_ text: String, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: ConstructTheme.Space.small) {
+            icon().frame(width: iconSize, height: iconSize)
+            Text(text).font(.system(size: ConstructTheme.TextSize.secondary))
+        }
+        .foregroundStyle(ConstructTheme.color(.mutedForeground))
+        .padding(.horizontal, ConstructTheme.Space.medium)
+        .padding(.vertical, ConstructTheme.Space.small)
+        .background(ConstructTheme.color(.card), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
+        }
+        .padding(ConstructTheme.Space.small)
+    }
+}
+
+extension View {
+    /// Puts the notices that come and go over the top of this page. A page with a `SyncNoticeRow` has it too.
+    func syncNoticeLabel() -> some View {
+        overlay(alignment: .top) { SyncNoticeLabel() }
     }
 }
 
@@ -90,6 +113,7 @@ struct SyncNoticePage<Content: View>: View {
             SyncNoticeRow()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .syncNoticeLabel()
     }
 }
 
