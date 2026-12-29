@@ -257,18 +257,22 @@ pub enum Flow {
     Suggestions,
     Labeller,
     Recommendations,
+    /// The read of the sessions for the dashboard setup: the notes, the guesses and the patterns.
     SessionNotes,
+    /// The one call of the setup that writes the person's profile from the notes.
+    Profile,
     MemoryMatch,
 }
 
 impl Flow {
     /// Every flow, in the order Settings shows them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Planner,
         Self::Suggestions,
         Self::Labeller,
         Self::Recommendations,
         Self::SessionNotes,
+        Self::Profile,
         Self::MemoryMatch,
     ];
 
@@ -281,18 +285,21 @@ impl Flow {
             Self::Labeller => "labeller",
             Self::Recommendations => "recommendations",
             Self::SessionNotes => "session_notes",
+            Self::Profile => "profile",
             Self::MemoryMatch => "memory_match",
         }
     }
 
     /// The Claude Code model of the flow when the person has chosen none. A flow moves off Opus
-    /// only once its eval gives results no worse than on Opus.
+    /// only once its eval gives results no worse than on Opus. The read of the sessions is the
+    /// exception: it is most of what a setup costs. On ten sessions Sonnet kept 46 facts where Opus
+    /// kept 54, for 8.82 dollars against 12.66; the profile, one call, stays on Opus.
     #[must_use]
     pub fn default_model(self) -> ClaudeModelName {
         match self {
-            Self::Planner | Self::Suggestions => ClaudeModelName::Sonnet,
+            Self::Planner | Self::Suggestions | Self::SessionNotes => ClaudeModelName::Sonnet,
             Self::Labeller => ClaudeModelName::Haiku,
-            Self::Recommendations | Self::SessionNotes | Self::MemoryMatch => ClaudeModelName::Opus,
+            Self::Recommendations | Self::Profile | Self::MemoryMatch => ClaudeModelName::Opus,
         }
     }
 }
