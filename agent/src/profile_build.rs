@@ -36,7 +36,8 @@ each, in the first person (\"I ...\"): who the person is, the projects they work
 repositories, the people and tools. A folder or a repository is never a project: a project is a \
 piece of work with a goal, named by that work, and a repository or a folder is only where work is \
 done. A product or a project that was renamed is one thing: write it under its current name, and \
-say its old name in the same statement. Do not write the patterns as statements: each pattern is \
+say its old name in the same statement. Never write the path of a file or a folder on the \
+computer. Do not write the patterns as statements: each pattern is \
 written apart, as it is. Write only what the notes and patterns show, and nothing that is seen \
 once. Some patterns carry a proposed kind the profile has no place for. Group the proposed kinds \
 into as few kinds as the profile needs: one kind for what is alike, and none for what the \
@@ -126,6 +127,44 @@ pub fn prompt(notes: &str, guesses: &[Guess], existing: &[String]) -> Option<Str
     Some(text)
 }
 
+/// Whether `word` is a path on the computer: from the root with two parts at least, from the home
+/// folder, or from a Windows drive. A command such as `/review` is not one.
+fn is_local_path(word: &str) -> bool {
+    if let Some(rest) = word.strip_prefix("~/") {
+        return !rest.is_empty();
+    }
+    if let Some(rest) = word.strip_prefix('/') {
+        return rest.trim_end_matches('/').contains('/');
+    }
+    let mut chars = word.chars();
+    matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some(drive), Some(':'), Some('\\')) if drive.is_ascii_alphabetic()
+    ) && word.len() > 3
+}
+
+/// `text` with each path on the computer written as its last part: `/home/me/work/shop` is `shop`.
+#[must_use]
+pub fn without_local_paths(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            let start = word.len() - word.trim_start_matches(['(', '"', '\'', '`']).len();
+            let end = word
+                .trim_end_matches([')', '"', '\'', '`', '.', ',', ';', ':', '!', '?'])
+                .len()
+                .max(start);
+            let core = &word[start..end];
+            if !is_local_path(core) {
+                return word.to_owned();
+            }
+            let trimmed = core.trim_end_matches(['/', '\\']);
+            let last = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+            format!("{}{last}{}", &word[..start], &word[end..])
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `name` as a kind name the gear takes: lower case letters, digits and `_`, starting with a letter.
 fn kind_name(name: &str) -> Option<String> {
     let mut out = String::new();
@@ -159,7 +198,10 @@ pub fn read_answer(answer: &str, guesses: &[Guess], existing: &[String]) -> Opti
         .iter()
         .filter_map(Value::as_str)
     {
-        let statement: String = statement.trim().chars().take(MAX_TEXT).collect();
+        let statement: String = without_local_paths(statement.trim())
+            .chars()
+            .take(MAX_TEXT)
+            .collect();
         if !statement.is_empty()
             && !statement.contains('\n')
             && !built.statements.contains(&statement)
@@ -320,6 +362,25 @@ mod tests {
             }]
         );
         assert!(read_answer("not a profile", &guesses, &[]).is_none());
+    }
+
+    /// As in a real run: a statement put the folder of the work, from the root, into the profile.
+    #[test]
+    fn a_statement_never_keeps_a_path_on_the_computer() {
+        let answer = r#"{"statements": [
+            "I work on knowledge-twin-pm (in /private/tmp/a/home/work/knowledge-twin-pm), daily.",
+            "I keep notes in ~/notes/ and C:\\Users\\me\\docs.",
+            "I run /review and read https://example.test/a/b and src/main.rs."
+        ], "kinds": []}"#;
+        let built = read_answer(answer, &[], &[]).unwrap();
+        assert_eq!(
+            built.statements,
+            [
+                "I work on knowledge-twin-pm (in knowledge-twin-pm), daily.",
+                "I keep notes in notes and docs.",
+                "I run /review and read https://example.test/a/b and src/main.rs."
+            ]
+        );
     }
 
     #[test]

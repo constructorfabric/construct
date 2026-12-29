@@ -1808,7 +1808,7 @@ fn the_findings_are_kept_as_facts_through_the_route_of_the_prompts() {
         "{said}"
     );
     assert!(
-        said.contains("I group my projects PLAT, BLOG together as work."),
+        said.contains("I group my projects PLAT together as work."),
         "{said}"
     );
     // What goes to the host is what the session found, not what the sessions said.
