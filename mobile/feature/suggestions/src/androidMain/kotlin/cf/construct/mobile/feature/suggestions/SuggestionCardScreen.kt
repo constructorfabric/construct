@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,10 +27,11 @@ import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
+ * The card of one suggestion: what it is and who it is from, where it was seen and the words it was made
  * from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
  * is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
- * card the computer had to shorten says so at the top.
+ * card the computer had to shorten says so at the top. The buttons and the field for the person's words are at the end,
+ * and the card stays above the keyboard.
  */
 @Composable
 fun SuggestionCardScreen(
@@ -40,6 +42,7 @@ fun SuggestionCardScreen(
     Column(
         modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(Spacing.L.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),

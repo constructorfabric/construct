@@ -453,7 +453,8 @@ def sync_facts(properties):
 
 
 def sync_suggestions():
-    """Three new suggestions: the computer runs the first and the last, and refuses to run the second."""
+    """Four new suggestions: the computer runs the first and the third, refuses to run the second, and has no action
+    for the last, which takes the person's words."""
     def suggestion(name, what, **more):
         return {"kind": "suggestion", "id": name, "ask": "request", "from": "Maria Ivanova", "what": what,
                 "line": "", "source": "Slack", "time": "2026-11-01T10:00:00Z", "quote": "", "state": "open",
@@ -461,7 +462,10 @@ def sync_suggestions():
                 "links": [], "facts": [], **more}
 
     return [suggestion("s1", "Send the pricing deck"), suggestion("s2", "Tidy the old folder", no_folder=True),
-            suggestion("s3", "Write the release notes")]
+            suggestion("s3", "Write the release notes"),
+            suggestion("s4", "Thank the reviewers",
+                       line="Three people reviewed the release and found what the tests had missed. " * 6,
+                       choices=[{"id": "dismiss", "label": "Dismiss", "does": "Puts the suggestion away."}])]
 
 
 def finish_runs(path):

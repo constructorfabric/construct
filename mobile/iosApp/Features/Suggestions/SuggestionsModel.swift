@@ -12,6 +12,10 @@ struct SuggestionsActions {
     let run: (String) -> Void
     let closeSuggestion: () -> Void
     let dismissSuggestion: () -> Void
+    /// The words in the card's field: what they are now, a change of them, and Send, which is a press as the others.
+    let draft: () -> String
+    let edit: (String) -> Void
+    let sendWords: () -> Void
 }
 
 /// Owns the holder of the Suggestions page and the scope its reads run in, and closes the scope with the page. The
@@ -42,7 +46,10 @@ final class SuggestionsModel: ObservableObject {
             closeCard: holder.closeCard,
             run: holder.run,
             closeSuggestion: holder.close,
-            dismissSuggestion: holder.dismiss
+            dismissSuggestion: holder.dismiss,
+            draft: { [holder] in holder.state.value.card?.draft ?? "" },
+            edit: holder.edit,
+            sendWords: holder.sendWords
         )
     }
 

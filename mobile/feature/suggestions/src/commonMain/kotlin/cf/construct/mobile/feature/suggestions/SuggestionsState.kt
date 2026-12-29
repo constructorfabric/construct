@@ -1,5 +1,7 @@
 package cf.construct.mobile.feature.suggestions
 
+import cf.construct.mobile.core.model.ActKind
+import cf.construct.mobile.core.model.MAX_WORDS
 import cf.construct.mobile.core.model.SuggestionGroup
 
 /** What a row of the list says besides its title, in the order of what matters most. */
@@ -31,6 +33,14 @@ data class SuggestionKnown(
     val name: String,
 )
 
+/** The field for the person's words: what they are for ([kind], a reply or an instruction) and what the field says. */
+data class SuggestionWords(
+    val kind: ActKind,
+    val label: String,
+    val hint: String,
+    val placeholder: String,
+)
+
 /**
  * The card of one suggestion, with every line already worded the way the computer's page words it, so the two phones
  * show the same text. A part that is empty is left off the card by the screen.
@@ -52,7 +62,7 @@ data class SuggestionCard(
     val timeNote: String,
     val timeLines: List<String>,
     val note: RowNote,
-    /** "The last run failed: ..." on a card that is new again after a failed run. */
+    /** Why the last run failed, on a card that is new again, or why the last reply to a finished run did. */
     val problem: String,
     /** What the run ended with, for a done card; empty when it said nothing. */
     val answer: String,
@@ -70,9 +80,25 @@ data class SuggestionCard(
     val waiting: Boolean = false,
     /** What the person pressed and the computer has not taken yet, in words; empty when nothing waits. */
     val waitingFor: String = "",
+    /** The words that wait for the computer; empty when the press that waits has none. */
+    val waitingWords: String = "",
     /** Why the computer refused the last press, in words; empty when it did not. */
     val refused: String = "",
-)
+    /** The field for the person's words, or null when the computer takes none for this suggestion. */
+    val words: SuggestionWords? = null,
+    /** What the person has written in the field and not sent, or what the computer refused. */
+    val draft: String = "",
+) {
+    /** True when there are more words than the computer takes. */
+    val tooLong: Boolean get() = draft.length > MAX_WORDS
+
+    /** What the field says when there are more words than the computer takes; empty when there are not. */
+    val tooLongText: String
+        get() = if (tooLong) "Construct takes $MAX_WORDS characters at most. This has ${draft.length}." else ""
+
+    /** True when the words of the field can be sent. */
+    val canSend: Boolean get() = words != null && !waiting && draft.isNotBlank() && !tooLong
+}
 
 /** What the page shows: the three lists with their counts, the chosen list, and the open card when there is one. */
 data class SuggestionsState(

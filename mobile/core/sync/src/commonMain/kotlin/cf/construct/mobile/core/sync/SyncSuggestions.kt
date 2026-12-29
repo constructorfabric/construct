@@ -106,7 +106,8 @@ private fun suggestionRun(item: JsonObject): SuggestionRun? =
             option = item.text("option").orEmpty(),
             message = item.text("message").orEmpty(),
             skills = (item["skills"] as? JsonArray).orEmpty().mapNotNull { skill -> skill.skillName() },
-            began = item.text("began").orEmpty(),
+            sessionBegan = (item["began"] as? JsonPrimitive)?.booleanOrNull == true,
+            replyFailed = item.text("reply_failed").orEmpty(),
         )
     }
 

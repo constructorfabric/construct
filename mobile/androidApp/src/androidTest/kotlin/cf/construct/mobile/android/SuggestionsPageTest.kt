@@ -1,7 +1,9 @@
 package cf.construct.mobile.android
 
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -15,17 +17,27 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
@@ -37,6 +49,7 @@ import cf.construct.mobile.feature.chat.ChatHistoryButton
 import cf.construct.mobile.feature.suggestions.CUT_NOTE
 import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TEXT
 import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TITLE
+import cf.construct.mobile.feature.suggestions.SuggestionActions
 import cf.construct.mobile.feature.suggestions.SuggestionsButton
 import cf.construct.mobile.feature.suggestions.SuggestionsHolder
 import cf.construct.mobile.feature.suggestions.SuggestionsScreen
@@ -113,6 +126,14 @@ class SuggestionsPageTest {
                         onRefresh = holder::refresh,
                         onGroup = holder::showGroup,
                         onOpen = holder::open,
+                        actions =
+                            SuggestionActions(
+                                onRun = holder::run,
+                                onClose = holder::close,
+                                onDismiss = holder::dismiss,
+                                onWords = holder::edit,
+                                onSend = holder::sendWords,
+                            ),
                     )
                 }
             }
@@ -193,6 +214,84 @@ class SuggestionsPageTest {
         waitForText("What Construct can do")
         compose.onNodeWithText("From Maria Ivanova").assertExists()
         shot("card-new")
+    }
+
+    /** The field for the person's words on the open card. */
+    private fun field() = compose.onNode(hasSetTextAction())
+
+    private fun open(title: String) {
+        waitForText(title)
+        compose.onNode(hasText(title) and hasClickAction()).performClick()
+    }
+
+    @Test
+    fun aReplyToAFinishedRunIsWrittenOnTheCardAndWaitsForTheComputer() {
+        show()
+        waitForText("Send the updated pricing deck")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        field().performScrollTo()
+        shot("card-reply")
+
+        field().performTextInput("Name the two people who asked")
+        compose.onNodeWithText("Send").assertIsEnabled()
+        shot("card-reply-written")
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+
+        waitForText("Waiting for the computer: Your message")
+        compose.onNodeWithText("Name the two people who asked").assertExists()
+        field().assertDoesNotExist()
+        shot("card-reply-waiting")
+    }
+
+    @Test
+    fun onALongCardSendStaysAboveTheKeyboardWhileThePersonWrites() {
+        // As the app's own window: its content goes under the bars, and the page leaves the room for the keyboard.
+        compose.runOnUiThread {
+            compose.activity.enableEdgeToEdge()
+            compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        show(copy(Outcome.Ok(listOf(SuggestionSample.done.copy(line = "A long line of the card. ".repeat(LONG))))))
+        waitForText("Done")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        field().performScrollTo().performClick()
+        compose.waitUntil(WAIT_MS) { keyboardIsUp() }
+        for (line in listOf("Name the people", "\nand the dates", "\nand the version")) field().performTextInput(line)
+        compose.waitUntil(WAIT_MS) { compose.onNodeWithText("Send").isDisplayed() }
+        field().assertIsDisplayed()
+        shot("card-reply-keyboard")
+    }
+
+    private fun keyboardIsUp(): Boolean {
+        val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+        return insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }
+
+    @Test
+    fun aSuggestionConstructHasNoActionForTakesWhatToDoAboutIt() {
+        show(copy(Outcome.Ok(listOf(SuggestionSample.newOne.copy(choices = SuggestionSample.done.choices.drop(1))))))
+        open("Send the updated pricing deck")
+        waitForText("Tell Construct what to do")
+        field().performTextInput("Send it from my address")
+        shot("card-instruct")
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+        waitForText("Waiting for the computer: Your message")
+    }
+
+    @Test
+    fun moreWordsThanTheComputerTakesAreNotSentAndTheCardSaysSo() {
+        show(copy(Outcome.Ok(listOf(SuggestionSample.done))))
+        waitForText("Done")
+        chip("Done").performClick()
+        open("Review the release notes")
+        waitForText("Tell Construct what to change")
+        field().performTextReplacement("a".repeat(TOO_MANY))
+        waitForText("Construct takes 4000 characters at most. This has 4001.")
+        compose.onNodeWithText("Send").assertIsNotEnabled()
     }
 
     @Test
@@ -423,6 +522,8 @@ class SuggestionsPageTest {
         const val MANY_NEW = 12
         const val REASON = "The copy on the phone could not be read."
         const val NOW = "2026-01-03T10:40:00Z"
+        const val TOO_MANY = 4001
+        const val LONG = 40
         const val WAIT_MS = 10_000L
         const val CAPTURE_TRIES = 8
         const val CAPTURE_PAUSE_MS = 2_000L

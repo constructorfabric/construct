@@ -2,11 +2,14 @@ package cf.construct.mobile.core.database
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import cf.construct.mobile.core.database.sql.ConstructDatabase
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationSummary
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.SuggestionAct
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.util.Properties
@@ -243,6 +246,33 @@ class MigrationTest {
         assertEquals("dashboard-seven", record.dashboardToken)
         assertEquals("A", record.computer)
         assertEquals(listOf("p2", "p1", "c1"), store.conversations().map { it.id })
+        driver.close()
+    }
+
+    @Test
+    fun theNinthVersionKeepsAPressThatWaitsAndReadsTheSuggestionsAgain() {
+        val file = versionSevenFile()
+        JdbcSqliteDriver("jdbc:sqlite:${file.path}").let { old ->
+            ConstructDatabase.Schema.migrate(old, 7, 9)
+            listOf(
+                "UPDATE sync SET suggestions_token = 'suggestions-nine', facts_token = 'facts-nine'",
+                "INSERT INTO suggestion VALUES (0, 's1', " +
+                    """'{"id":"s1","what":"Send the deck",""" +
+                    """"run":{"status":"FAILED","began":"2026-01-01T00:00:00Z"}}')""",
+                "INSERT INTO suggestion_act VALUES ('s1', 'RUN', 'do_it', 't1', NULL)",
+                "PRAGMA user_version = 9",
+            ).forEach { old.execute(null, it, 0) }
+            old.close()
+        }
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.path}", Properties(), ConstructDatabase.Schema)
+        val store = CopyStore(driver)
+
+        assertEquals(listOf(WaitingAct("s1", SuggestionAct(ActKind.RUN, "do_it"))), store.suggestionActs())
+        assertEquals(listOf("Send the deck"), store.suggestions().map { it.what })
+        val record = store.syncRecord()
+        assertNull(record.suggestionsToken)
+        assertEquals("facts-nine", record.factsToken)
+        assertEquals(0, record.computerFormat)
         driver.close()
     }
 }

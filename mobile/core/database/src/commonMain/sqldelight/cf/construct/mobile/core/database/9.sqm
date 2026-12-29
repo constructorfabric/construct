@@ -1,0 +1,7 @@
+-- The person's words on a suggestion wait like a press, and each press has an id, so that the computer does one it gets
+-- twice only once. The sync format of the computer says whether it takes them.
+ALTER TABLE suggestion_act ADD COLUMN words TEXT NOT NULL DEFAULT '';
+ALTER TABLE suggestion_act ADD COLUMN press_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE sync ADD COLUMN computer_format INTEGER NOT NULL DEFAULT 0;
+-- The suggestions held do not say whether a failed run can be gone on with: the next sync reads them again.
+UPDATE sync SET suggestions_token = NULL;

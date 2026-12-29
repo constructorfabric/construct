@@ -2,6 +2,7 @@ package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.database.CopyStore
+import cf.construct.mobile.core.database.FORMAT_WORDS
 import cf.construct.mobile.core.database.PendingChat
 import cf.construct.mobile.core.database.PendingTurn
 import kotlin.time.Duration.Companion.milliseconds
@@ -29,7 +30,7 @@ internal class SyncPush(
     fun run(format: Int): Boolean {
         if (format < FORMAT_PUSH) return false
         if (format >= FORMAT_DELETE) sendDeletes()
-        if (format >= FORMAT_ACT) sendActs()
+        if (format >= FORMAT_ACT) sendActs(format)
         for (id in stored { copy.chatsToSend() }) {
             if (stopped) break
             sendChat(id)
@@ -47,10 +48,11 @@ internal class SyncPush(
     }
 
     /** The presses on suggestions, the oldest first. One the computer cannot take now stops the rest. */
-    private fun sendActs() {
+    private fun sendActs(format: Int) {
         for (waiting in stored { copy.suggestionActs() }) {
-            if (waiting.refused != null) continue
-            when (val answer = channel.act(waiting.suggestionId, waiting.act)) {
+            // The person's words wait for a computer that takes them.
+            if (waiting.refused != null || (waiting.act.words.isNotEmpty() && format < FORMAT_WORDS)) continue
+            when (val answer = channel.act(waiting, format)) {
                 is ActAnswer.Done -> {
                     stored { copy.suggestionActDone(waiting.suggestionId, answer.now) }
                     took = true

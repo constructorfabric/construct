@@ -153,7 +153,7 @@ class FakeComputer(
                 delete(request)
             }
 
-            "sync-suggestion-settle", "sync-suggestion-run" -> {
+            "sync-suggestion-settle", "sync-suggestion-run", "sync-suggestion-instruct", "sync-suggestion-reply" -> {
                 act(command, request)
             }
 
@@ -374,7 +374,7 @@ class FakeComputer(
         if (item == null) return failure("no open suggestion")
         suggestions =
             when {
-                command == "sync-suggestion-run" -> {
+                command != "sync-suggestion-settle" -> {
                     list.map {
                         if (it === item) {
                             JsonObject(

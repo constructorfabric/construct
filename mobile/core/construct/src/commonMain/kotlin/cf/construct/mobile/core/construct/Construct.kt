@@ -110,6 +110,12 @@ interface SuggestionApi {
     val waitingActs: Flow<Outcome<List<WaitingAct>>>
 
     /**
+     * Whether the computer takes the person's words on a suggestion, as it said at the last sync: an older one does
+     * not. It never ends and never throws, and gives a value only when it changes.
+     */
+    val wordsTaken: Flow<Boolean>
+
+    /**
      * Writes down a press on a suggestion. It is a new object in the copy and goes to the computer at the next sync, at
      * once when the computer is connected, and waits there when it is not; nothing is sent twice. Failed when the copy
      * holds no such suggestion or cannot be written.

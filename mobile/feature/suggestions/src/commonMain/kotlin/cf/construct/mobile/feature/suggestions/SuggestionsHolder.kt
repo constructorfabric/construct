@@ -46,19 +46,15 @@ class SuggestionsHolder(
         scope: CoroutineScope,
     ) : this(construct, scope, { Clock.System.now() }, { TimeZone.currentSystemDefault() })
 
-    /** What the person chose: which list, and which card (none: the list). */
-    private data class Choice(
-        val group: SuggestionGroup = SuggestionGroup.NEW,
-        val open: String? = null,
-    )
-
     private val choice = MutableStateFlow(Choice())
     private val mutableState = MutableStateFlow(SuggestionsState())
     val state: StateFlow<SuggestionsState> = mutableState.asStateFlow()
 
-    /** The suggestions as the copy last gave them, so a choice can be shown without reading again. */
-    private var held: List<Suggestion>? = null
-    private var acts: List<WaitingAct> = emptyList()
+    /** What the copy last gave, so a choice can be shown when a read fails. */
+    private var held: Held? = null
+
+    /** What the person has written on a card and not sent, by the suggestion. In memory only. */
+    private val drafts = mutableMapOf<String, String>()
 
     /** Called after a press is written down, so a sync can send it at once. The app sets it; it may be left alone. */
     var onActed: () -> Unit = {}
@@ -81,25 +77,24 @@ class SuggestionsHolder(
                     construct.suggestions,
                     construct.waitingActs,
                     choice,
-                ) { read, waiting, chosen -> Triple(read, waiting, chosen) }.collect { (read, waiting, chosen) ->
-                    // A failed read of the waiting presses leaves the last ones: they are only a note on the cards.
-                    if (waiting is Outcome.Ok) acts = waiting.value
-                    when (read) {
-                        is Outcome.Ok -> {
-                            held = read.value
-                            show(read.value, chosen)
-                        }
-
-                        // What the copy gave last stays on screen and follows what the person chooses, with the
-                        // reason beside it. A first read that failed has nothing to show but its reason.
-                        is Outcome.Failed -> {
-                            val last = held
-                            if (last != null) {
-                                show(last, chosen, read.error)
-                            } else {
-                                mutableState.update { it.copy(loading = false, failure = read.error) }
-                            }
-                        }
+                    construct.wordsTaken,
+                ) { read, waiting, chosen, taken ->
+                    // What the copy gave last stays on screen and follows what the person chooses, with the reason
+                    // beside it. A failed read of the waiting presses leaves the last ones without a word: they are
+                    // only a note on the cards.
+                    val list = (read as? Outcome.Ok)?.value ?: held?.suggestions
+                    val waits = (waiting as? Outcome.Ok)?.value ?: held?.acts.orEmpty()
+                    Triple(list?.let { Held(it, waits, taken) }, chosen, (read as? Outcome.Failed)?.error)
+                }.collect { (given, chosen, failure) ->
+                    held = given
+                    // A card whose suggestion has left the copy is not kept open: the list shows again.
+                    if (given != null && chosen.open != null && given.suggestions.none { it.id == chosen.open }) {
+                        choice.update { if (it.open == chosen.open) it.copy(open = null) else it }
+                    }
+                    // A first read that failed has nothing to show but its reason.
+                    mutableState.update {
+                        given?.let { stateOf(it, chosen, drafts, now(), zone()) }?.copy(failure = failure)
+                            ?: it.copy(loading = false, failure = failure)
                     }
                 }
             }
@@ -114,6 +109,21 @@ class SuggestionsHolder(
     /** Runs the option with this id on the suggestion of the open card ("Do it"). */
     fun run(option: String) = press(SuggestionAct(ActKind.RUN, option))
 
+    /** The person changed the words of the open card's field. */
+    fun edit(text: String) {
+        val card = mutableState.value.card ?: return
+        drafts[card.id] = text
+        // At once, and not with the next read of the copy: the cursor of the field follows its text.
+        mutableState.update { it.copy(card = it.card?.copy(draft = text)) }
+    }
+
+    /** Sends the words of the open card's field: a reply to its run, or what to do about it. */
+    fun sendWords() {
+        val card = mutableState.value.card ?: return
+        val words = card.words ?: return
+        if (card.canSend) press(SuggestionAct(words.kind, words = card.draft.trim()))
+    }
+
     /**
      * Writes the press down in the copy, where it waits for the computer; the card shows it as waiting at once. A
      * card that already waits takes no second press. A failed write shows its reason and nothing waits.
@@ -122,7 +132,11 @@ class SuggestionsHolder(
         val card = mutableState.value.card ?: return
         if (card.waiting) return
         scope.launch {
-            when (val written = construct.actOnSuggestion(card.id, act)) {
+            // Before the write, which shows the card as waiting; words that were not written are back in the field.
+            val draft = if (act.words.isEmpty()) null else drafts.remove(card.id)
+            val written = construct.actOnSuggestion(card.id, act)
+            if (written is Outcome.Failed && draft != null) drafts.getOrPut(card.id) { draft }
+            when (written) {
                 is Outcome.Ok -> onActed()
                 is Outcome.Failed -> mutableState.update { it.copy(failure = written.error) }
             }
@@ -134,36 +148,45 @@ class SuggestionsHolder(
 
     /** Opens the card of a suggestion; one the copy does not hold is ignored. */
     fun open(id: String) {
-        if (held?.any { it.id == id } == true) choice.update { it.copy(open = id) }
+        if (held?.suggestions?.any { it.id == id } == true) choice.update { it.copy(open = id) }
     }
 
     /** Back from the card to the list. */
     fun closeCard() = choice.update { it.copy(open = null) }
+}
 
-    private fun dropOpen(id: String) = choice.update { if (it.open == id) it.copy(open = null) else it }
+/** What the person chose: which list, and which card (none: the list). */
+private data class Choice(
+    val group: SuggestionGroup = SuggestionGroup.NEW,
+    val open: String? = null,
+)
 
-    private fun show(
-        suggestions: List<Suggestion>,
-        chosen: Choice,
-        failure: String? = null,
-    ) {
-        val at = now()
-        val where = zone()
-        val actOf = acts.associateBy { it.suggestionId }
-        val opened = chosen.open?.let { id -> suggestions.firstOrNull { it.id == id } }
-        // A card whose suggestion has left the copy is not kept open: the list shows again.
-        if (chosen.open != null && opened == null) dropOpen(chosen.open)
-        mutableState.value =
-            SuggestionsState(
-                loading = false,
-                failure = failure,
-                read = true,
-                group = chosen.group,
-                rows = suggestions.inGroup(chosen.group).map { rowOf(it, at, where, actOf[it.id]) },
-                newCount = suggestions.count { it.group == SuggestionGroup.NEW },
-                inProgressCount = suggestions.count { it.group == SuggestionGroup.IN_PROGRESS },
-                doneCount = suggestions.count { it.group == SuggestionGroup.DONE },
-                card = opened?.let { cardOf(it, at, where, actOf[it.id]) },
-            )
-    }
+/** What the copy gave: the suggestions, the presses that wait, and whether the computer takes the person's words. */
+private class Held(
+    val suggestions: List<Suggestion>,
+    val acts: List<WaitingAct>,
+    val wordsTaken: Boolean,
+)
+
+/** The page for what the copy gave, what the person chose and wrote ([drafts]), and the time. */
+private fun stateOf(
+    held: Held,
+    chosen: Choice,
+    drafts: Map<String, String>,
+    at: Instant,
+    where: TimeZone,
+): SuggestionsState {
+    val suggestions = held.suggestions
+    val actOf = held.acts.associateBy { it.suggestionId }
+    val opened = chosen.open?.let { id -> suggestions.firstOrNull { it.id == id } }
+    return SuggestionsState(
+        loading = false,
+        read = true,
+        group = chosen.group,
+        rows = suggestions.inGroup(chosen.group).map { rowOf(it, at, where, actOf[it.id]) },
+        newCount = suggestions.count { it.group == SuggestionGroup.NEW },
+        inProgressCount = suggestions.count { it.group == SuggestionGroup.IN_PROGRESS },
+        doneCount = suggestions.count { it.group == SuggestionGroup.DONE },
+        card = opened?.let { cardOf(it, at, where, actOf[it.id], Typed(held.wordsTaken, drafts[it.id])) },
+    )
 }

@@ -87,7 +87,7 @@ CREATE TABLE tracker (
 -- the fingerprint of the certificate of the computer the copy came from, `reset_marker` the marker of its last
 -- erasure that the copy has seen, each token the one the computer gave for that part when the part was last copied,
 -- and `zone` the time zone of the computer's days. `first_copy_done` is 1 once a whole first copy from `computer`
--- has been made.
+-- has been made. `computer_format` is the version of the sync format the computer said it has at the last sync.
 CREATE TABLE sync (
     id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
     synced_at TEXT,
@@ -99,7 +99,8 @@ CREATE TABLE sync (
     dashboard_token TEXT,
     zone TEXT,
     first_copy_done INTEGER NOT NULL DEFAULT 0,
-    suggestions_token TEXT
+    suggestions_token TEXT,
+    computer_format INTEGER NOT NULL DEFAULT 0
 );
 
 -- The computer's suggestions in the order it lists them (the newest first). `suggestion_json` is the suggestion as the
@@ -111,13 +112,16 @@ CREATE TABLE suggestion (
 );
 
 -- What the person pressed on a suggestion and the computer has not taken yet; `refused` is the computer's reason when it
--- will not do it.
+-- will not do it. `words` is what the person wrote for an instruction or a reply, and `press_id` the id of the press,
+-- which the computer keeps so that it does one it gets twice only once.
 CREATE TABLE suggestion_act (
     suggestion_id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
     option_id TEXT NOT NULL,
     made_at TEXT NOT NULL,
-    refused TEXT
+    refused TEXT,
+    words TEXT NOT NULL DEFAULT '',
+    press_id TEXT NOT NULL DEFAULT ''
 );
 
 listConversations:
@@ -314,7 +318,7 @@ DELETE FROM sync;
 
 readSync:
 SELECT computer, reset_marker, facts_token, chats_token, dashboard_token, zone, first_copy_done, synced_at,
-    suggestions_token
+    suggestions_token, computer_format
 FROM sync WHERE id = 1;
 
 saveComputer:
@@ -335,6 +339,9 @@ UPDATE sync SET dashboard_token = ?, zone = ? WHERE id = 1;
 saveSuggestionsToken:
 UPDATE sync SET suggestions_token = ? WHERE id = 1;
 
+saveComputerFormat:
+UPDATE sync SET computer_format = ? WHERE id = 1;
+
 listSuggestions:
 SELECT suggestion_json FROM suggestion ORDER BY position;
 
@@ -345,10 +352,11 @@ deleteAllSuggestions:
 DELETE FROM suggestion;
 
 listSuggestionActs:
-SELECT suggestion_id, kind, option_id, made_at, refused FROM suggestion_act ORDER BY made_at, suggestion_id;
+SELECT suggestion_id, kind, option_id, refused, words, press_id FROM suggestion_act ORDER BY made_at, suggestion_id;
 
 saveSuggestionAct:
-INSERT OR REPLACE INTO suggestion_act(suggestion_id, kind, option_id, made_at, refused) VALUES (?, ?, ?, ?, NULL);
+INSERT OR REPLACE INTO suggestion_act(suggestion_id, kind, option_id, made_at, words, press_id)
+VALUES (?, ?, ?, ?, ?, ?);
 
 refuseSuggestionAct:
 UPDATE suggestion_act SET refused = ? WHERE suggestion_id = ?;

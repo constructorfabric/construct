@@ -135,6 +135,8 @@ private fun ChatPage(
                         onRun = suggestions.holder::run,
                         onClose = suggestions.holder::close,
                         onDismiss = suggestions.holder::dismiss,
+                        onWords = suggestions.holder::edit,
+                        onSend = suggestions.holder::sendWords,
                     ),
             )
         }

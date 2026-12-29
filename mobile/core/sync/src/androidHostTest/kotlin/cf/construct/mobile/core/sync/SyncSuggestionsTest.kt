@@ -88,7 +88,8 @@ class SyncSuggestionsTest {
             put("option", "do_it")
             put("message", "Reading the thread")
             put("skills", JsonArray(listOf(JsonPrimitive("mail"))))
-            put("began", "2026-12-08T09:00:00Z")
+            put("began", true)
+            put("reply_failed", "The agent lost the session")
         }
 
     @Test
@@ -137,6 +138,8 @@ class SyncSuggestionsTest {
             assertEquals(listOf("do_it"), card.choices.map { it.id })
             assertEquals("Writes the answer", card.choices.single().does)
             assertTrue(card.links.isEmpty())
+            assertEquals(true, card.run?.sessionBegan)
+            assertEquals("The agent lost the session", card.run?.replyFailed)
             assertEquals("Atlas", card.facts.single().name)
             val run = checkNotNull(card.run)
             assertEquals(RunStatus.RUNNING, run.status)

@@ -1,9 +1,10 @@
 package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
+import cf.construct.mobile.core.database.FORMAT_WORDS
 import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.Suggestion
-import cf.construct.mobile.core.model.SuggestionAct
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -35,27 +36,38 @@ internal sealed interface ActAnswer {
 
 // The suggestion is not open or a run goes on it already: what the person wanted is so, or cannot be had any more.
 private val AS_WANTED = setOf("no open suggestion", "busy")
-private val REFUSED_ACT = setOf("invalid sync request", "suggestions unavailable", "finished", "no run", "no folder")
+private const val INVALID = "invalid sync request"
+private val REFUSED_ACT = setOf(INVALID, "suggestions unavailable", "finished", "no run", "no folder")
 
-/** The line that asks the computer for a press on the suggestion [id]. */
+// The person's words are not in what the computer did, so they are not dropped for either of these.
+private val REFUSED_WORDS = REFUSED_ACT + AS_WANTED + setOf("has option", "no run to reply to", "reply elsewhere")
+
+/** The line that asks the computer of this [format] for the press that waits. */
 internal fun actRequest(
-    id: String,
-    act: SuggestionAct,
+    waiting: WaitingAct,
+    format: Int,
 ): JsonObject =
     buildJsonObject {
+        val act = waiting.act
+        val command =
+            when (act.kind) {
+                ActKind.RUN -> "run"
+                ActKind.INSTRUCT -> "instruct"
+                ActKind.REPLY -> "reply"
+                ActKind.CLOSE, ActKind.DISMISS -> "settle"
+            }
+        put("cmd", "sync-suggestion-$command")
+        put("id", waiting.suggestionId)
         when (act.kind) {
-            ActKind.RUN -> {
-                put("cmd", "sync-suggestion-run")
-                put("id", id)
-                put("option", act.option)
-            }
-
-            ActKind.CLOSE, ActKind.DISMISS -> {
-                put("cmd", "sync-suggestion-settle")
-                put("id", id)
-                put("state", if (act.kind == ActKind.CLOSE) "closed" else "dismissed")
-            }
+            ActKind.RUN -> put("option", act.option)
+            ActKind.INSTRUCT -> put("instruction", act.words)
+            ActKind.REPLY -> put("reply", act.words)
+            ActKind.CLOSE -> put("state", "closed")
+            ActKind.DISMISS -> put("state", "dismissed")
         }
+        // Closing twice is as closing once; an older computer takes no key it does not know.
+        val runs = act.kind != ActKind.CLOSE && act.kind != ActKind.DISMISS
+        if (runs && format >= FORMAT_WORDS && waiting.press.isNotEmpty()) put("press", waiting.press)
     }
 
 /** What the computer did, from the [item] of its answer; one the phone cannot read comes with the list. */
@@ -64,18 +76,33 @@ private fun done(item: JsonElement?): ActAnswer {
     return (item as? JsonObject)?.let(::suggestion)?.let { ActAnswer.Done(it) } ?: ActAnswer.Taken
 }
 
-/** Asks the computer to do [act] on the suggestion [id]. A reason the phone does not know is not shown: it waits. */
+/**
+ * Asks the computer of this [format] to do the press that waits. A reason the phone does not know is not shown: it
+ * waits. A line longer than the computer reads is not sent: it would cut this sync and every one after it.
+ */
 internal fun ComputerChannel.act(
-    id: String,
-    act: SuggestionAct,
+    waiting: WaitingAct,
+    format: Int,
 ): ActAnswer {
-    val reply = ask(actRequest(id, act))
-    if (reply["ok"] == JsonPrimitive(true)) return done(reply["suggestion"])
-    val error = (reply["error"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val request = actRequest(waiting, format)
+    val reply = if (request.toString().encodeToByteArray().size > MAX_PUSH_BYTES) null else ask(request)
     return when {
-        error == ERASING -> throw Cut()
-        error in AS_WANTED -> ActAnswer.Taken
-        error in REFUSED_ACT -> ActAnswer.Refused(error.orEmpty())
+        reply == null -> ActAnswer.Refused(INVALID)
+        reply["ok"] == JsonPrimitive(true) -> done(reply["suggestion"])
+        else -> notDone(reply["error"], withWords = waiting.act.words.isNotEmpty())
+    }
+}
+
+/** What the [error] of the computer's answer means for the press. */
+private fun notDone(
+    error: JsonElement?,
+    withWords: Boolean,
+): ActAnswer {
+    val reason = (error as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return when (reason) {
+        ERASING -> throw Cut()
+        in (if (withWords) REFUSED_WORDS else REFUSED_ACT) -> ActAnswer.Refused(reason.orEmpty())
+        in AS_WANTED -> ActAnswer.Taken
         else -> ActAnswer.Unavailable
     }
 }
