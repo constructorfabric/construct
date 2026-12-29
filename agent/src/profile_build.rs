@@ -33,7 +33,10 @@ pub const INSTRUCTION: &str = "You build the profile of a person from notes on t
 from the patterns found in it. A pattern held in more than one session or is written as a rule \
 in a rules file; the notes are what was seen. Write the profile as statements, one sentence \
 each, in the first person (\"I ...\"): who the person is, the projects they work on, the \
-repositories, the people and tools. Do not write the patterns as statements: each pattern is \
+repositories, the people and tools. A folder or a repository is never a project: a project is a \
+piece of work with a goal, named by that work, and a repository or a folder is only where work is \
+done. A product or a project that was renamed is one thing: write it under its current name, and \
+say its old name in the same statement. Do not write the patterns as statements: each pattern is \
 written apart, as it is. Write only what the notes and patterns show, and nothing that is seen \
 once. Some patterns carry a proposed kind the profile has no place for. Group the proposed kinds \
 into as few kinds as the profile needs: one kind for what is alike, and none for what the \
