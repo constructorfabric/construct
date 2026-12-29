@@ -533,7 +533,6 @@ class CopyStore(
         queries.transaction {
             if (syncRecord().computer != update.computer) throw CopyChanged()
             queries.startSync()
-            update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
             // An older computer changes what a type holds by the older commands: its token says nothing of it any more.
             if (update.format < FORMAT_TYPES) queries.deleteTypeTokens()
@@ -557,6 +556,17 @@ class CopyStore(
                 queries.saveMemoryVersion(if (profile.facts.isEmpty()) null else (held.version ?: 0L) + 1L)
             }
             queries.saveFactsToken(update.token)
+        }
+
+    /** The dashboard of the computer and its Time tracker are now these. */
+    fun replaceDashboard(update: DashboardUpdate) =
+        queries.transaction {
+            update.document?.let { saveDocument(DocumentState(it, null)) } ?: queries.deleteDocument()
+            queries.deleteAllNumbers()
+            update.numbers.forEach { (input, numbers) -> saveNumbers(input, numbers) }
+            queries.deleteAllTracker()
+            update.tracker.forEach(::saveTracker)
+            queries.saveDashboardToken(update.token, update.zone)
         }
 
     /** The chats of the computer are now these. What the phone has of its own in them stays, see [ChatsUpdate]. */
@@ -654,15 +664,6 @@ class CopyStore(
             )
         }
         queries.setSent((chat.from + chat.lines.size).toLong(), chat.id)
-    }
-
-    private fun applyDashboard(update: DashboardUpdate) {
-        update.document?.let { saveDocument(DocumentState(it, null)) } ?: queries.deleteDocument()
-        queries.deleteAllNumbers()
-        update.numbers.forEach { (input, numbers) -> saveNumbers(input, numbers) }
-        queries.deleteAllTracker()
-        update.tracker.forEach(::saveTracker)
-        queries.saveDashboardToken(update.token, update.zone)
     }
 
     private fun applyType(update: TypeUpdate) {

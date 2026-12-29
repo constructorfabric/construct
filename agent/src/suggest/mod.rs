@@ -2441,8 +2441,6 @@ struct Ended {
     reply: bool,
 }
 
-/// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
-/// must not stay `Running`, which would block every later run on it.
 /// A press of a phone while it is being started; it ends with this.
 struct Starting<'a> {
     suggester: &'a Suggester,
@@ -2465,6 +2463,8 @@ impl Drop for Starting<'_> {
     }
 }
 
+/// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
+/// must not stay `Running`, which would block every later run on it.
 struct RunGuard<'a> {
     suggester: &'a Suggester,
     id: String,

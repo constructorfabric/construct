@@ -57,7 +57,6 @@ internal class Pages(
  * phone, one of format 2 takes the phone's chats and turns, and one of format 3 takes its deletes too.
  */
 internal class Check(
-    val dashboard: String?,
     val suggestions: String?,
     val reset: String?,
     val format: Int,
@@ -100,7 +99,6 @@ internal fun ComputerChannel.check(): Check {
             tokens.text(part)?.let { type to it }
         }
     return Check(
-        dashboard = tokens.text("dashboard"),
         suggestions = tokens.text("suggestions"),
         reset = reply.text("reset"),
         format = reply.number("format") ?: 1,
@@ -111,21 +109,6 @@ internal fun ComputerChannel.check(): Check {
 
 private fun JsonObject.texts(): Map<String, String> = keys.mapNotNull { key -> text(key)?.let { key to it } }.toMap()
 
-internal fun ComputerChannel.page(
-    command: String,
-    after: Int,
-    token: String?,
-    id: String?,
-): Page =
-    page(
-        buildJsonObject {
-            put("cmd", command)
-            if (after > 0) put("after", after)
-            if (token != null) put("token", token)
-            if (id != null) put("id", id)
-        },
-    )
-
 internal fun ComputerChannel.page(request: JsonObject): Page {
     val reply = ask(request)
     reply.failure()
@@ -135,24 +118,11 @@ internal fun ComputerChannel.page(request: JsonObject): Page {
 }
 
 /**
- * Reads every page of a part, from position [from]. The token of the first page is held to on every later one,
- * so a part that changed meanwhile is [PartChanged] and not a mix of two states. A position that does not move
- * forward would loop for ever, and is a [Cut]. After each page, [onItems] is given how many of the items so far
- * are [counted] (all of them, unless a step counts only some kinds).
+ * Reads every page of a part: what [read] gives for a position and the token held to, from position [from]. The token
+ * of the first page is held to on every later one, so a part that changed meanwhile is [PartChanged] and not a mix of
+ * two states. A position that does not move forward would loop for ever, and is a [Cut]. After each page, [onItems] is
+ * given how many of the items so far are [counted] (all of them, unless a step counts only some kinds).
  */
-internal fun ComputerChannel.pages(
-    command: String,
-    id: String? = null,
-    from: Int = 0,
-    token: String? = null,
-    counted: (JsonObject) -> Boolean = { true },
-    onItems: (Int) -> Unit = {},
-): Pages =
-    allPages(from, token, counted, onItems) { after, pinned ->
-        page(command, after, pinned, id)
-    }
-
-/** Reads every page that [read] gives for a position and the token held to; see [pages]. */
 internal fun allPages(
     from: Int = 0,
     token: String? = null,
@@ -183,19 +153,14 @@ private fun Page.tokenHeldTo(pinned: String?): String {
     return token ?: throw Cut()
 }
 
-/** The dashboard's document and zone: one answer of its own, which is not counted in a page of items. */
-internal class DocumentAnswer(
-    val token: String,
-    val document: JsonObject?,
-    val zone: String,
-)
-
-internal fun ComputerChannel.document(): DocumentAnswer {
-    val reply = ask(buildJsonObject { put("cmd", "sync-document") })
-    reply.failure()
-    return DocumentAnswer(
-        token = reply.text("token") ?: throw Cut(),
-        document = reply["document"] as? JsonObject,
-        zone = reply.text("zone") ?: throw Cut(),
-    )
-}
+/** Every page of what an older [command] lists. */
+internal fun ComputerChannel.pages(command: String): Pages =
+    allPages { after, pinned ->
+        page(
+            buildJsonObject {
+                put("cmd", command)
+                if (after > 0) put("after", after)
+                if (pinned != null) put("token", pinned)
+            },
+        )
+    }

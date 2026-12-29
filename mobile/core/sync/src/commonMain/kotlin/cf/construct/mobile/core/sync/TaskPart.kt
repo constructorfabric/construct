@@ -5,7 +5,7 @@ import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.serialization.json.JsonObject
 
-/** A share of the whole tasks of a period whose `tracker` item folded some of them. */
+/** A share of the whole tasks of a period that folds some of them. */
 internal data class TaskPart(
     val span: TrackerSpan,
     val start: String,
@@ -16,7 +16,6 @@ internal data class TaskPart(
 
 internal fun trackerTaskPart(item: JsonObject): TaskPart? =
     readOrNull {
-        item.text("kind").takeIf { it == "tracker-tasks" }.required()
         TaskPart(
             span = enumOf<TrackerSpan>(item.text("period")).required(),
             start = item.text("start").required(),

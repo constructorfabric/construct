@@ -16,7 +16,8 @@
 //! A type whose objects belong to objects of another type (the lines of a chat) is asked with `"of": "<id>"`, the id of
 //! the one they belong to. It is not in the check: a phone reads it when it reads what it belongs to, and holds it to the
 //! token of that. Types that are read together (a thing of the Memory and the links between them) have one token, and the
-//! check has it for one of them only.
+//! check has it for one of them only. Objects that take long to make (the numbers of the dashboard) are made page by page,
+//! so a page may have none and still say where the next one starts.
 //!
 //! **Write.** `{"cmd": "sync-put", "type", "id", "body"}` gives the computer one object. The answer is `{"ok": true,
 //! "format", "type", "id", "object"}`: the object that is so because of it, which may be of another type (an action on a
@@ -31,7 +32,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::sync::{FORMAT, ITEM_MAX, Reason, begin_write, failure, page_of};
+use super::sync::{FORMAT, ITEM_MAX, Reason, answer, begin_write, failure, page_of};
 
 /// The most characters of the id of an object.
 pub const ID_MAX: usize = 200;
@@ -51,6 +52,14 @@ pub struct Object {
 pub struct Listed {
     pub token: String,
     pub objects: Vec<Object>,
+}
+
+/// A page of the objects of a type, with the token that stands for all of them, and where the next page starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectPage {
+    pub token: String,
+    pub objects: Vec<Object>,
+    pub next: Option<usize>,
 }
 
 /// What is so because the computer took an object: the object of `type_id` with this `id`, or `None` when there is none.
@@ -79,6 +88,15 @@ pub trait Collection: Send + Sync {
     ///
     /// The inner error is a fixed reason why they cannot be read now.
     fn list(&self) -> Option<Result<Listed, Reason>>;
+
+    /// The objects from the position `after`, for a type whose objects take long to make and are made as they are asked; its
+    /// [`Self::list`] is `None`. The page ends before the line is full, and in the time a phone waits for one. Nothing has to
+    /// be made when `token` is another than the token now: only the token is told then.
+    ///
+    /// The inner error is a fixed reason why they cannot be read now.
+    fn page(&self, _after: usize, _token: Option<&str>) -> Option<Result<ObjectPage, Reason>> {
+        None
+    }
 
     /// Every object that belongs to `owner`, for a type that is read this way; its [`Self::list`] is `None`.
     ///
@@ -125,6 +143,26 @@ impl Types {
             .collect()
     }
 
+    fn page(&self, asked: &Asked<'_>) -> Result<Value, Reason> {
+        let collection = self.get(asked.type_id)?;
+        let items = |objects: Vec<Object>| -> Vec<Value> {
+            let wrap = |object| wrapped(asked.type_id, object);
+            objects.into_iter().map(wrap).collect()
+        };
+        let listed = match asked.owner {
+            Some(owner) => collection.list_of(owner),
+            None => match collection.page(asked.after, asked.token) {
+                Some(page) => {
+                    let page = page?;
+                    return Ok(answer(&page.token, &items(page.objects), page.next));
+                }
+                None => collection.list(),
+            },
+        };
+        let listed = listed.unwrap_or(Err("not listed"))?;
+        Ok(page_of(&listed.token, &items(listed.objects), asked.after))
+    }
+
     /// Answers `sync-objects`.
     pub(super) fn read(&self, erasing: bool, request: &Value) -> Value {
         let Some(asked) = read_request(request) else {
@@ -133,24 +171,7 @@ impl Types {
         if erasing {
             return failure("erasing");
         }
-        let listed = self.get(asked.type_id).and_then(|collection| {
-            match asked.owner {
-                Some(owner) => collection.list_of(owner),
-                None => collection.list(),
-            }
-            .unwrap_or(Err("not listed"))
-        });
-        match listed {
-            Ok(listed) => {
-                let items: Vec<Value> = listed
-                    .objects
-                    .into_iter()
-                    .map(|object| wrapped(asked.type_id, object))
-                    .collect();
-                page_of(&listed.token, &items, asked.after)
-            }
-            Err(reason) => failure(reason),
-        }
+        self.page(&asked).unwrap_or_else(failure)
     }
 
     /// Answers `sync-put`.
@@ -183,7 +204,7 @@ impl Types {
 }
 
 /// The object as it goes in a line.
-fn wrapped(type_id: &str, object: Object) -> Value {
+pub(super) fn wrapped(type_id: &str, object: Object) -> Value {
     let Object { id, body } = object;
     let item = json!({ "type": type_id, "id": id, "body": body });
     if item.to_string().len() <= OBJECT_MAX {
@@ -192,11 +213,12 @@ fn wrapped(type_id: &str, object: Object) -> Value {
     json!({ "type": type_id, "id": id, "body": { "cut": true } })
 }
 
-/// What a `sync-objects` asks for; the engine compares the token.
+/// What a `sync-objects` asks for; the engine compares the token with the one of the page.
 struct Asked<'a> {
     type_id: &'a str,
     owner: Option<&'a str>,
     after: usize,
+    token: Option<&'a str>,
 }
 
 fn read_request(request: &Value) -> Option<Asked<'_>> {
@@ -209,16 +231,15 @@ fn read_request(request: &Value) -> Option<Asked<'_>> {
         None | Some(Value::Null) => 0,
         Some(after) => usize::try_from(after.as_u64()?).ok()?,
     };
-    if !matches!(
-        object.get("token"),
-        None | Some(Value::Null | Value::String(_))
-    ) {
-        return None;
-    }
+    let token = match object.get("token") {
+        None | Some(Value::Null) => None,
+        Some(token) => Some(token.as_str()?),
+    };
     Some(Asked {
         type_id: object.get("type")?.as_str()?,
         owner,
         after,
+        token,
     })
 }
 

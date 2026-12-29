@@ -8,15 +8,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** The parts a computer had before it had types: the name of the token of each, by the type that has it now. */
-internal val OLDER_PARTS = mapOf(THING_TYPE to "facts", CHAT_TYPE to "chats")
+internal val OLDER_PARTS = mapOf(THING_TYPE to "facts", CHAT_TYPE to "chats", NUMBERS_TYPE to "dashboard")
 
 /**
- * The computer, spoken to as one that has the chats and the Memory as types. What it does not name as a type is asked
- * with its older commands, so the rules of each part are written once, for the types.
+ * The computer, spoken to as one that has each of these parts as types. What it does not name as a type is asked with
+ * its older commands, so the rules of each part are written once, for the types.
  */
 internal fun ComputerChannel.withTypes(check: Check): ComputerChannel {
     val chats = if (CHAT_TYPE in check.typed) this else OlderChats(this)
-    return if (THING_TYPE in check.typed) chats else OlderMemory(chats)
+    val memory = if (THING_TYPE in check.typed) chats else OlderMemory(chats)
+    return if (NUMBERS_TYPE in check.typed) memory else OlderDashboard(memory)
 }
 
 /** The older request that lists what this one does; [renamed] is a key that has another name there. */

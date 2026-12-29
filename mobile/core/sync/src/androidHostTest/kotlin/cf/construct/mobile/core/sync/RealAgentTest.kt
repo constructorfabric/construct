@@ -23,9 +23,10 @@ import kotlin.test.Test
 
 internal val CHAT_TYPES = setOf(CHAT_TYPE, LINE_TYPE, TURNS_TYPE, DELETE_TYPE)
 internal val MEMORY_TYPES = setOf(THING_TYPE, LINK_TYPE, LEARNED_TYPE)
+internal val DASHBOARD_TYPES = setOf(NUMBERS_TYPE, PAGE_TYPE, PERIOD_TYPE, SESSIONS_TYPE, TASKS_TYPE)
 
 /** What is asked of these is told by the type, and anything else by its command. */
-private val TOLD_BY_TYPE = CHAT_TYPES + MEMORY_TYPES
+private val TOLD_BY_TYPE = CHAT_TYPES + MEMORY_TYPES + DASHBOARD_TYPES
 
 /**
  * What the tests against the agent's own test program share: the program, a phone that pairs with it, and the copy the

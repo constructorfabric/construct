@@ -176,10 +176,11 @@ class SyncTypesTest {
     fun aTypeThatCannotBeReadNowStaysAsItIsAndTheOthersGoOn() =
         runTest {
             computer.objects[NOTE_TYPE] = listOf(note("a", "one"))
-            synced()
+            val engine = SyncEngine(computer, copy, types = listOf(notes, Dashboard(copy)), sources = emptyList())
+            assertEquals(SyncResult.Done, engine.sync())
             computer.objects.clear()
             computer.zone = "Asia/Tokyo"
-            synced()
+            assertEquals(SyncResult.Done, engine.sync())
             assertEquals(mapOf("a" to "one"), notes.held)
             assertEquals("Asia/Tokyo", copy.syncRecord().zone)
         }
@@ -226,7 +227,7 @@ class SyncTypesTest {
                 """{"ok":true,"type":"$NOTE_TYPE","object":{"text":"one"}}""" to PutAnswer.Unread,
                 """{"ok":true,"id":"a","object":null}""" to PutAnswer.Unread,
             )
-        val check = Check(null, null, null, FORMAT_TYPES)
+        val check = Check(null, null, FORMAT_TYPES)
         for ((reply, meaning) in replies) {
             val channel =
                 object : ComputerChannel {
