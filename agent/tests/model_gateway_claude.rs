@@ -417,7 +417,8 @@ async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from
         (Flow::Suggestions, "sonnet"),
         (Flow::Labeller, "haiku"),
         (Flow::Recommendations, "opus"),
-        (Flow::SessionNotes, "opus"),
+        (Flow::SessionNotes, "sonnet"),
+        (Flow::Profile, "opus"),
         (Flow::MemoryMatch, "opus"),
     ] {
         let rig = Rig::new(&result("a fact"), SECOND).with_flow(flow);
@@ -1039,7 +1040,7 @@ async fn every_flow_adds_its_cost_and_the_calls_a_person_waits_on_go_on_over_the
 #[tokio::test]
 async fn the_calls_of_the_setup_are_counted_apart() {
     let rig = Rig::new(&costing("notes", 0.6), SECOND);
-    for flow in [Flow::SessionNotes, Flow::Planner, Flow::SessionNotes] {
+    for flow in [Flow::SessionNotes, Flow::Planner, Flow::Profile] {
         let response = rig
             .gateway_for(flow)
             .proxy_request(SecurityContext::anonymous(), request(&plain()))

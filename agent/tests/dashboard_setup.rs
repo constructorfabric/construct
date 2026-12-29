@@ -368,6 +368,65 @@ fn run_on_claude_code(model_kept: bool) {
     assert_eq!(after(&args, "--setting-sources"), "");
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
     assert!(args.iter().any(|a| a == "--session-id"), "{args:?}");
+    // The same model for everyone, whatever the default of their account is.
+    assert_eq!(after(&args, "--model"), "opus");
+}
+
+#[test]
+fn an_account_that_cannot_use_the_model_builds_the_dashboard_on_its_default() {
+    // What Claude Code says then: a text of its own, and a result that is an error.
+    let text = "There's an issue with the selected model (opus). It may not exist or you may not \
+                have access to it.";
+    let refused = echo(&[
+        json!({"type":"assistant","message":{"model":"<synthetic>","role":"assistant",
+            "content":[{"type":"text","text":text}]}})
+        .to_string(),
+        json!({"type":"result","subtype":"success","is_error":true,"api_error_status":404,
+            "api_error_type":"not_found_error","result":text,"total_cost_usd":0,
+            "usage":{"input_tokens":0,"output_tokens":0}})
+        .to_string(),
+    ]);
+    let mut files = run_files(&dashboard(&["lab"], &json!({})));
+    files.push(("bad.json", "{".to_owned()));
+    // The default model writes a file wrong, and is told so.
+    let mut wrong = ALL_FILES;
+    wrong[0].0 = "bad.json";
+    let claude = FakeClaude {
+        files,
+        ..FakeClaude::running(vec![refused, writes(&wrong), writes(&ALL_FILES)])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+
+    assert_eq!(stand.claude_runs().len(), 3);
+    let [asked, default, fixed] = [1, 2, 3].map(|run| stand.claude_args(run));
+    assert_eq!(after(&asked, "--model"), "opus");
+    for args in [&default, &fixed] {
+        assert!(!args.iter().any(|a| a == "--model"), "{args:?}");
+    }
+    // The setup is told again, to a session of its own, which the fix goes on with.
+    assert_eq!(stand.bin("message2.txt"), stand.bin("message1.txt"));
+    let id = after(&default, "--session-id");
+    assert_ne!(id, after(&asked, "--session-id"));
+    assert_eq!(after(&fixed, "--resume"), id);
+}
+
+#[test]
+fn a_run_the_default_model_fails_too_says_so_and_does_not_start_again() {
+    let refused = echo(
+        &[json!({"type":"result","subtype":"success","is_error":true,
+        "api_error_type":"not_found_error","result":"no such model"})
+        .to_string()],
+    );
+    let stand = Stand::on_claude(&FakeClaude::running(vec![refused]), Vec::new());
+    stand.ask("dashboard-setup-start");
+    let failed = stand.wait_for_state("failed");
+    assert!(
+        failed["error"].as_str().unwrap().contains("Claude Code"),
+        "{failed}"
+    );
+    assert_eq!(stand.claude_runs().len(), 2);
 }
 
 #[test]
@@ -2438,7 +2497,8 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
     );
     assert_eq!(used["pays"], "plan", "{done}");
     assert_eq!(used["plan"], "Team", "{done}");
-    // It is kept with the state of the run.
+    // It is kept with the state of the run, whose file is written after the status says it.
+    wait_for("the state to be kept", || saved(&stand)["step"] == "done");
     assert_eq!(stand.rig.open_job(None).status()["used"], *used);
 }
 

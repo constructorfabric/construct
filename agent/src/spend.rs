@@ -264,7 +264,7 @@ impl Spend {
         state.planner = state.planner.plus(used);
     }
 
-    /// Adds the usage of a call that reads the sessions for the dashboard setup, as
+    /// Adds the usage of a call that reads the sessions or writes the profile for the setup, as
     /// [`Self::add_planner`] does for the planner.
     pub fn add_setup(&self, used: Used) {
         let mut state = lock(&self.0.state);
@@ -281,7 +281,9 @@ impl Spend {
     pub(crate) fn add_used(&self, flow: crate::model::Flow, used: Used) {
         match flow {
             crate::model::Flow::Planner => self.add_planner(used),
-            crate::model::Flow::SessionNotes => self.add_setup(used),
+            crate::model::Flow::SessionNotes | crate::model::Flow::Profile => {
+                self.add_setup(used);
+            }
             _ => {}
         }
     }

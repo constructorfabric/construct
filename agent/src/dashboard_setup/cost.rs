@@ -8,8 +8,10 @@
 //! the calls that read the sessions. How much text it read was not kept. The reading alone was
 //! measured once more, on ten sessions with 0.4 MB of text: 12 calls of 14 seconds on average, for 3
 //! dollars. The same ten were then set up whole, once with each model reading: 14 minutes and 12.66
-//! dollars with Opus, 12 minutes and 8.82 dollars with Sonnet, most of it after the reading. The
-//! log line of a run that ends has its sizes, so that these numbers can be drawn closer.
+//! dollars with Opus, 12 minutes and 8.82 dollars with Sonnet, most of it after the reading. Fable,
+//! the default of the account, built the dashboard then; Opus builds it now (see `claude_setup`):
+//! 7 minutes and 4.07 dollars with Sonnet reading, part of it from the cache. The log line of a run
+//! that ends has its sizes, so that these numbers can be drawn closer.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
