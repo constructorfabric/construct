@@ -2,6 +2,9 @@ import ConstructShared
 import SwiftUI
 
 struct SettingsActions {
+    /// What a field of the model holds now. A field reads it here and not from the state the page drew last, which
+    /// comes a moment later: with that one a letter typed in between is lost.
+    let text: (SettingsField) -> String
     let edit: (SettingsField, String) -> Void
     let save: () -> Void
     let test: () -> Void

@@ -27,14 +27,14 @@ struct SettingsModelPage: View {
         let current = state.value
         return VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
             field("Address", .address, missing: current.addressMissing) {
-                TextField("https://", text: binding(.address, \.address))
+                TextField("https://", text: text(.address))
                     .keyboardType(.URL)
             }
             field("Model name", .modelName, missing: current.modelMissing) {
-                TextField("Model name", text: binding(.modelName, \.model))
+                TextField("Model name", text: text(.modelName))
             }
             field("API key", .key) {
-                SecureField(current.keyIsSet ? "••••••••" : "API key", text: binding(.key, \.keyEntry))
+                SecureField(current.keyIsSet ? "••••••••" : "API key", text: text(.key))
             }
             if current.keyIsSet {
                 Text("A key is saved. Leave this empty to keep it.")
@@ -92,8 +92,8 @@ struct SettingsModelPage: View {
         }
     }
 
-    private func binding(_ field: SettingsField, _ keyPath: KeyPath<SettingsState, String>) -> Binding<String> {
-        Binding(get: { state.value[keyPath: keyPath] }, set: { actions.edit(field, $0) })
+    private func text(_ field: SettingsField) -> Binding<String> {
+        Binding(get: { actions.text(field) }, set: { actions.edit(field, $0) })
     }
 
     /// Test and Save side by side, and under them, when a key is saved, Remove key as a red link.

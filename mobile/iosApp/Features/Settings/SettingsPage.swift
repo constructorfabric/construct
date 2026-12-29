@@ -26,7 +26,7 @@ struct SettingsPage<Computer: View>: View {
 }
 
 @MainActor
-private final class SettingsModel: ObservableObject {
+final class SettingsModel: ObservableObject {
     let state: FlowState<SettingsState>
     private let holder: SettingsHolder
     private let scope = UiScope()
@@ -44,6 +44,14 @@ private final class SettingsModel: ObservableObject {
 
     var actions: SettingsActions {
         SettingsActions(
+            text: { [holder] field in
+                let now = holder.state.value
+                return switch field {
+                case .address: now.address
+                case .modelName: now.model
+                case .key: now.keyEntry
+                }
+            },
             edit: { [holder] field, value in holder.change(field: field, value: value) },
             save: { [holder] in holder.save() },
             test: { [holder] in holder.test() },
