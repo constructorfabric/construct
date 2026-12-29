@@ -60,7 +60,24 @@ class SyncActsAsObjectsTest : SyncActsCases(FORMAT_TYPES) {
 }
 
 /** The presses with a computer that takes each by its own command. */
-class SyncActsTest : SyncActsCases(FORMAT_WORDS)
+class SyncActsTest : SyncActsCases(FORMAT_WORDS) {
+    @Test
+    fun aRunAndADismissGoToAComputerFromBeforeTheWords() =
+        runTest {
+            for (format in 4..5) {
+                computer.format = format
+                synced("run$format", "drop$format")
+                copy.requestSuggestionAct("run$format", SuggestionAct(ActKind.RUN, "do_it"), "t1")
+                copy.requestSuggestionAct("drop$format", SuggestionAct(ActKind.DISMISS), "t2")
+                assertEquals(SyncResult.Done, engine.sync())
+                assertTrue(copy.suggestionActs().isEmpty())
+                assertEquals(
+                    listOf("run$format" to RunStatus.RUNNING),
+                    copy.suggestions().map { it.id to it.run?.status },
+                )
+            }
+        }
+}
 
 /** A press on a suggestion waits on the phone, goes to the computer once, and comes back as state. */
 abstract class SyncActsCases(
