@@ -193,7 +193,8 @@ fn mapping_lines(repositories: &[Linked]) -> Vec<String> {
 }
 
 /// What the findings say, as statements of the person, one to a line, for the facts route. A
-/// project of a grouping that is only the name of a repository or a folder is left out of it.
+/// project of a grouping that is only the name of a repository or a folder is left out of it, and
+/// a grouping left with none is said as the work its name gives.
 pub(super) fn lines(findings: &Value) -> Vec<String> {
     let repositories = linked(findings);
     let mut lines = Vec::new();
@@ -219,10 +220,13 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
         .iter()
         .flat_map(|link| link.projects.iter().map(|(project, _)| project.as_str()))
         .collect();
-    let places: Vec<&str> = repositories
-        .iter()
-        .flat_map(|link| {
-            std::iter::once(link.repository.as_str()).chain(link.folders.iter().map(String::as_str))
+    let places: Vec<String> = findings
+        .get("mappings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|mapping| {
+            std::iter::once(piece(mapping, "repository")).chain(pieces(mapping, "folders"))
         })
         .collect();
     for grouping in findings
@@ -236,15 +240,20 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
             .into_iter()
             .filter(|project| {
                 projects.contains(&project.as_str())
-                    || !names_a_place(project, places.iter().copied())
+                    || !names_a_place(project, places.iter().map(String::as_str))
             })
             .collect();
-        if !name.is_empty() && !grouped.is_empty() {
-            lines.push(format!(
+        if name.is_empty() {
+            continue;
+        }
+        lines.push(if grouped.is_empty() {
+            format!("I work on {name}.")
+        } else {
+            format!(
                 "I group my projects {} together as {name}.",
                 grouped.join(", ")
-            ));
-        }
+            )
+        });
     }
     lines.iter().map(|line| without_local_paths(line)).collect()
 }
@@ -487,9 +496,29 @@ mod tests {
                  to no tracker project. It is one of the repositories I work on most.",
                 "I work on the repository git@github.com:me/site.git, which is the project BLOG \
                  of the task tracker beta.",
+                "I work on Construct.",
                 "I group my projects BLOG, Launch together as work.",
             ]
         );
+    }
+
+    /// As in a real run with no git remote: the projects are the working folders, grouped under
+    /// the products' names.
+    #[test]
+    fn a_product_grouping_only_working_folders_is_still_said() {
+        let folder = |name: &str| {
+            let mut mapping = link("", name, "", false);
+            mapping["folders"] = json!([format!("/Users/me/work/{name}")]);
+            mapping
+        };
+        let said = lines(&json!({
+            "mappings": [folder("fieldkit-product"), folder("fieldkit-app"), folder("Tutorly")],
+            "groupings": [
+                { "name": "FieldKit", "projects": ["fieldkit-product", "fieldkit-app"] },
+                { "name": "Tutorly", "projects": ["Tutorly"] },
+            ],
+        }));
+        assert_eq!(said, ["I work on FieldKit.", "I work on Tutorly."]);
     }
 
     #[test]
