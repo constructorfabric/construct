@@ -47,7 +47,12 @@ class ChatHolder(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { construct.chatEvents.collect(::onEvent) }
         // A sync changes the list under a page that is open: the list is read again on each signal. The first
         // signal comes at once, and is the read that cannot miss a change made while the first read ran.
-        scope.launch { construct.conversationChanges.collect { refreshList() } }
+        scope.launch {
+            construct.conversationChanges.collect {
+                refreshList()
+                readOpenThread { shown, saved -> saved.size > shown.size && saved.subList(0, shown.size) == shown }
+            }
+        }
         // The greeting of a new chat calls the person by the name in the profile; a failed read keeps the last name.
         scope.launch {
             construct.memoryFacts.collect { result ->
@@ -118,6 +123,7 @@ class ChatHolder(
         if (current.deleting) return
         if (current.thread.id == summary.id && !current.thread.loadFailed) {
             closeHistory()
+            readOpenThread { _, saved -> saved.isNotEmpty() }
         } else if (!current.answering) {
             loadThread(summary)
         }
@@ -138,6 +144,28 @@ class ChatHolder(
                 when (val result = construct.getConversation(summary.id)) {
                     is Outcome.Ok -> updateThread { it.copy(loading = false, messages = result.value) }
                     is Outcome.Failed -> updateThread { it.copy(loading = false, loadFailed = true) }
+                }
+            }
+    }
+
+    /**
+     * Reads the chat on the page again and shows it when [takes] agrees: the computer may have gone on in it. A sync
+     * only ever adds lines under the person's eyes; the chat is shown as it is saved when they choose it in the list.
+     * A chat that is being answered, or that ended with a notice about its answer, is left as it is.
+     */
+    private fun readOpenThread(takes: (shown: List<ChatMessage>, saved: List<ChatMessage>) -> Boolean) {
+        val thread = state.value.thread
+        if (thread.id.isEmpty() || !state.value.canTakeSaved(thread)) return
+        threadRead?.cancel()
+        threadRead =
+            scope.launch {
+                val saved = (construct.getConversation(thread.id) as? Outcome.Ok)?.value ?: return@launch
+                mutable.update {
+                    if (it.canTakeSaved(thread) && takes(thread.messages, saved)) {
+                        it.copy(thread = it.thread.copy(messages = saved))
+                    } else {
+                        it
+                    }
                 }
             }
     }
@@ -325,6 +353,10 @@ class ChatHolder(
 
 private fun ChatState.canSend(thread: ChatThread): Boolean =
     modelReady && !answering && !deleting && !thread.loading && !thread.loadFailed
+
+/** Whether [shown] is still the chat on the page, with nothing going on in it. */
+private fun ChatState.canTakeSaved(shown: ChatThread): Boolean =
+    thread == shown && !answering && !deleting && !shown.loading && !shown.loadFailed && shown.reply == null
 
 private fun List<ChatMessage>.withDelta(delta: String): List<ChatMessage> {
     val last = lastOrNull()

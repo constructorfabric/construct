@@ -37,8 +37,14 @@ class PhoneChatSendTest {
 
     private fun sync(vararg chats: ChatUpdate) {
         store.adoptComputer("A")
-        store.applySync(CopyUpdate("A", "2026-12-01T10:00:00Z", "m1", chats = ChatsUpdate("tc", chats.toList())))
+        syncAt("2026-12-01T10:00:00Z", "tc", *chats)
     }
+
+    private fun syncAt(
+        time: String,
+        token: String,
+        vararg chats: ChatUpdate,
+    ) = store.applySync(CopyUpdate("A", time, "m1", types = listOf(store.chatsOf(ChatsUpdate(token, chats.toList())))))
 
     private val recorded = mutableMapOf<String, Long>()
 
@@ -113,9 +119,7 @@ class PhoneChatSendTest {
         assertTrue(store.heldChats().single().kept)
 
         // The computer lists the two lines it holds, even whole: the phone's line is not lost.
-        store.applySync(
-            CopyUpdate("A", "2026-12-01T10:01:00Z", "m1", chats = ChatsUpdate("tc2", listOf(listed("c1")))),
-        )
+        syncAt("2026-12-01T10:01:00Z", "tc2", listed("c1"))
         assertEquals(listOf("Hi", "There", "More"), texts("c1"))
 
         store.markSent("c1", 3)
@@ -182,7 +186,7 @@ class PhoneChatSendTest {
         assertEquals(emptyList(), store.chatsToSend())
         assertEquals(emptyList(), store.pendingDeletes().map { it.id })
         // It is listed as deleted, and no later list brings it back.
-        store.applySync(CopyUpdate("A", "2026-12-01T10:02:00Z", "m1", chats = ChatsUpdate("tc3", listOf(listed("c1")))))
+        syncAt("2026-12-01T10:02:00Z", "tc3", listed("c1"))
         assertEquals(emptyList(), store.conversations())
     }
 
@@ -190,7 +194,7 @@ class PhoneChatSendTest {
     fun aChatTheComputerListsAsDeletedIsNotShown() {
         sync(listed("c1"))
         val gone = ChatUpdate("c1", "", null, 0, emptyList(), COMPUTER_ORIGIN, DELETED_AT)
-        store.applySync(CopyUpdate("A", "2026-12-01T10:03:00Z", "m1", chats = ChatsUpdate("tc4", listOf(gone))))
+        syncAt("2026-12-01T10:03:00Z", "tc4", gone)
 
         assertEquals(emptyList(), store.conversations())
         assertNull(store.messages("c1"))
@@ -225,7 +229,7 @@ class PhoneChatSendTest {
         assertEquals(emptyList(), store.conversations())
         assertEquals(listOf("c1"), store.pendingDeletes().map { it.id })
         // Nothing the list says brings it back while the computer has not taken the delete.
-        store.applySync(CopyUpdate("A", "2026-12-01T10:04:00Z", "m1", chats = ChatsUpdate("tc5", listOf(listed("c1")))))
+        syncAt("2026-12-01T10:04:00Z", "tc5", listed("c1"))
         assertEquals(emptyList(), store.conversations())
         assertEquals(listOf("c1"), store.pendingDeletes().map { it.id })
     }
@@ -257,8 +261,7 @@ class PhoneChatSendTest {
         assertEquals(listOf("c1", "f1"), store.pendingDeletes().map { it.id })
         assertNull(store.messages("f1"))
         // Nothing the computer lists brings either chat back before it has taken the deletes.
-        val chats = ChatsUpdate("tc7", listOf(listed("c1"), listed("f1", CONTINUED_ORIGIN)))
-        store.applySync(CopyUpdate("A", "2026-12-01T10:06:00Z", "m1", chats = chats))
+        syncAt("2026-12-01T10:06:00Z", "tc7", listed("c1"), listed("f1", CONTINUED_ORIGIN))
         assertEquals(emptyList(), store.conversations())
     }
 
@@ -297,8 +300,7 @@ class PhoneChatSendTest {
         // The chat of the phone is on the computer, so the delete is still to be sent and the chat does not come back.
         assertEquals(listOf("p1"), store.pendingDeletes().map { it.id })
         store.adoptComputer("A")
-        val chats = ChatsUpdate("tc6", listOf(listed("p1", PHONE_ORIGIN)))
-        store.applySync(CopyUpdate("A", "2026-12-01T10:05:00Z", "m1", chats = chats))
+        syncAt("2026-12-01T10:05:00Z", "tc6", listed("p1", PHONE_ORIGIN))
         assertEquals(emptyList(), store.conversations())
     }
 

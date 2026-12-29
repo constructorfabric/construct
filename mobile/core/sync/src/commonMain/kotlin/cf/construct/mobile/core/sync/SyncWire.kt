@@ -1,6 +1,7 @@
 package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -57,14 +58,30 @@ internal class Pages(
  */
 internal class Check(
     val facts: String?,
-    val chats: String?,
     val dashboard: String?,
     val suggestions: String?,
     val reset: String?,
     val format: Int,
-    /** The token of each type the computer can give now, by the id of the type; none before format 8. */
+    /**
+     * The token of each type the computer can give now, by the id of the type. A computer that has the chats by its
+     * older commands ([typedChats] is false) has their token here too.
+     */
     val types: Map<String, String> = emptyMap(),
-)
+    val typedChats: Boolean = false,
+) {
+    /** True when the computer takes objects of [type]. */
+    fun takes(type: String): Boolean =
+        if (typedChats || type !in CHATS_SENT) format >= FORMAT_TYPES else olderTakes(type, format)
+}
+
+private val CHATS_SENT = setOf(TURNS_TYPE, DELETE_TYPE)
+
+/** The most bytes of one line the phone writes. The computer takes 16 KiB; the rest is left for what a different way of
+ * writing the same text can add. */
+internal const val MAX_PUSH_BYTES = 15 * 1024
+
+/** The most bytes of an object given as a type: its line names the type too, and still is one the computer reads. */
+internal const val MAX_PUT_BYTES = MAX_PUSH_BYTES + 256
 
 private fun JsonObject.failure() {
     if (get("ok") == JsonPrimitive(true)) return
@@ -77,14 +94,17 @@ internal fun ComputerChannel.check(): Check {
     // A check that fails is not a part that fails: nothing can be said of the parts, so the sync is cut.
     if (reply["ok"] != JsonPrimitive(true)) throw Cut()
     val tokens = reply["tokens"] as? JsonObject ?: throw Cut()
+    val types = reply["types"] as? JsonObject
+    val typedChats = types != null && CHAT_TYPE in types
+    val olderChats = tokens.text("chats")?.takeUnless { typedChats }?.let { mapOf(CHAT_TYPE to it) }
     return Check(
         facts = tokens.text("facts"),
-        chats = tokens.text("chats"),
         dashboard = tokens.text("dashboard"),
         suggestions = tokens.text("suggestions"),
         reset = reply.text("reset"),
         format = reply.number("format") ?: 1,
-        types = (reply["types"] as? JsonObject)?.texts().orEmpty(),
+        types = types?.texts().orEmpty() + olderChats.orEmpty(),
+        typedChats = typedChats,
     )
 }
 

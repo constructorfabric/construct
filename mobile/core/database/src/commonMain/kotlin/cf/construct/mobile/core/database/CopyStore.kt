@@ -534,7 +534,6 @@ class CopyStore(
             if (syncRecord().computer != update.computer) throw CopyChanged()
             queries.startSync()
             update.facts?.let(::applyFacts)
-            update.chats?.let(::applyChats)
             update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
             // An older computer changes what a type holds by the older commands: its token says nothing of it any more.
@@ -559,16 +558,18 @@ class CopyStore(
         queries.saveFactsToken(update.token)
     }
 
-    private fun applyChats(update: ChatsUpdate) {
-        val listed = update.chats.map { it.id }.toSet()
-        queries
-            .listedConversations()
-            .executeAsList()
-            .filter { it !in listed }
-            .forEach(::removeConversation)
-        update.chats.forEach(::applyChat)
-        queries.saveChatsToken(update.token)
-    }
+    /** The chats of the computer are now these. What the phone has of its own in them stays, see [ChatsUpdate]. */
+    fun replaceChats(update: ChatsUpdate) =
+        queries.transaction {
+            val listed = update.chats.map { it.id }.toSet()
+            queries
+                .listedConversations()
+                .executeAsList()
+                .filter { it !in listed }
+                .forEach(::removeConversation)
+            update.chats.forEach(::applyChat)
+            queries.saveChatsToken(update.token)
+        }
 
     private fun applyChat(chat: ChatUpdate) {
         val row = chatRow(chat.id)

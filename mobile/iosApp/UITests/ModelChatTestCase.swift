@@ -1,9 +1,9 @@
 import XCTest
 
 /// What the tests of the model setup and of the chat share: the app on its sample copy, a model provider on a local
-/// port that answers as a real one would, and the steps and the screenshots both kinds of test use.
-class ModelChatTestCase: XCTestCase {
-    let app = XCUIApplication()
+/// port that answers as a real one would, and the steps and the screenshots both kinds of test use. A test of these may
+/// pair the app with the computer's test program too.
+class ModelChatTestCase: ComputerTestCase {
     let key = "sk-fake-ui-0123456789-do-not-use"
     let model = "demo-model-1"
     let saved = "A key is saved. Leave this empty to keep it."
@@ -11,7 +11,6 @@ class ModelChatTestCase: XCTestCase {
         + "They are billed to it, apart from any subscription you have."
     let noModel = "No model is set yet. Set one in Settings to chat."
     var provider: LocalModelProvider?
-    var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
 
     override func setUp() {
         continueAfterFailure = false
@@ -75,7 +74,8 @@ class ModelChatTestCase: XCTestCase {
     /// button before the Chat title of the bar goes back to the chat.
     func openHistory() {
         app.navigationBars.buttons["Chat history"].tap()
-        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the history did not open")
     }
 
     func send(_ text: String) {
@@ -85,10 +85,6 @@ class ModelChatTestCase: XCTestCase {
         composer.tap()
         composer.typeText(text)
         app.buttons["Send"].tap()
-    }
-
-    func chat(_ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
     /// The row of a chat that begins like `title` and is marked with `origin` ("Desktop", "Continued", "This phone").
@@ -103,14 +99,6 @@ class ModelChatTestCase: XCTestCase {
         line: UInt = #line
     ) {
         XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: timeout), text, file: file, line: line)
-    }
-
-    func shot(_ name: String) {
-        guard capture else { return }
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 
     /// The screen as it is now in the light appearance and in the dark one, as `<name>-light` and `<name>-dark`.

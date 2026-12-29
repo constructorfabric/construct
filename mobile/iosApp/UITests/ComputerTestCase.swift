@@ -6,7 +6,7 @@ import XCTest
 /// the steps of pairing by typed address and code, and a screenshot kept for the report when a run asks for them.
 class ComputerTestCase: XCTestCase {
     let app = XCUIApplication()
-    private var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
+    var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
 
     func fixturePort() throws -> NWEndpoint.Port {
         guard let port = ProcessInfo.processInfo.environment["CONSTRUCT_PAIRING_READY_PORT"] else {
@@ -31,7 +31,8 @@ class ComputerTestCase: XCTestCase {
     func openChatHistory() {
         let button = app.navigationBars.buttons["Chat history"]
         if button.waitForExistence(timeout: 3) { button.tap() }
-        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the history did not open")
     }
 
     func chat(_ title: String) -> XCUIElement {

@@ -11,14 +11,22 @@ use connectors::Record;
 use construct_agent::chat::from_phone::{PhoneTurn, Push};
 use construct_agent::chat::{Chat, Deadlines, Link};
 use construct_agent::erase::OwnStore;
+use construct_agent::phone::chat_types::{
+    CHAT_TYPE, ChatDeleteV1, ChatHeadV1, ChatLineV1, ChatTurnsV1, DELETE_TYPE, LINE_TYPE,
+    TURNS_TYPE,
+};
 use construct_agent::phone::live::Live;
 use construct_agent::phone::sync::{Data, Engine, Zone};
 use construct_agent::settings::{Settings, Update};
+use gts::GtsSchema;
 use serde_json::{Value, json};
 
 mod common;
+#[path = "common/typed.rs"]
+mod typed;
 
 use common::scripted::{Turn, provider};
+use typed::wrong_with;
 
 const PHONE_CHAT: &str = "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10";
 
@@ -1156,4 +1164,319 @@ fn delete_everything_leaves_no_chat_no_flag_and_no_record() {
     );
     assert_eq!(rig.list(), [PHONE_CHAT]);
     assert!(rig.listed_chat(PHONE_CHAT).get("deleted").is_none());
+}
+
+impl Rig {
+    /// Every object of a type, or every one that belongs to `of`, page by page and each of its type.
+    fn objects(&self, type_id: &str, of: Option<&str>, schema: &Value) -> Vec<Value> {
+        let mut request = json!({ "cmd": "sync-objects", "type": type_id });
+        if let Some(of) = of {
+            request["of"] = json!(of);
+        }
+        let mut objects = Vec::new();
+        loop {
+            let page = self.ask(&request);
+            assert_eq!(page["ok"], true, "{page}");
+            objects.extend(page["items"].as_array().unwrap().iter().cloned());
+            let Some(next) = page["next"].as_u64() else {
+                break;
+            };
+            request["after"] = json!(next);
+            request["token"] = page["token"].clone();
+        }
+        for object in &objects {
+            assert_eq!(object["type"], type_id);
+            assert_eq!(wrong_with(schema, object), None, "{object}");
+        }
+        objects
+    }
+
+    fn heads(&self) -> Vec<Value> {
+        self.objects(CHAT_TYPE, None, &ChatHeadV1::gts_schema_with_refs())
+    }
+
+    fn lines(&self, id: &str) -> Vec<Value> {
+        self.objects(LINE_TYPE, Some(id), &ChatLineV1::gts_schema_with_refs())
+    }
+
+    /// Sends an object, which must be of its type.
+    fn put(&self, type_id: &str, id: &str, body: &Value) -> Value {
+        let schema = if type_id == TURNS_TYPE {
+            ChatTurnsV1::gts_schema_with_refs()
+        } else {
+            ChatDeleteV1::gts_schema_with_refs()
+        };
+        let mut request = json!({ "type": type_id, "id": id, "body": body });
+        assert_eq!(wrong_with(&schema, &request), None, "{request}");
+        request["cmd"] = json!("sync-put");
+        self.ask(&request)
+    }
+
+    /// The turns of a push as an object.
+    fn put_turns(&self, id: &str, seen: Option<&str>, turns: &[(&str, &str, &str)]) -> Value {
+        let turns = request(id, None, turns)["turns"].take();
+        self.put(TURNS_TYPE, id, &json!({ "seen": seen, "turns": turns }))
+    }
+}
+
+/// The item of an older phone that says what the object says.
+fn as_item(object: &Value, kind: Option<&str>) -> Value {
+    let mut item = object["body"].clone();
+    if let Some(kind) = kind {
+        item["kind"] = json!(kind);
+        item["id"] = object["id"].clone();
+    }
+    item
+}
+
+#[test]
+fn the_types_of_a_chat_are_in_the_link_time_inventory() {
+    let schemas = toolkit_gts::all_inventory_type_schemas().unwrap();
+    for id in [CHAT_TYPE, LINE_TYPE, TURNS_TYPE, DELETE_TYPE] {
+        let id = format!("gts://{id}");
+        assert!(schemas.iter().any(|s| s["$id"] == id.as_str()), "{id}");
+    }
+}
+
+#[test]
+fn the_chats_and_their_lines_are_objects_that_say_what_the_items_of_an_older_phone_say() {
+    let rig = Rig::new();
+    let computers = rig.type_on_the_computer("", "What is the plan for Monday?");
+    // Lines of many sizes: one that is cut, and more than one page of them.
+    let long = "a word and ".repeat(900);
+    let turns: Vec<(String, String)> = (0..40)
+        .map(|n| {
+            let text = if n == 3 {
+                long.clone()
+            } else {
+                format!("line {n} {}", "x".repeat(500))
+            };
+            (from_now(n - 100), text)
+        })
+        .collect();
+    for part in turns.chunks(10) {
+        let seen = rig.items_or_none(PHONE_CHAT);
+        let part: Vec<_> = part
+            .iter()
+            .map(|(time, text)| ("user", time.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(rig.push(PHONE_CHAT, seen.as_deref(), &part)["ok"], true);
+    }
+    rig.push(OTHER_CHAT, None, &FIRST);
+    rig.delete_from_the_phone(OTHER_CHAT, NOON);
+
+    let heads = rig.heads();
+    let items: Vec<_> = heads.iter().map(|h| as_item(h, Some("chat"))).collect();
+    assert_eq!(items, rig.listed());
+    assert_eq!(heads.len(), 3);
+    for id in [computers.as_str(), PHONE_CHAT, OTHER_CHAT] {
+        let lines = rig.lines(id);
+        let said: Vec<_> = lines.iter().map(|l| as_item(l, None)).collect();
+        assert_eq!(said, rig.all_items(id), "{id}");
+        for (n, line) in lines.iter().enumerate() {
+            assert_eq!(line["id"], format!("{id}/{n}"));
+        }
+    }
+    assert_eq!(rig.lines(PHONE_CHAT)[3]["body"]["cut"], true);
+
+    // The two ways to ask have one token, the lines have it too, and only the chats are in the check.
+    let check = rig.ask(&json!({ "cmd": "sync-check" }));
+    let token = &check["tokens"]["chats"];
+    assert_eq!(&check["types"][CHAT_TYPE], token);
+    let page = rig.ask(&json!({ "cmd": "sync-objects", "type": LINE_TYPE, "of": PHONE_CHAT }));
+    assert_eq!(&page["token"], token);
+    for only_asked in [LINE_TYPE, TURNS_TYPE, DELETE_TYPE] {
+        assert!(check["types"].get(only_asked).is_none(), "{only_asked}");
+    }
+    let unknown = json!({ "cmd": "sync-objects", "type": LINE_TYPE, "of": "none" });
+    assert_eq!(rig.ask(&unknown), json!({ "error": "no such chat" }));
+}
+
+#[test]
+fn the_turns_of_a_phone_are_taken_as_an_object_and_answered_with_the_chat_they_are_in() {
+    let rig = Rig::new();
+    let began = rig.put_turns(PHONE_CHAT, None, &FIRST);
+    assert_eq!(began["ok"], true, "{began}");
+    assert_eq!(
+        (&began["type"], &began["id"]),
+        (&json!(CHAT_TYPE), &json!(PHONE_CHAT))
+    );
+    // The answer is the object the phone reads in the list.
+    assert_eq!(began["object"], rig.heads()[0]["body"]);
+    assert_eq!(began["object"]["count"], 3);
+    assert_eq!(began["object"]["origin"], "phone");
+    let stored = rig.stored(PHONE_CHAT);
+    // Sent again, it adds nothing and has the same answer.
+    assert_eq!(rig.put_turns(PHONE_CHAT, None, &FIRST), began);
+    assert_eq!(rig.stored(PHONE_CHAT), stored);
+
+    // Both sides wrote: the answer is the fork.
+    let id = rig.type_on_the_computer("", "What is the plan for Monday?");
+    let seen = rig.last_time(&id);
+    rig.type_on_the_computer(&id, "Move the demo to Tuesday.");
+    let later = from_now(-60);
+    let turn = [("user", later.as_str(), "Is the review in room four?")];
+    let forked = rig.put_turns(&id, Some(&seen), &turn);
+    let fork = forked["id"].as_str().unwrap();
+    assert_ne!(fork, id);
+    assert_eq!(forked["object"]["origin"], "continued");
+    assert_eq!(rig.put_turns(&id, Some(&seen), &turn)["id"], fork);
+    assert_eq!(rig.list().len(), 3);
+}
+
+#[test]
+fn the_answer_to_a_phone_reads_only_the_chat_it_is_about() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = Rig::new();
+    rig.push(OTHER_CHAT, None, &FIRST);
+    let other = rig
+        .base
+        .join(format!("data/records/chat/{OTHER_CHAT}.jsonl"));
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let all = rig.ask(&json!({ "cmd": "sync-objects", "type": CHAT_TYPE }));
+    assert_eq!(all, json!({ "error": "chats unavailable" }));
+
+    let began = rig.put_turns(PHONE_CHAT, None, &FIRST);
+    assert_eq!(began["object"]["count"], 3, "{began}");
+    let gone = rig.put(DELETE_TYPE, PHONE_CHAT, &json!({ "time": NOON }));
+    assert_eq!(gone["object"]["deleted_at"], NOON, "{gone}");
+}
+
+#[test]
+fn a_delete_of_a_phone_is_taken_as_an_object_and_turns_for_a_deleted_chat_store_nothing() {
+    let rig = Rig::new();
+    rig.put_turns(PHONE_CHAT, None, &FIRST);
+    let gone = rig.put(DELETE_TYPE, PHONE_CHAT, &json!({ "time": NOON }));
+    assert_eq!(
+        (&gone["type"], &gone["id"]),
+        (&json!(CHAT_TYPE), &json!(PHONE_CHAT))
+    );
+    assert_eq!(gone["object"]["deleted"], true);
+    assert_eq!(gone["object"]["deleted_at"], NOON);
+    assert!(rig.list().is_empty());
+    // Sent again with another time, the first one stays.
+    let again = rig.put(
+        DELETE_TYPE,
+        PHONE_CHAT,
+        &json!({ "time": "2026-12-09T09:00:00Z" }),
+    );
+    assert_eq!(again, gone);
+    assert_eq!(rig.put_turns(PHONE_CHAT, None, &FIRST), gone);
+    assert!(rig.list().is_empty());
+}
+
+#[test]
+fn an_object_of_a_chat_that_is_not_of_its_type_is_refused_with_the_reason_of_the_older_command() {
+    let rig = Rig::new();
+    let turns = request(PHONE_CHAT, None, &FIRST)["turns"].take();
+    let ahead = from_now(3 * 24 * 60 * 60);
+    let time = |time: &str| json!([{ "role": "user", "time": time, "text": "hi" }]);
+    for (type_id, id, body, reason) in [
+        (TURNS_TYPE, PHONE_CHAT, json!({}), "invalid sync request"),
+        (
+            TURNS_TYPE,
+            PHONE_CHAT,
+            json!({ "turns": [] }),
+            "invalid sync request",
+        ),
+        (
+            TURNS_TYPE,
+            PHONE_CHAT,
+            json!({ "turns": turns, "id": PHONE_CHAT }),
+            "invalid sync request",
+        ),
+        (
+            TURNS_TYPE,
+            PHONE_CHAT,
+            json!({ "turns": turns, "cmd": "x" }),
+            "invalid sync request",
+        ),
+        (
+            TURNS_TYPE,
+            PHONE_CHAT,
+            json!({ "turns": turns, "more": 1 }),
+            "invalid sync request",
+        ),
+        (
+            TURNS_TYPE,
+            PHONE_CHAT,
+            json!({ "turns": time(&ahead) }),
+            "time too far ahead",
+        ),
+        (
+            TURNS_TYPE,
+            "NOT-AN-ID",
+            json!({ "turns": turns }),
+            "invalid chat",
+        ),
+        (
+            DELETE_TYPE,
+            PHONE_CHAT,
+            json!({ "time": "yesterday" }),
+            "invalid sync request",
+        ),
+        (
+            DELETE_TYPE,
+            PHONE_CHAT,
+            json!({ "time": NOON, "id": "x" }),
+            "invalid sync request",
+        ),
+        (
+            DELETE_TYPE,
+            "NOT-AN-ID",
+            json!({ "time": NOON }),
+            "invalid chat",
+        ),
+        (CHAT_TYPE, PHONE_CHAT, json!({ "title": "x" }), "read only"),
+        (LINE_TYPE, PHONE_CHAT, json!({ "text": "x" }), "read only"),
+    ] {
+        let put = json!({ "cmd": "sync-put", "type": type_id, "id": id, "body": body });
+        assert_eq!(rig.ask(&put), json!({ "error": reason }), "{put}");
+    }
+    assert!(rig.heads().is_empty());
+    rig.put_turns(PHONE_CHAT, None, &FIRST);
+    let lost = rig.put_turns(PHONE_CHAT, Some(NOON), &[("user", T4, "And the red one?")]);
+    assert_eq!(lost, json!({ "error": "unknown seen" }));
+
+    // An erasure that begins after the command did.
+    let count = AtomicU64::new(0);
+    let late = rig.engine_erasing(
+        Arc::new(|| false),
+        Arc::new(move || count.fetch_add(1, Ordering::SeqCst)),
+    );
+    for (type_id, body) in [
+        (TURNS_TYPE, json!({ "turns": turns })),
+        (DELETE_TYPE, json!({ "time": NOON })),
+    ] {
+        let put = json!({ "cmd": "sync-put", "type": type_id, "id": OTHER_CHAT, "body": body });
+        assert_eq!(late.answer(&put), json!({ "error": "erasing" }));
+    }
+    assert_eq!(rig.heads().len(), 1);
+}
+
+impl Rig {
+    /// Every item of a chat of `sync-chat`, page by page.
+    fn all_items(&self, id: &str) -> Vec<Value> {
+        let mut items = Vec::new();
+        let mut request = json!({ "cmd": "sync-chat", "id": id });
+        loop {
+            let page = self.ask(&request);
+            items.extend(page["items"].as_array().unwrap().iter().cloned());
+            let Some(next) = page["next"].as_u64() else {
+                return items;
+            };
+            request["after"] = json!(next);
+        }
+    }
+
+    /// The time of the last item of `id`, when the computer has it.
+    fn items_or_none(&self, id: &str) -> Option<String> {
+        let known = self.listed().iter().any(|c| c["id"] == id);
+        known.then(|| {
+            self.all_items(id).last().unwrap()["time"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+    }
 }

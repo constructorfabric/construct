@@ -24,7 +24,10 @@
 //! Format 7 adds the command `sync-suggestion-steps` (see [`steps`]): a phone that sees a `format`
 //! below 7 shows no steps of a run.
 //! Format 8 adds `types` to the check and the commands `sync-objects` and `sync-put`, for objects of
-//! any type (see [`objects`](super::objects)): a phone that sees a `format` below 8 uses the commands of each kind.
+//! any type (see [`objects`](super::objects)): a phone that sees a `format` below 8 uses the commands
+//! of each kind. The suggestions and the chats are types (see [`types`](super::types) and
+//! [`chat_types`](super::chat_types)); a phone uses the commands of the chats too when the check has
+//! no type of them. The older commands stay, and give the same.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
@@ -141,9 +144,10 @@ use connectors::{Record, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::chat_types::{CHAT_TYPE, Chats, Deletes, Lines, Turns};
 use super::objects::{Collection, Types};
 use super::steps::{self, Steps};
-use super::types::{Actions, Cards};
+use super::types::{Actions, CARD_TYPE, Cards};
 use super::{act, delete, push};
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
@@ -222,6 +226,14 @@ pub trait Data: Send + Sync {
     /// # Errors
     /// With a fixed reason when they cannot be read now.
     fn chats(&self) -> Result<Vec<ChatRead>, Reason>;
+
+    /// One chat; reads all of them when there is no cheaper way. `None` when there is no such chat.
+    ///
+    /// # Errors
+    /// With a fixed reason when it cannot be read now.
+    fn chat(&self, id: &str) -> Result<Option<ChatRead>, Reason> {
+        Ok(self.chats()?.into_iter().find(|chat| chat.id == id))
+    }
 
     /// Stores the turns a phone pushed into the chat records (see [`crate::chat::from_phone`] for
     /// how a push that meets turns of the computer is stored). `erased` is asked once the records
@@ -441,6 +453,23 @@ pub fn chat_read(
     })
 }
 
+/// The `chat` item of a chat.
+pub(super) fn chat_item(chat: &ChatRead) -> Value {
+    let mut item = json!({
+        "kind": "chat",
+        "id": chat.id,
+        "title": chat.title,
+        "started": chat.started,
+        "origin": chat.origin,
+        "count": chat.items.len(),
+    });
+    if let Some(deleted) = &chat.deleted {
+        item["deleted"] = Value::Bool(true);
+        item["deleted_at"] = json!(deleted);
+    }
+    item
+}
+
 /// What an old reader does with an item, as a reference for the phone's reader and the tests: its
 /// kind when it is one a phone of protocol 1 knows, `None` otherwise.
 #[must_use]
@@ -513,7 +542,7 @@ fn cut_chars(text: &str, keep: usize) -> String {
 /// over [`ITEM_MAX`] bytes (characters that serialise long, or a big answer of numbers) is cut
 /// further. A cut item carries `"cut": true`. An item with nothing to cut that is still too big
 /// is reduced to its kind and `"cut": true`.
-fn limited(mut item: Value) -> Value {
+pub(super) fn limited(mut item: Value) -> Value {
     let mut was_cut = false;
     let Some(object) = item.as_object_mut() else {
         return item;
@@ -1106,6 +1135,10 @@ impl Engine {
         let mut types = Types::default();
         types.add(Arc::new(Cards(Arc::clone(&data))));
         types.add(Arc::new(Actions(Arc::clone(&data))));
+        types.add(Arc::new(Chats(Arc::clone(&data))));
+        types.add(Arc::new(Lines(Arc::clone(&data))));
+        types.add(Arc::new(Turns(Arc::clone(&data))));
+        types.add(Arc::new(Deletes(Arc::clone(&data))));
         Self {
             data,
             calendar,
@@ -1236,25 +1269,19 @@ impl Engine {
 
     fn check(&self) -> Value {
         let facts = self.facts_token().map_or(Value::Null, Value::String);
-        let chats = self
-            .data
-            .chats()
-            .map_or(Value::Null, |c| Value::String(Self::chats_token(&c)));
         let dashboard = self.plan().map_or(Value::Null, |d| Value::String(d.token));
-        let suggestions = self
-            .data
-            .suggestions()
-            .map_or(Value::Null, |s| Value::String(Self::suggestions_token(&s)));
+        let types = self.types.tokens();
         json!({
             "ok": true,
             "format": FORMAT,
             "tokens": {
                 "facts": facts,
-                "chats": chats,
+                // The same tokens as the ones of the types, so each is read once for a check.
+                "chats": types.get(CHAT_TYPE),
                 "dashboard": dashboard,
-                "suggestions": suggestions,
+                "suggestions": types.get(CARD_TYPE),
             },
-            "types": self.types.tokens(),
+            "types": types,
         })
     }
 
@@ -1328,7 +1355,7 @@ impl Engine {
         page(&token, &items, ask.after)
     }
 
-    fn chats_token(chats: &[ChatRead]) -> String {
+    pub(super) fn chats_token(chats: &[ChatRead]) -> String {
         let all: Vec<String> = chats
             .iter()
             .map(|c| json!([c.id, c.title, c.started, c.origin, c.deleted, c.items]).to_string())
@@ -1343,24 +1370,7 @@ impl Engine {
         let Ok(chats) = self.data.chats() else {
             return failure("chats unavailable");
         };
-        let items: Vec<Value> = chats
-            .iter()
-            .map(|c| {
-                let mut item = json!({
-                    "kind": "chat",
-                    "id": c.id,
-                    "title": c.title,
-                    "started": c.started,
-                    "origin": c.origin,
-                    "count": c.items.len(),
-                });
-                if let Some(deleted) = &c.deleted {
-                    item["deleted"] = Value::Bool(true);
-                    item["deleted_at"] = json!(deleted);
-                }
-                item
-            })
-            .collect();
+        let items: Vec<Value> = chats.iter().map(chat_item).collect();
         page(&Self::chats_token(&chats), &items, ask.after)
     }
 

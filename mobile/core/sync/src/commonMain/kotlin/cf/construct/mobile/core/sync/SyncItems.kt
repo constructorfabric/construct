@@ -91,17 +91,16 @@ internal class ChatHeader(
     val deletedAt: String?,
 )
 
-internal fun chatHeader(item: JsonObject): ChatHeader? =
+internal fun chatHeader(chat: SyncedObject): ChatHeader? =
     readOrNull {
-        item.text("kind").takeIf { it == "chat" }.required()
-        val deleted = (item["deleted"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+        val item = chat.body
         ChatHeader(
-            id = item.text("id").required(),
+            id = chat.id,
             title = item.text("title").required(),
             started = item.text("started").required(),
             count = item.number("count")?.takeIf { it >= 0 }.required(),
             origin = item.text("origin"),
-            deletedAt = item.text("deleted_at") ?: "".takeIf { deleted },
+            deletedAt = item.text("deleted_at") ?: "".takeIf { item.flag("deleted") },
         )
     }
 
@@ -112,11 +111,12 @@ internal class ChatLine(
 )
 
 /**
- * The line for one item of a chat. It is always one line, so the lines the copy holds are as many as the items
- * the computer counts: an item of a kind this app does not know, or one that lacks what it needs, is
+ * The line for one line object of a chat. It is always one line, so the lines the copy holds are as many as the
+ * computer counts: one of a kind this app does not know, or one that lacks what it needs, is
  * [UNKNOWN_ITEM_LINE] and never stops a sync.
  */
-internal fun chatLine(item: JsonObject): ChatLine {
+internal fun chatLine(line: SyncedObject): ChatLine {
+    val item = line.body
     val time = item.text("time")
     val known =
         when (item.text("kind")) {

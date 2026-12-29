@@ -3,6 +3,7 @@ package cf.construct.mobile.core.sync
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlin.math.roundToInt
@@ -10,6 +11,9 @@ import kotlin.math.roundToInt
 // Readers of the fields of what the computer sent: a field that is not there, or not of the kind asked for, is null.
 
 internal fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+internal fun JsonObject.flag(name: String): Boolean =
+    (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
 
 internal fun JsonObject.number(name: String): Int? =
     (get(name) as? JsonPrimitive)

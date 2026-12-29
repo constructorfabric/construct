@@ -42,6 +42,7 @@
 //! Errors carry fixed texts; the secret, the codes, the tokens and the keys are in no log.
 
 pub mod act;
+pub mod chat_types;
 pub mod delete;
 pub mod live;
 pub mod objects;

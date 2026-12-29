@@ -93,12 +93,15 @@ class FakeComputer(
     /** The requests, with a press that came as an object as the older command that asks the same. */
     val told: List<JsonObject> get() = requests.map(::asCommand)
 
-    fun commands(): List<String> = requests.map { it["cmd"]!!.jsonPrimitive.content }
+    /** The commands that were asked; what is asked of the chats by their types is named as the older command for it. */
+    fun commands(): List<String> = requests.map { asChatCommand(it).command() }
 
     fun dataCommands(): List<String> = commands().filter { it != "sync-check" }
 
     /** The requests of one command, in the order they were asked. */
-    fun asked(command: String): List<JsonObject> = requests.filter { it["cmd"]!!.jsonPrimitive.content == command }
+    fun asked(command: String): List<JsonObject> = requests.map(::asChatCommand).filter { it.command() == command }
+
+    private fun JsonObject.command() = getValue("cmd").jsonPrimitive.content
 
     override suspend fun <T> reach(block: (ComputerChannel) -> T): ComputerReach<T> {
         missed?.let { return ComputerReach.Missed(it) }
@@ -111,9 +114,10 @@ class FakeComputer(
 
     private fun factsToken() = "facts-${facts.hashCode()}"
 
+    /** The token stands for the format too, as the agent's does: an update of the computer changes it. */
     private fun chatsToken(): String {
         val held = chats.map { (id, chat) -> id to listOf(chat.title, chat.items, chat.origin, chat.deletedAt) }
-        return "chats-${held.hashCode()}"
+        return "chats-$format-${held.hashCode()}"
     }
 
     private fun dashboardToken() = "dashboard-${listOf(numbers, document, zone).hashCode()}"
@@ -126,13 +130,14 @@ class FakeComputer(
         override fun ask(request: JsonObject): JsonObject {
             if (lostAfter?.let { requests.size >= it } == true) throw ComputerLost()
             requests += request
-            val command = request["cmd"]!!.jsonPrimitive.content
+            askedItsWay = askedItsWay && isAskedItsWay(request)
+            val command = asChatCommand(request).command()
             beforeAnswer(command)
             val reply =
                 when {
                     erasing -> failure("erasing")
                     command in failing -> failure("$command $errorText")
-                    else -> answer(command, request)
+                    else -> answer(request.command(), request)
                 }
             if (dropAnswer(asCommand(request))) throw ComputerLost()
             return reply
@@ -204,7 +209,11 @@ class FakeComputer(
             }
 
             "sync-put" -> {
-                if (request["type"] == JsonPrimitive(ACTION_TYPE)) putAction(request) else putObject(request)
+                when (request["type"]) {
+                    JsonPrimitive(ACTION_TYPE) -> putAction(request)
+                    JsonPrimitive(TURNS_TYPE), JsonPrimitive(DELETE_TYPE) -> putChat(request)
+                    else -> putObject(request)
+                }
             }
 
             else -> {
@@ -217,16 +226,91 @@ class FakeComputer(
 
     private fun objectsAnswer(request: JsonObject): JsonObject {
         val type = request["type"]!!.jsonPrimitive.content
-        val held = types()[type] ?: return failure("unknown type")
-        return part(request, "$type ${held.hashCode()}", held)
+        val held = types()[type]
+        return when {
+            type == LINE_TYPE && typesChats -> linesAnswer(request["of"]!!.jsonPrimitive.content, request)
+            held == null -> failure("unknown type")
+            else -> part(request, tokenOf(type, held), held)
+        }
     }
+
+    private fun linesAnswer(
+        chat: String,
+        request: JsonObject,
+    ): JsonObject {
+        val lines = chats[chat]?.items ?: return failure("no such chat")
+        return part(request, chatsToken(), lines.mapIndexed { n, line -> objectJson(LINE_TYPE, "$chat/$n", line) })
+    }
+
+    private fun tokenOf(
+        type: String,
+        held: List<JsonObject>,
+    ) = if (type == CHAT_TYPE) chatsToken() else "$type ${held.hashCode()}"
+
+    private var askedItsWay = true
+
+    /** True when each request for the chats was asked the way the computer had them then: by types, or by a command. */
+    fun chatsWereAskedItsWay(): Boolean = askedItsWay
+
+    private fun isAskedItsWay(request: JsonObject): Boolean =
+        if (typesChats) request.command() !in CHAT_COMMANDS else asChatCommand(request) === request
+
+    /** False makes it a computer that has types, and the chats by their older commands only. */
+    var chatsAsTypes = true
+
+    private val typesChats get() = chatsAsTypes && format >= FORMAT_TYPES
 
     /** The objects of every type the phone can read, none before format 8. */
     private fun types(): Map<String, List<JsonObject>> {
         if (format < FORMAT_TYPES) return emptyMap()
         val cards = suggestions?.filter { it.text("kind") == "suggestion" }?.map { it.asObject(CARD_TYPE) }
         val others = objects.mapValues { (type, held) -> held.map { objectJson(type, it.id, it.body) } }
-        return if (cards == null) others else others + (CARD_TYPE to cards)
+        val headers = headers().map { it.asObject(CHAT_TYPE) }.takeIf { typesChats }
+        return others +
+            listOf(CARD_TYPE to cards, CHAT_TYPE to headers).mapNotNull { (type, held) -> held?.let { type to it } }
+    }
+
+    /** The turns or the delete of a chat, taken as the older command takes them and answered with the chat. */
+    private fun putChat(request: JsonObject): JsonObject {
+        val command = asChatCommand(request)
+        val done =
+            when {
+                !typesChats -> failure("unknown type")
+                request.toString().encodeToByteArray().size > MAX_LINE_BYTES -> failure("invalid sync request")
+                else -> take(command.command(), command)
+            }
+        if ("error" in done) return done
+        val id = done["id"]!!.jsonPrimitive.content
+        return buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("type", CHAT_TYPE)
+            put("id", id)
+            put("object", header(id, chats.getValue(id)).asObject(CHAT_TYPE).getValue("body"))
+        }
+    }
+
+    /** The older command that asks what a request for a type of the chats asks; any other request as it is. */
+    private fun asChatCommand(request: JsonObject): JsonObject {
+        val older =
+            when ((request["type"] as? JsonPrimitive)?.content) {
+                CHAT_TYPE -> "sync-chats"
+                LINE_TYPE -> "sync-chat"
+                TURNS_TYPE -> "sync-push-chat"
+                DELETE_TYPE -> "sync-delete-chat"
+                else -> return request
+            }
+        return buildJsonObject {
+            put("cmd", older)
+            for ((key, value) in request) {
+                if (key !in
+                    setOf("cmd", "type", "body")
+                ) {
+                    put(if (key == "of") "id" else key, value)
+                }
+            }
+            (request["body"] as? JsonObject)?.forEach { (key, value) -> put(key, value) }
+        }
     }
 
     private fun JsonObject.asObject(type: String) = objectJson(type, text("id"), JsonObject(this - "id" - "kind"))
@@ -268,7 +352,7 @@ class FakeComputer(
 
     /** The older command that asks what an action on a suggestion asks; any other request as it is. */
     private fun asCommand(request: JsonObject): JsonObject {
-        if (request["type"] != JsonPrimitive(ACTION_TYPE)) return request
+        if (request["type"] != JsonPrimitive(ACTION_TYPE)) return asChatCommand(request)
         val body = request.getValue("body") as JsonObject
         val act = body["act"]!!.jsonPrimitive.content
         return buildJsonObject {
@@ -302,7 +386,7 @@ class FakeComputer(
             )
             reset?.let { put("reset", it) }
             if (format >= FORMAT_TYPES) {
-                val tokens = types().mapValues { (type, held) -> JsonPrimitive("$type ${held.hashCode()}") }
+                val tokens = types().mapValues { (type, held) -> JsonPrimitive(tokenOf(type, held)) }
                 put("types", JsonObject(tokens))
             }
         }
@@ -582,6 +666,7 @@ class FakeComputer(
 }
 
 private const val MAX_PUSH_TURNS = 200
+private val CHAT_COMMANDS = setOf("sync-chats", "sync-chat", "sync-push-chat", "sync-delete-chat")
 private const val MAX_LINE_BYTES = 16 * 1024
 internal const val TITLE_LENGTH = 40
 

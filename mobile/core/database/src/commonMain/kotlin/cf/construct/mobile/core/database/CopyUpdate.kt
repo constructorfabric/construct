@@ -142,7 +142,6 @@ class CopyUpdate(
     val syncedAt: String,
     val resetMarker: String?,
     val facts: FactsUpdate? = null,
-    val chats: ChatsUpdate? = null,
     val dashboard: DashboardUpdate? = null,
     val suggestions: SuggestionsUpdate? = null,
     val types: List<TypeUpdate> = emptyList(),

@@ -45,7 +45,7 @@ pub(super) fn answer(
 
 /// What a `sync-delete-chat` asks, read: the chat's id and the time of the delete; `None` for a
 /// request of any other shape.
-fn read(request: &Value) -> Option<(String, String)> {
+pub(super) fn read(request: &Value) -> Option<(String, String)> {
     let object = request.as_object()?;
     if object
         .keys()

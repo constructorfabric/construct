@@ -115,7 +115,7 @@ pub(super) fn utc_time(text: &str) -> Option<DateTime<FixedOffset>> {
 
 /// What a `sync-push-chat` asks, read at the computer's time `now`: the reason it is refused when
 /// it is not a push of the shape above, or has a time too far ahead.
-fn read_push(request: &Value, now: DateTime<Utc>) -> Result<Push, &'static str> {
+pub(super) fn read_push(request: &Value, now: DateTime<Utc>) -> Result<Push, &'static str> {
     let (push, times) = read_shape(request).ok_or(INVALID)?;
     let latest = now + TimeDelta::seconds(MAX_AHEAD);
     if times.iter().any(|time| *time > latest) {
