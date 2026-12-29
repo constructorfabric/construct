@@ -97,6 +97,9 @@ class MadeUpData(
     var chats = listOf<JsonObject>()
     var sessions = listOf<JsonObject>()
 
+    /** The dashboard of the computer; null is its default one, which is the Time tracker alone. */
+    var document: JsonObject? = null
+
     /** The texts of the notes by their id: the type that only the test program and the test know. */
     var notes: JsonObject? = null
 
@@ -117,7 +120,7 @@ class MadeUpData(
                     },
                 )
                 put("chats", JsonArray(chats))
-                put("document", JsonNull)
+                put("document", document ?: JsonNull)
                 put("sessions", JsonArray(sessions))
                 notes?.let { put("notes", it) }
                 suggestions?.let { put("suggestions", JsonArray(it)) }

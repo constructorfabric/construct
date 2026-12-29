@@ -718,11 +718,12 @@ objects of one in pages, and `sync-put` gives the computer one. The engine reads
 on each side and its tables in the copy (`removeComputerData` empties them, and `CopyRemovalTest` fails for one that
 nothing empties). The suggestions and the presses on them are types (`SuggestionTypes`), and so are the chats
 (`ChatTypes`, `ChatTurns`): a chat, its lines (they belong to it: `of` in `sync-objects` names the chat), the turns the
-phone wrote in one, and its delete. The Memory is three more (`MemoryTypes`). A type is read with a `TypeReader`, which
-reads what belongs to its objects, or is kept beside them, at the same state. A computer that has no types of the chats
-or of the Memory is asked by its older commands, which `OlderChats` and `OlderMemory` put in the place of the types, so
-the rules of each kind are written once. A press from before the presses had ids, and the other
-kinds, still go by the commands of their own.
+phone wrote in one, and its delete. The Memory is three more (`MemoryTypes`), and the dashboard with the Time tracker
+five (`DashboardTypes`): the numbers of a widget, the page, a period, the sessions behind it and its whole tasks. A type
+is read with a `TypeReader`, which reads what belongs to its objects, or is kept beside them, at the same state. A
+computer that has no types of the chats, the Memory or the dashboard is asked by its older commands, which `OlderChats`,
+`OlderMemory` and `OlderDashboard` put in the place of the types, so the rules of each kind are written once. Only a press
+from before the presses had ids, and the suggestions of a computer before format 8, still go by commands of their own.
 
 **What a run does shows live** (`StepsHolder` in `feature/suggestions`): while the card of a suggestion in progress is on
 screen, the app asks a computer of format 7 every three seconds for the steps after the last one it has

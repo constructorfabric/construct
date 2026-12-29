@@ -15,7 +15,6 @@ import kotlinx.serialization.json.longOrNull
 /** The sessions behind a period of the Time tracker, with the span and start of the period they belong to. */
 internal fun trackerSessions(item: JsonObject): Pair<Pair<TrackerSpan, String>, TrackerSessions>? =
     readOrNull {
-        item.text("kind").takeIf { it == "tracker-sessions" }.required()
         val span = enumOf<TrackerSpan>(item.text("period")).required()
         val start = item.text("start").required()
         val base = (item["base"] as? JsonPrimitive)?.longOrNull.required()

@@ -78,7 +78,6 @@ private fun strings(element: Any?): List<String>? =
  */
 internal fun dashboardNumbers(item: JsonObject): Pair<DashboardInput, DashboardNumbers>? =
     readOrNull {
-        item.text("kind").takeIf { it == "numbers" }.required()
         val input = (item["input"] as? JsonObject).required()
         val answer = (item["answer"] as? JsonObject).required()
         DashboardInput.ForWidget(input.items("days").map(::dayBounds), input.text("widget").required()) to
@@ -105,12 +104,11 @@ private fun groupMinutes(group: JsonObject) =
     )
 
 /**
- * The Time tracker over one day or one week, or null for an item in a shape the phone does not know (a kind or a
- * period it has no name for, an answer the computer could not count).
+ * The Time tracker over one day or one week, or null for an item in a shape the phone does not know (a period
+ * it has no name for, an answer the computer could not count).
  */
 internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
     readOrNull {
-        item.text("kind").takeIf { it == "tracker" }.required()
         val answer = (item["answer"] as? JsonObject).required()
         TimeTrackerPeriod(
             span = enumOf<TrackerSpan>(item.text("period")).required(),

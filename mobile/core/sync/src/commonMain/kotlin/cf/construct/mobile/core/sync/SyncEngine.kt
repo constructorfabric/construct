@@ -7,7 +7,6 @@ import cf.construct.mobile.core.connection.ComputerReach
 import cf.construct.mobile.core.database.CopyChanged
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
-import cf.construct.mobile.core.database.DashboardUpdate
 import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.SyncRecord
 import kotlinx.coroutines.CancellationException
@@ -71,9 +70,8 @@ interface Syncer {
  * twice and loses nothing.
  *
  * The kinds that are GTS types ([types] come from the computer, [sources] go to it) are read and sent by one path
- * that knows none of them (see [SyncType]). The dashboard, and the suggestions of a computer before format 8, have
- * their own commands. The Memory and the chats of an older computer go by its commands too, below the path (see
- * [withTypes]).
+ * that knows none of them (see [SyncType]). An older computer is asked for them with its commands, below the path (see
+ * [withTypes]). Only the suggestions of a computer before format 8 are read beside it.
  *
  * It also holds the rules of the two things that empty a copy: a computer that erased everything about the person
  * (its reset marker differs from the one the copy kept: the copy is emptied, the chats started on the phone too,
@@ -84,7 +82,7 @@ class SyncEngine(
     private val copy: CopyStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> String = { Clock.System.now().toString() },
-    private val types: List<SyncType> = listOf(Things(copy), Chats(copy, now), SuggestionCards(copy)),
+    private val types: List<SyncType> = listOf(Things(copy), Chats(copy, now), SuggestionCards(copy), Dashboard(copy)),
     private val sources: List<SyncSource> =
         listOf(ChatDeletes(copy), SuggestionActions(copy), ChatTurns(copy, now)),
 ) : Syncer {
@@ -135,9 +133,8 @@ class SyncEngine(
                     computer = identity,
                     syncedAt = now(),
                     resetMarker = marker,
-                    // The types come here, before the dashboard, so that the steps are in the order of [SyncStep].
+                    // The types are in the order of [SyncStep].
                     types = channel.withTypes(check).typeUpdates(types, check, progress),
-                    dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
                     suggestions =
                         changed(check.suggestions.takeIf { check.format < FORMAT_TYPES }, record.suggestionsToken) {
                             channel.suggestions()
@@ -148,35 +145,6 @@ class SyncEngine(
         } catch (_: Cut) {
             null
         }
-
-    private fun dashboard(
-        channel: ComputerChannel,
-        progress: (StepProgress) -> Unit,
-    ): DashboardUpdate {
-        progress(StepProgress(SyncStep.DASHBOARD))
-        val document = channel.document()
-        // The step counts the numbers, as it does at the end, and not the Time tracker items beside them.
-        val read =
-            channel.pages("sync-dashboard", token = document.token, counted = { dashboardNumbers(it) != null }) {
-                progress(StepProgress(SyncStep.DASHBOARD, copied = it))
-            }
-        val numbers = read.items.mapNotNull(::dashboardNumbers)
-        val behind = read.items.mapNotNull(::trackerSessions).toMap()
-        val parts = read.items.mapNotNull(::trackerTaskPart)
-        val tracker =
-            read.items.mapNotNull(::timeTrackerPeriod).map { period ->
-                val withSessions = behind[period.span to period.start]?.let { period.copy(sessions = it) } ?: period
-                withSessions.withWholeTasks(parts)
-            }
-        progress(StepProgress(SyncStep.DASHBOARD, numbers.size, numbers.size, done = true))
-        return DashboardUpdate(
-            read.token,
-            document.zone,
-            document.document?.let(::dashboardDocument),
-            numbers,
-            tracker,
-        )
-    }
 
     /** One transaction of the copy. A copy that moved on, or cannot be written, is a sync that is cut. */
     @Suppress("TooGenericExceptionCaught")

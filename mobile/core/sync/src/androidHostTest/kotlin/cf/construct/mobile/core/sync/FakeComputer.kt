@@ -228,7 +228,8 @@ class FakeComputer(
         val type = request["type"]!!.jsonPrimitive.content
         val held = types()[type]
         return when {
-            request.isOfMemory() && typesMemory -> memoryAnswer(type, request)
+            type in MEMORY_TYPES && typesMemory -> memoryAnswer(type, request)
+            type in DASHBOARD_TYPES && typesDashboard -> dashboardAnswer(type, request)
             type == LINE_TYPE && typesChats -> linesAnswer(request["of"]!!.jsonPrimitive.content, request)
             held == null -> failure("unknown type")
             else -> part(request, tokenOf(type, held), held)
@@ -242,6 +243,15 @@ class FakeComputer(
     ): JsonObject {
         val held = memoryObjects(facts).getValue(type)
         return part(request, factsToken(), held.map { objectJson(type, it.id, it.body) })
+    }
+
+    /** The page, the numbers and the Time tracker have one token too. */
+    private fun dashboardAnswer(
+        type: String,
+        request: JsonObject,
+    ): JsonObject {
+        val held = dashboardObjects(numbers, document, zone).getValue(type)
+        return part(request, dashboardToken(), held.map { objectJson(type, it.id, it.body) })
     }
 
     private fun linesAnswer(
@@ -258,6 +268,7 @@ class FakeComputer(
     ) = when (type) {
         CHAT_TYPE -> chatsToken()
         THING_TYPE -> factsToken()
+        NUMBERS_TYPE -> dashboardToken()
         else -> "$type ${held.hashCode()}"
     }
 
@@ -270,16 +281,22 @@ class FakeComputer(
         when {
             request.command() in CHAT_COMMANDS -> !typesChats
             request.command() == "sync-facts" -> !typesMemory
-            else -> asOlderCommand(request) === request || if (request.isOfMemory()) typesMemory else typesChats
+            request.command() in DASHBOARD_COMMANDS -> !typesDashboard
+            request.text("type") in MEMORY_TYPES -> typesMemory
+            request.text("type") in DASHBOARD_TYPES -> typesDashboard
+            else -> asOlderCommand(request) === request || typesChats
         }
-
-    private fun JsonObject.isOfMemory() = text("type") in setOf(THING_TYPE, LINK_TYPE, LEARNED_TYPE)
 
     /** False makes it a computer that has types, and the chats by their older commands only. */
     var chatsAsTypes = true
 
     /** False makes it a computer that has types, and its Memory by the older command only. */
     var memoryAsTypes = true
+
+    /** False makes it a computer that has types, and its dashboard by the older commands only. */
+    var dashboardAsTypes = true
+
+    private val typesDashboard get() = dashboardAsTypes && format >= FORMAT_TYPES
 
     private val typesMemory get() = memoryAsTypes && format >= FORMAT_TYPES
 
@@ -293,13 +310,11 @@ class FakeComputer(
         val headers = headers().map { it.asObject(CHAT_TYPE) }.takeIf { typesChats }
         // The check names the things only: the links and what was learned are read with them.
         val things = emptyList<JsonObject>().takeIf { typesMemory }
+        // And the numbers only of the dashboard.
+        val counted = emptyList<JsonObject>().takeIf { typesDashboard }
         return others +
-            listOf(CARD_TYPE to cards, CHAT_TYPE to headers, THING_TYPE to things).mapNotNull { (type, held) ->
-                held?.let {
-                    type to
-                        it
-                }
-            }
+            listOf(CARD_TYPE to cards, CHAT_TYPE to headers, THING_TYPE to things, NUMBERS_TYPE to counted)
+                .mapNotNull { (type, held) -> held?.let { type to it } }
     }
 
     /** The turns or the delete of a chat, taken as the older command takes them and answered with the chat. */
@@ -322,11 +337,13 @@ class FakeComputer(
         }
     }
 
-    /** The older command for what a request for a type of the chats or of the Memory asks; any other as it is. */
+    /** The older command for what a request for a type of a part asks; any other as it is. */
     private fun asOlderCommand(request: JsonObject): JsonObject {
         val older =
             when ((request["type"] as? JsonPrimitive)?.content) {
-                THING_TYPE, LINK_TYPE, LEARNED_TYPE -> "sync-facts"
+                in MEMORY_TYPES -> "sync-facts"
+                PAGE_TYPE -> "sync-document"
+                in DASHBOARD_TYPES -> "sync-dashboard"
                 CHAT_TYPE -> "sync-chats"
                 LINE_TYPE -> "sync-chat"
                 TURNS_TYPE -> "sync-push-chat"
@@ -700,6 +717,7 @@ class FakeComputer(
 
 private const val MAX_PUSH_TURNS = 200
 private val CHAT_COMMANDS = setOf("sync-chats", "sync-chat", "sync-push-chat", "sync-delete-chat")
+private val DASHBOARD_COMMANDS = setOf("sync-dashboard", "sync-document")
 private const val MAX_LINE_BYTES = 16 * 1024
 internal const val TITLE_LENGTH = 40
 

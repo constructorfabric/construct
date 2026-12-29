@@ -73,8 +73,12 @@ class CopySyncTest {
         computer,
         at,
         marker,
-        dashboard,
-        types = listOfNotNull(facts?.let(store::factsOf), chats?.let(store::chatsOf)),
+        types =
+            listOfNotNull(
+                facts?.let(store::factsOf),
+                chats?.let(store::chatsOf),
+                dashboard?.let(store::dashboardOf),
+            ),
     )
 
     private fun startPhoneChat() =

@@ -141,7 +141,6 @@ class CopyUpdate(
     val computer: String,
     val syncedAt: String,
     val resetMarker: String?,
-    val dashboard: DashboardUpdate? = null,
     val suggestions: SuggestionsUpdate? = null,
     val types: List<TypeUpdate> = emptyList(),
     val format: Int = 0,
