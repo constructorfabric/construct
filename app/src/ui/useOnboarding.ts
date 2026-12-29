@@ -3,16 +3,22 @@ import { refreshSettings } from './queries/settings';
 import { useCommands } from './queries/commands';
 import { useState } from 'react';
 import type { AgentStatus } from '../agent-status';
+import { grantsToGive } from '../screen-grants';
 
 /**
  * Where the first-run walk-through stands. `start`: the greeting and the question whether to set
  * Construct up now; nothing is collected. `later`: the answer was Later, nothing is saved and the
  * question comes back at the next start. `pick`: the question of what may be read, and nothing
- * is collected until it is answered. `read`: the answer was Allow; the tools it names are shown
- * with how they stand and the first read of the recent sessions waits for Start. `declined`: the
- * answer was no, and the walk-through ends there.
+ * is collected until it is answered. `grants`: the answer was Allow with apps and websites, and a
+ * permission of the system is not given; the permissions are shown one at a time, and nothing else
+ * is shown until the person leaves the step. `read`: the answer was Allow; the tools it names are
+ * shown with how they stand and the first read of the recent sessions waits for Start. `declined`:
+ * the answer was no, and the walk-through ends there.
  */
-export type OnboardingStage = 'start' | 'later' | 'pick' | 'read' | 'declined';
+export type OnboardingStage = 'start' | 'later' | 'pick' | 'grants' | 'read' | 'declined';
+
+/** How the person left the permissions step: with nothing left to give, or without the permissions. */
+export type GrantsAnswer = 'continue' | 'without';
 
 export interface OnboardingState {
   readonly stage: OnboardingStage;
@@ -30,6 +36,10 @@ export interface OnboardingState {
   readonly begin: () => void;
   /** Later to the first question: nothing is saved. */
   readonly later: () => void;
+  /** The answer to the permissions step: null before it, and when the step was not needed. */
+  readonly grantsAnswer: GrantsAnswer | null;
+  /** Leaves the permissions step: on to the tools and the first read. */
+  readonly leaveGrants: (answer: GrantsAnswer) => void;
 }
 
 /**
@@ -53,6 +63,7 @@ export function useOnboarding(
   const chosen = Object.fromEntries(asked.map((source) => [source, switched[source] ?? false]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [grantsAnswer, setGrantsAnswer] = useState<GrantsAnswer | null>(null);
   // An Allow that turns the saved switch from off to on needs the agent's Construct host, and the
   // agent refuses it until the host is up. With the switch on, as on a new install, it saves at once.
   const starting =
@@ -71,8 +82,11 @@ export function useOnboarding(
     if (result.ok) {
       refreshSettings(client, result);
       const collecting = allow && Object.values(chosen).some(Boolean);
+      // Apps and websites reads nothing until the system's permissions are given, so they come first.
+      const grants = status?.state === 'running' ? status.grants : undefined;
+      const asksGrants = chosen.screen === true && grantsToGive(grants);
       setError(null);
-      setStage(collecting ? 'read' : 'declined');
+      setStage(!collecting ? 'declined' : asksGrants ? 'grants' : 'read');
     } else {
       setError(result.error);
     }
@@ -94,6 +108,11 @@ export function useOnboarding(
     later: () => {
       setError(null);
       setStage('later');
+    },
+    grantsAnswer,
+    leaveGrants: (given) => {
+      setGrantsAnswer(given);
+      setStage('read');
     },
   };
 }
