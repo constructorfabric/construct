@@ -137,20 +137,20 @@ struct SuggestionsFailureRow: View {
     }
 }
 
-/// One suggestion of a list: its title, what its run is doing and where it was seen, and a note when its run needs a
-/// look. Pressing it opens the card.
+/// One suggestion of a list: its title, where it was seen, and a note when its run goes or needs a look. Pressing it
+/// opens the card.
 private struct SuggestionRowButton: View {
     let row: SuggestionRow
     let open: (String) -> Void
 
-    /// How many lines the second line of a row may take: what the run is doing, and where it was seen.
-    private static let subLines = 3
+    /// How many lines the second line of a row, where it was seen, may take.
+    private static let subLines = 2
 
     var body: some View {
         Button { open(row.id) } label: {
             DesignRow(
                 title: row.title,
-                sub: [row.latest, row.where].filter { !$0.isEmpty }.joined(separator: "\n"),
+                sub: row.where,
                 subLines: Self.subLines,
                 lead: { EmptyView() },
                 trail: {

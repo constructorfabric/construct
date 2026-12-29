@@ -31,9 +31,9 @@ import cf.construct.mobile.core.model.SuggestionGroup
 
 /**
  * Shows [state] and loads nothing: the three lists (New, In progress, Done) as chips with their counts, and the
- * suggestions of the chosen list as rows; the card of one is [SuggestionCardScreen]. A failed read shows its reason
- * above what is already on screen, the lists or an open card, with a button that calls [onRefresh]. The time of the
- * last sync and the computer being off are told by the frame of the page.
+ * suggestions of the chosen list as rows; the card of one is [SuggestionCardScreen], with the [steps] of its run. A
+ * failed read shows its reason above what is already on screen, the lists or an open card, with a button that calls
+ * [onRefresh]. The time of the last sync and the computer being off are told by the frame of the page.
  */
 @Composable
 fun SuggestionsScreen(
@@ -43,13 +43,14 @@ fun SuggestionsScreen(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
     actions: SuggestionActions = SuggestionActions(),
+    steps: StepsState = StepsState(),
 ) {
     val card = state.card
     Column(modifier.fillMaxSize()) {
         if (state.failure != null) FailureRow(state.failure, onRefresh)
         when {
             card != null -> {
-                SuggestionCardScreen(card, Modifier.weight(1f), actions)
+                SuggestionCardScreen(card, Modifier.weight(1f), actions, steps.of(card.id))
             }
 
             !state.read && state.failure == null -> {
@@ -129,10 +130,9 @@ private fun SuggestionRowItem(
     row: SuggestionRow,
     onOpen: (String) -> Unit,
 ) {
-    val sub = listOf(row.latest, row.where).filter { it.isNotEmpty() }.joinToString("\n")
     DesignRow(
         title = row.title,
-        sub = sub,
+        sub = row.where,
         subMaxLines = ROW_LINES,
         onClick = { onOpen(row.id) },
         trail = {
@@ -142,8 +142,8 @@ private fun SuggestionRowItem(
     )
 }
 
-/** How many lines the second line of a row may take: what the run is doing, and where it was seen. */
-private const val ROW_LINES = 3
+/** How many lines the second line of a row, where it was seen, may take. */
+private const val ROW_LINES = 2
 
 private fun SuggestionsState.countOf(group: SuggestionGroup): Int =
     when (group) {

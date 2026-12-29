@@ -24,6 +24,7 @@ final class SuggestionSyncTests: ComputerTestCase {
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
 
         verifyDoItRunsAtOnce()
+        try verifyTheStepsShowAsTheRunGoes(fixture)
         try verifyAReplyGoesOnWithTheRun(fixture)
         try verifyTheFinalMessageAndClose(fixture)
         verifyARefusalAndDismiss()
@@ -39,14 +40,31 @@ final class SuggestionSyncTests: ComputerTestCase {
         XCTAssertTrue(app.staticTexts[working].waitForExistence(timeout: 20), "the press was not sent at once")
         XCTAssertFalse(runButton.exists)
         XCTAssertFalse(app.buttons["suggestion-close"].exists)
-        shot("suggestion-running")
+        XCTAssertTrue(app.staticTexts["Starting up…"].waitForExistence(timeout: 10))
+        shot("suggestion-starting")
     }
 
-    /// A finished run takes a reply: the words go to the computer at once, and the run goes on.
+    /// What the run does shows on the open card by itself, the last steps first and the others when asked.
+    private func verifyTheStepsShowAsTheRunGoes(_ fixture: NWEndpoint.Port) throws {
+        _ = try exchange("work", with: fixture)
+        XCTAssertTrue(app.staticTexts["Writing decks/pricing.md"].waitForExistence(timeout: 10), "no step came")
+        XCTAssertFalse(app.staticTexts["Starting up…"].exists)
+        let first = app.staticTexts["I will look at the last deck first."]
+        XCTAssertFalse(first.exists)
+        shot("suggestion-running")
+        app.buttons["Show earlier steps (1 more)"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        app.buttons["Show less"].tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+    }
+
+    /// The end of the run shows on the open card by itself. It takes a reply: the words go to the computer at once, and
+    /// the run goes on.
     private func verifyAReplyGoesOnWithTheRun(_ fixture: NWEndpoint.Port) throws {
         _ = try exchange("finish", with: fixture)
-        startAgain()
-        openCard("Send the pricing deck", in: "Done")
+        let message = app.staticTexts["The deck is in your drafts."]
+        XCTAssertTrue(message.waitForExistence(timeout: 15), "the end of the run did not come by itself")
+        XCTAssertFalse(app.staticTexts["What Construct is doing"].exists)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.label, "Tell Construct what to change")
         XCTAssertFalse(app.buttons["suggestion-send"].isEnabled)
@@ -54,6 +72,8 @@ final class SuggestionSyncTests: ComputerTestCase {
         press(app.buttons["suggestion-send"])
         XCTAssertTrue(app.staticTexts[working].waitForExistence(timeout: 20), "the reply was not sent at once")
         XCTAssertFalse(field.exists)
+        XCTAssertTrue(app.staticTexts["You asked for changes"].waitForExistence(timeout: 10))
+        XCTAssertFalse(message.exists, "the last run's message is not what this one does")
         shot("suggestion-reply-running")
     }
 

@@ -98,7 +98,6 @@ class SuggestionsHolderTest {
                     .single()
             assertEquals("s-invoice", working.id)
             assertEquals(RowNote.WORKING, working.note)
-            assertEquals("Reading the invoice thread", working.latest)
             assertEquals("Seen in Mail, 3 h ago", working.where)
 
             holder.showGroup(SuggestionGroup.DONE)
@@ -108,7 +107,6 @@ class SuggestionsHolderTest {
                     .single()
             assertEquals("s-review", done.id)
             assertEquals("18 h ago", done.where.substringAfter(", "))
-            assertEquals("", done.latest)
         }
 
     @Test
@@ -164,7 +162,6 @@ class SuggestionsHolderTest {
             val card = assertNotNull(holder.state.value.card)
             assertEquals("Your idea", card.byline)
             assertEquals(RowNote.WORKING, card.note)
-            assertEquals("Reading the invoice thread", card.working)
             assertTrue(card.options.isEmpty())
         }
 

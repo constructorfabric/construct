@@ -117,6 +117,15 @@ final class Composition: ObservableObject {
         return PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())
     }
 
+    /// Asks the paired computer what the run of a suggestion has done so far; gives the sample steps where the
+    /// suggestions are the sample too.
+    var stepsReader: StepsReader {
+        #if DEBUG && targetEnvironment(simulator)
+        if construct is FakeConstruct { return FakeSteps() }
+        #endif
+        return ComputerSteps(computer: phoneConnection)
+    }
+
     #if DEBUG && targetEnvironment(simulator)
     /// The launch argument that picks what the suggestions of `FakeConstruct` are, for the pictures of the states the
     /// sample does not have: `--design-shots-suggestions=waiting`.

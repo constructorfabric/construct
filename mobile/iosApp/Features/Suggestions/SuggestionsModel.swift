@@ -18,24 +18,38 @@ struct SuggestionsActions {
     let sendWords: () -> Void
 }
 
-/// Owns the holder of the Suggestions page and the scope its reads run in, and closes the scope with the page. The
-/// page reads only the copy on the phone, so it works with the computer off, and a press is written into that copy for
-/// the next sync to take. A sync that changes the copy shows by itself, and `refresh()` starts the watch again, which
-/// words the times again for the time now.
+/// Owns the holder of the Suggestions page, the one that follows the run of the open card, and the scope they run in,
+/// and closes the scope with the page. The page reads only the copy on the phone, so it works with the computer off,
+/// and a press is written into that copy for the next sync to take. A sync that changes the copy shows by itself, and
+/// `refresh()` starts the watch again, which words the times again for the time now.
 @MainActor
 final class SuggestionsModel: ObservableObject {
     let state: FlowState<SuggestionsState>
+    let steps: FlowState<StepsState>
     private let holder: SuggestionsHolder
+    private let follower: StepsHolder
     private let scope = UiScope()
 
-    init(construct: Construct) {
+    init(construct: Construct, reader: StepsReader) {
         holder = SuggestionsHolder(construct: construct, scope: scope)
         state = FlowState(holder.state)
+        follower = StepsHolder(construct: construct, reader: reader, cards: holder.state, scope: scope)
+        steps = FlowState(follower.state)
     }
 
     /// What to do when a press was written down on the phone: the app syncs, so that it goes now if it can.
     func onActed(_ action: @escaping () -> Void) {
         holder.onActed = action
+    }
+
+    /// What to do when the run of the open card has ended and the phone's copy does not have its final message yet.
+    func onEnded(_ action: @escaping () -> Void) {
+        follower.onEnded = action
+    }
+
+    /// Whether the page is what the person sees: the run of a card is followed only then.
+    func setOnScreen(_ shown: Bool) {
+        follower.setOnScreen(shown: shown)
     }
 
     var actions: SuggestionsActions {

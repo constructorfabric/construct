@@ -3,11 +3,13 @@ import SwiftUI
 
 /// The card of one suggestion: what it is and who it is from, where it was seen and the words it was made from, what
 /// Construct knows about the work, and what Construct can do, with the buttons that do it. A suggestion in progress
-/// says that Construct is working on it; a done one shows what the run ended with. A part the suggestion does not have
-/// is left off, and a card the computer had to shorten says so at the top. A failed read shows its reason above the
-/// card.
+/// says that Construct is working on it and lists the steps of the run; a done one shows what the run ended with. A
+/// part the suggestion does not have is left off, and a card the computer had to shorten says so at the top. A failed
+/// read shows its reason above the card.
 struct SuggestionCardScreen: View {
     let card: SuggestionCard
+    /// What the run of a card in progress has done so far.
+    let steps: StepsState
     let failure: String?
     let actions: SuggestionsActions
 
@@ -20,9 +22,7 @@ struct SuggestionCardScreen: View {
                     VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
                         head
                         if card.cut { DesignAlert(text: SuggestionLabelsKt.CUT_NOTE, tone: .warning) }
-                        if !card.working.isEmpty || card.note == .working {
-                            DesignAlert(text: "Construct is working on it.", tone: .info, detail: card.working)
-                        }
+                        if card.note == .working { SuggestionSteps(steps: steps) }
                         if !card.summary.isEmpty { paragraph(card.summary) }
                         timeLines
                         Text(card.where)

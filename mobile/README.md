@@ -625,10 +625,10 @@ over a port on the loopback address, so no pairing secret is passed as a launch 
 
 `--suggestions` runs the iPhone test of the buttons and the field of a suggestion (`UITests/SuggestionSyncTests`) the
 same way. The program's file holds four suggestions, and the program takes a press by the rules of the agent but runs
-none: the script ends a run when the test asks. The app checks the computer by itself only every ten minutes in this
-run, so the test shows that a press is sent at once; that the final message comes back; that a reply to it goes on with
-the run; that a refusal is told in words; and that a press, and the person's own words, wait while the computer is off,
-also when the app is started again.
+none: the script adds steps to a run and ends it when the test asks. The app checks the computer by itself only every
+ten minutes in this run, so the test shows that a press is sent at once; that the steps of the run show on the open card
+as they come, and its final message when it ends; that a reply to it goes on with the run; that a refusal is told in
+words; and that a press, and the person's own words, wait while the computer is off, also when the app is started again.
 
 ## The test Simulator
 
@@ -701,6 +701,13 @@ has no field for an older one. Each press has an id that the phone makes once an
 does a press it knows only once, so an answer that was lost starts no second run. A press the computer refuses is
 off the list and the card says why; refused words are back in the field. The answer has the suggestion as it is now,
 which the copy takes at once.
+
+**What a run does shows live** (`StepsHolder` in `feature/suggestions`): while the card of a suggestion in progress is on
+screen, the app asks a computer of format 7 every three seconds for the steps after the last one it has
+(`sync-suggestion-steps`, read by `ComputerSteps`), on a channel of its own beside the sync. The card shows the last five
+and the earlier ones when asked. The steps are in memory only and go with the card. When the computer says that the run
+has ended, a check starts at once and brings the final message. A card that is not on screen asks nothing, and with an
+older computer it says only that Construct is working on it.
 
 `SyncHolder` in `feature/status` is the state the pages show. The iPhone app builds it (`App/SyncModel.swift`) and
 shows it in three places. The loading screen of the first copy (`Features/Status/FirstCopyScreen.swift`) lies over
