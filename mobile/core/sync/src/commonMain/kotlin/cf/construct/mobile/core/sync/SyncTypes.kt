@@ -26,6 +26,9 @@ interface SyncType {
     /** The step of the sync that reading this type is, when the person is told how far it is. */
     val step: SyncStep? get() = null
 
+    /** Whether the [step] counts this object while the pages come: one the phone cannot read is not copied. */
+    fun counts(one: SyncedObject): Boolean = true
+
     /** The token the copy keeps for the objects it holds; null when it holds none of them. */
     fun keptToken(): String?
 
@@ -53,6 +56,12 @@ interface TypeReader {
         type: String,
         from: Int = 0,
     ): List<SyncedObject>
+
+    /**
+     * Every object of another [type] that the computer keeps with these and has no token of its own for, as they are at
+     * [token]: when they changed meanwhile, all of it is read again.
+     */
+    fun beside(type: String): List<SyncedObject>
 
     /** Tells how many objects of the [SyncType.step] are copied, of how many. */
     fun progress(
@@ -110,7 +119,7 @@ private fun ComputerChannel.typeUpdate(
         done: Boolean = false,
     ) = type.step?.let { progress(StepProgress(it, copied, total, done)) } ?: Unit
     tell()
-    val read = objects(type.id) { tell(it) }
+    val read = objects(type.id, counted = { syncedObject(it)?.let(type::counts) == true }) { tell(it) }
     val more =
         object : TypeReader {
             override val token = read.token
@@ -120,6 +129,8 @@ private fun ComputerChannel.typeUpdate(
                 type: String,
                 from: Int,
             ) = objects(type, owner, from, token).items.mapNotNull(::syncedObject)
+
+            override fun beside(type: String) = objects(type, token = token).items.mapNotNull(::syncedObject)
 
             override fun progress(
                 copied: Int,
@@ -136,9 +147,10 @@ private fun ComputerChannel.objects(
     owner: String? = null,
     from: Int = 0,
     token: String? = null,
+    counted: (JsonObject) -> Boolean = { true },
     onItems: (Int) -> Unit = {},
 ): Pages =
-    allPages(from, token, onItems = onItems) { after, pinned ->
+    allPages(from, token, counted, onItems) { after, pinned ->
         page(
             buildJsonObject {
                 put("cmd", OBJECTS)

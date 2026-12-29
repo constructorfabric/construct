@@ -36,10 +36,12 @@ The copy keeps the dashboard types and the values of the profile's things as JSO
 a field needs no migration; adding a required field or renaming a field or a constant does
 (`core/database`), like a column change.
 
-The linked profile is kept in the `thing`, `link` and `learned` tables: the things of the computer's profile
-(`sync-facts` sends them as `thing` items), the links between them and the tools that taught the profile each one.
-The `fact` items that the same command still sends first are the old four-category facts, and the copy ignores them,
-unless the page has no `thing` at all (a computer that cannot serve the profile): then they are kept as things.
+The linked profile is kept in the `thing`, `link` and `learned` tables: the things of the computer's profile, the links
+between them and the tools that taught the profile each one. Each is a type of the sync (`MemoryTypes`), and the three
+are read at one state of the profile. A computer that has no types of the Memory sends all of it with `sync-facts`,
+which `OlderMemory` puts in the place of the types. The `fact` items that this command sends first are the old
+four-category facts, and the copy ignores them, unless there is no `thing` at all (a computer that cannot serve the
+profile): then they are things.
 The chat gets the things grouped by kind, as the computer's own profile route gives them, also when the computer is
 off. Version 5 of the copy dropped the old facts and forgot their token, so the next sync copies the profile whole.
 
@@ -716,9 +718,10 @@ objects of one in pages, and `sync-put` gives the computer one. The engine reads
 on each side and its tables in the copy (`removeComputerData` empties them, and `CopyRemovalTest` fails for one that
 nothing empties). The suggestions and the presses on them are types (`SuggestionTypes`), and so are the chats
 (`ChatTypes`, `ChatTurns`): a chat, its lines (they belong to it: `of` in `sync-objects` names the chat), the turns the
-phone wrote in one, and its delete. A type is read with a `TypeReader`, which reads what belongs to its objects at the
-same state. A computer that has no types of the chats is asked by its older commands, which `OlderChats` puts in the
-place of the types, so the rules of the chats are written once. A press from before the presses had ids, and the other
+phone wrote in one, and its delete. The Memory is three more (`MemoryTypes`). A type is read with a `TypeReader`, which
+reads what belongs to its objects, or is kept beside them, at the same state. A computer that has no types of the chats
+or of the Memory is asked by its older commands, which `OlderChats` and `OlderMemory` put in the place of the types, so
+the rules of each kind are written once. A press from before the presses had ids, and the other
 kinds, still go by the commands of their own.
 
 **What a run does shows live** (`StepsHolder` in `feature/suggestions`): while the card of a suggestion in progress is on

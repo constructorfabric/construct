@@ -57,21 +57,21 @@ internal class Pages(
  * phone, one of format 2 takes the phone's chats and turns, and one of format 3 takes its deletes too.
  */
 internal class Check(
-    val facts: String?,
     val dashboard: String?,
     val suggestions: String?,
     val reset: String?,
     val format: Int,
     /**
-     * The token of each type the computer can give now, by the id of the type. A computer that has the chats by its
-     * older commands ([typedChats] is false) has their token here too.
+     * The token of each type the computer can give now, by the id of the type. What the computer has by its older
+     * commands only (see [OLDER_PARTS]) has its token here too.
      */
     val types: Map<String, String> = emptyMap(),
-    val typedChats: Boolean = false,
+    /** The types the computer names itself. */
+    val typed: Set<String> = emptySet(),
 ) {
     /** True when the computer takes objects of [type]. */
     fun takes(type: String): Boolean =
-        if (typedChats || type !in CHATS_SENT) format >= FORMAT_TYPES else olderTakes(type, format)
+        if (CHAT_TYPE in typed || type !in CHATS_SENT) format >= FORMAT_TYPES else olderTakes(type, format)
 }
 
 private val CHATS_SENT = setOf(TURNS_TYPE, DELETE_TYPE)
@@ -94,17 +94,18 @@ internal fun ComputerChannel.check(): Check {
     // A check that fails is not a part that fails: nothing can be said of the parts, so the sync is cut.
     if (reply["ok"] != JsonPrimitive(true)) throw Cut()
     val tokens = reply["tokens"] as? JsonObject ?: throw Cut()
-    val types = reply["types"] as? JsonObject
-    val typedChats = types != null && CHAT_TYPE in types
-    val olderChats = tokens.text("chats")?.takeUnless { typedChats }?.let { mapOf(CHAT_TYPE to it) }
+    val named = (reply["types"] as? JsonObject) ?: JsonObject(emptyMap())
+    val older =
+        OLDER_PARTS.filterKeys { it !in named }.mapNotNull { (type, part) ->
+            tokens.text(part)?.let { type to it }
+        }
     return Check(
-        facts = tokens.text("facts"),
         dashboard = tokens.text("dashboard"),
         suggestions = tokens.text("suggestions"),
         reset = reply.text("reset"),
         format = reply.number("format") ?: 1,
-        types = types?.texts().orEmpty() + olderChats.orEmpty(),
-        typedChats = typedChats,
+        types = named.texts() + older,
+        typed = named.keys,
     )
 }
 

@@ -533,7 +533,6 @@ class CopyStore(
         queries.transaction {
             if (syncRecord().computer != update.computer) throw CopyChanged()
             queries.startSync()
-            update.facts?.let(::applyFacts)
             update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
             // An older computer changes what a type holds by the older commands: its token says nothing of it any more.
@@ -545,18 +544,20 @@ class CopyStore(
             queries.saveFirstCopyDone()
         }
 
-    private fun applyFacts(update: FactsUpdate) {
-        val held = facts()
-        val profile = update.profile
-        if (held.facts != profile.facts || held.links != profile.links || held.learned != profile.learned) {
-            writeProfile(profile)
-            // The computer gives no version that fits the stream of the profile, so the copy counts its own: each
-            // change is the next version, and that is what makes the stream give the page the new profile. Nothing on
-            // the profile, no version.
-            queries.saveMemoryVersion(if (profile.facts.isEmpty()) null else (held.version ?: 0L) + 1L)
+    /** The linked profile of the computer is now this. */
+    fun replaceFacts(update: FactsUpdate) =
+        queries.transaction {
+            val held = facts()
+            val profile = update.profile
+            if (held.facts != profile.facts || held.links != profile.links || held.learned != profile.learned) {
+                writeProfile(profile)
+                // The computer gives no version that fits the stream of the profile, so the copy counts its own: each
+                // change is the next version, and that is what makes the stream give the page the new profile.
+                // Nothing on the profile, no version.
+                queries.saveMemoryVersion(if (profile.facts.isEmpty()) null else (held.version ?: 0L) + 1L)
+            }
+            queries.saveFactsToken(update.token)
         }
-        queries.saveFactsToken(update.token)
-    }
 
     /** The chats of the computer are now these. What the phone has of its own in them stays, see [ChatsUpdate]. */
     fun replaceChats(update: ChatsUpdate) =

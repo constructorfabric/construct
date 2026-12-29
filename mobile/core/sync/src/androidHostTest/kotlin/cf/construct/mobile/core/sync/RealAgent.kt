@@ -91,6 +91,9 @@ class MadeUpData(
     val file: File,
 ) {
     var facts = listOf<JsonObject>()
+
+    /** What the program knows of a thing beside its value, by the id of the thing: its links and what taught it. */
+    var details = JsonObject(emptyMap())
     var chats = listOf<JsonObject>()
     var sessions = listOf<JsonObject>()
 
@@ -110,6 +113,7 @@ class MadeUpData(
                         put("version", facts.size + chats.size)
                         put("items", JsonArray(facts))
                         put("profile", JsonArray(facts))
+                        put("details", details)
                     },
                 )
                 put("chats", JsonArray(chats))

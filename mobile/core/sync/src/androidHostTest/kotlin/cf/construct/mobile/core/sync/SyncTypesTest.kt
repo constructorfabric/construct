@@ -178,10 +178,10 @@ class SyncTypesTest {
             computer.objects[NOTE_TYPE] = listOf(note("a", "one"))
             synced()
             computer.objects.clear()
-            computer.facts = listOf(fact("f1"))
+            computer.zone = "Asia/Tokyo"
             synced()
             assertEquals(mapOf("a" to "one"), notes.held)
-            assertEquals(listOf("f1"), copy.facts().facts.map { it.factId })
+            assertEquals("Asia/Tokyo", copy.syncRecord().zone)
         }
 
     @Test
@@ -226,7 +226,7 @@ class SyncTypesTest {
                 """{"ok":true,"type":"$NOTE_TYPE","object":{"text":"one"}}""" to PutAnswer.Unread,
                 """{"ok":true,"id":"a","object":null}""" to PutAnswer.Unread,
             )
-        val check = Check(null, null, null, null, FORMAT_TYPES)
+        val check = Check(null, null, null, FORMAT_TYPES)
         for ((reply, meaning) in replies) {
             val channel =
                 object : ComputerChannel {

@@ -9,9 +9,7 @@ import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
 import cf.construct.mobile.core.database.DashboardUpdate
 import cf.construct.mobile.core.database.FORMAT_TYPES
-import cf.construct.mobile.core.database.FactsUpdate
 import cf.construct.mobile.core.database.SyncRecord
-import cf.construct.mobile.core.model.MemoryFacts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -73,8 +71,8 @@ interface Syncer {
  * twice and loses nothing.
  *
  * The kinds that are GTS types ([types] come from the computer, [sources] go to it) are read and sent by one path
- * that knows none of them (see [SyncType]). The facts and the dashboard, and the suggestions of a computer before
- * format 8, have their own commands. The chats of an older computer go by its commands too, below the path (see
+ * that knows none of them (see [SyncType]). The dashboard, and the suggestions of a computer before format 8, have
+ * their own commands. The Memory and the chats of an older computer go by its commands too, below the path (see
  * [withTypes]).
  *
  * It also holds the rules of the two things that empty a copy: a computer that erased everything about the person
@@ -86,7 +84,7 @@ class SyncEngine(
     private val copy: CopyStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> String = { Clock.System.now().toString() },
-    private val types: List<SyncType> = listOf(Chats(copy, now), SuggestionCards(copy)),
+    private val types: List<SyncType> = listOf(Things(copy), Chats(copy, now), SuggestionCards(copy)),
     private val sources: List<SyncSource> =
         listOf(ChatDeletes(copy), SuggestionActions(copy), ChatTurns(copy, now)),
 ) : Syncer {
@@ -137,7 +135,6 @@ class SyncEngine(
                     computer = identity,
                     syncedAt = now(),
                     resetMarker = marker,
-                    facts = changed(check.facts, record.factsToken) { facts(channel, progress) },
                     // The types come here, before the dashboard, so that the steps are in the order of [SyncStep].
                     types = channel.withTypes(check).typeUpdates(types, check, progress),
                     dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
@@ -151,30 +148,6 @@ class SyncEngine(
         } catch (_: Cut) {
             null
         }
-
-    private fun facts(
-        channel: ComputerChannel,
-        progress: (StepProgress) -> Unit,
-    ): FactsUpdate {
-        progress(StepProgress(SyncStep.MEMORY))
-        // The step counts the facts the person has, the things of the profile, and not the old facts that come
-        // first on the page or the links and sources that come after the things.
-        val read =
-            channel.pages("sync-facts", counted = { thing(it) != null }) {
-                progress(StepProgress(SyncStep.MEMORY, copied = it))
-            }
-        // A page with no thing at all comes from a computer that cannot serve the linked profile: its facts are kept
-        // as things, so the copy is not left empty (and not stuck empty under the token of that page).
-        val things = read.items.mapNotNull(::thing).ifEmpty { read.items.mapNotNull(::legacyFact) }
-        val ids = things.mapTo(HashSet()) { it.factId }
-        // A link or a source of a thing that is not in the copy would point at nothing.
-        val links = read.items.mapNotNull(::link).filter { it.from in ids && it.to in ids }
-        val learned = read.items.mapNotNull(::learned).filter { it.factId in ids }
-        // The last count is of the things the copy keeps. With things on the page it is the count the pages came
-        // with, so the two agree; a computer that sends only old facts has them counted once they are all here.
-        progress(StepProgress(SyncStep.MEMORY, things.size, things.size, done = true))
-        return FactsUpdate(read.token, MemoryFacts(things, null, links, learned))
-    }
 
     private fun dashboard(
         channel: ComputerChannel,
