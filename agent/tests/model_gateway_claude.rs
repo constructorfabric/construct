@@ -644,6 +644,59 @@ async fn a_call_that_hangs_ends_as_an_unreachable_api_does() {
 }
 
 #[tokio::test]
+async fn an_answer_is_given_when_claude_says_it_and_a_claude_that_stays_is_ended() {
+    // Claude Code ends its answer with a new line and then stays for most of a second; this one
+    // would stay longer than the attempt may take.
+    let script = format!(
+        "echo $$ > \"$d/pid.txt\"\n{}\necho\nexec sleep 30",
+        result("Noted.")
+    );
+    let rig = Rig::new(&script, 5 * SECOND);
+    let response = rig.call(plain()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["choices"][0]["message"]["content"], "Noted.");
+    assert_eq!(rig.runs(), 1);
+    let pid = rig.read("pid.txt").trim().parse().unwrap();
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    for _ in 0..100 {
+        if rustix::process::test_kill_process(pid).is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("claude is still running");
+}
+
+#[tokio::test]
+async fn a_claude_that_has_answered_may_end_by_itself() {
+    let script = format!(
+        "{}\necho\nsleep 0.2\necho ended > \"$d/ended.txt\"",
+        result("Noted.")
+    );
+    let rig = Rig::new(&script, 5 * SECOND);
+    assert_eq!(rig.call(plain()).await.status(), StatusCode::OK);
+    for _ in 0..100 {
+        if rig.read("ended.txt") == "ended\n" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("claude was killed before it ended");
+}
+
+#[tokio::test]
+async fn what_claude_says_on_stderr_after_an_error_result_is_heard() {
+    let failed = json!({ "type": "result", "subtype": "success", "is_error": true, "result": "" });
+    let rig = Rig::new(
+        &format!("echo '{failed}'\nsleep 0.2\necho 'Claude usage limit reached' >&2\nexit 1"),
+        5 * SECOND,
+    );
+    let response = rig.call(plain()).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn a_usage_limit_is_a_429_and_is_not_retried() {
     let script = format!(
         "printf '%s' '{}'",
