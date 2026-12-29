@@ -6,6 +6,8 @@ struct ChatMessagesScreen: View {
     let thread: ChatThread
     let actions: ChatActions
     let openSettings: () -> Void
+    /// Whether the end of the chat is in sight.
+    @State private var atEnd = true
 
     var body: some View {
         let visibleReply = Self.visibleReply(thread.reply, modelReady: state.modelReady)
@@ -47,10 +49,24 @@ struct ChatMessagesScreen: View {
                         Color.clear.frame(height: ConstructTheme.Space.none).id("end")
                     }
                     .padding(ConstructTheme.Space.large)
+                    .background {
+                        GeometryReader { content in
+                            let end = content.frame(in: .named("chat")).maxY
+                            Color.clear.onChange(of: end <= space.size.height + ConstructTheme.ControlSize.touch) {
+                                atEnd = $0
+                            }
+                        }
+                    }
                 }
+                .coordinateSpace(name: "chat")
                 .scrollDismissesKeyboard(.interactively)
                 .onAppear { reader.scrollTo("end", anchor: .bottom) }
-                .onChange(of: thread.messages) { _ in reader.scrollTo("end", anchor: .bottom) }
+                .onChange(of: thread.id) { _ in reader.scrollTo("end", anchor: .bottom) }
+                .onChange(of: newest) { [newest] now in
+                    // The person's own message and its answer are followed to the end; a line of a sync is only when
+                    // the end is in sight, so who reads further up stays there.
+                    if newest.answering || now.answering || atEnd { reader.scrollTo("end", anchor: .bottom) }
+                }
                 .onChange(of: visibleReply.map { onEnum(of: $0) }) { _ in
                     reader.scrollTo("end", anchor: .bottom)
                 }
@@ -58,6 +74,13 @@ struct ChatMessagesScreen: View {
         }
         .textSelection(.enabled)
     }
+
+    private struct Newest: Equatable {
+        let messages: [ChatMessage]
+        let answering: Bool
+    }
+
+    private var newest: Newest { Newest(messages: thread.messages, answering: state.answering) }
 
     static func visibleReply(_ reply: ChatReply?, modelReady: Bool) -> ChatReply? {
         let isMissing = (reply as? ChatReplyFailed)?.modelMissing == true

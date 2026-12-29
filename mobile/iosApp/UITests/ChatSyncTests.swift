@@ -16,6 +16,7 @@ final class ChatSyncTests: ModelChatTestCase {
         let address = try serve([
             .stream("The shoes go in the side pocket.", pause: 0),
             .stream("Socks, shirts and a jacket.", pause: 0),
+            .stream((1...40).map { "- Thing \($0)" }.joined(separator: "\n"), pause: 0),
             .stream("The hat goes on top.", pause: 0)
         ])
         app.launch()
@@ -30,6 +31,7 @@ final class ChatSyncTests: ModelChatTestCase {
 
         try goOnInAChatOfTheComputer(fixture)
         try startAChatTheComputerGoesOnIn(fixture)
+        try readFurtherUpWhileTheComputerGoesOn(fixture)
         try writeInAChatTheComputerWritesInToo(fixture)
         try deleteAChatOfTheComputer(fixture)
     }
@@ -54,6 +56,40 @@ final class ChatSyncTests: ModelChatTestCase {
         assertText("Add an umbrella: it rains there in May.", timeout: 30)
         assertText("Socks, shirts and a jacket.")
         shot("chat-sync-phone")
+    }
+
+    /// A person who reads further up in the open chat stays there when a line of the computer comes to its end.
+    private func readFurtherUpWhileTheComputerGoesOn(_ fixture: NWEndpoint.Port) throws {
+        let question = "Make it a long list"
+        send(question)
+        XCTAssertTrue(element(startingWith: "Thing 1").waitForExistence(timeout: 15), "no answer")
+        let asked = app.staticTexts[question]
+        for _ in 0..<4 { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertFalse(inSight(asked, app), "the page is not at the end")
+        for _ in 0..<6 where !inSight(asked, app) { app.scrollViews.firstMatch.swipeDown() }
+        XCTAssertTrue(inSight(asked, app), "the question is not in reach")
+        let place = placeAtRest(of: asked)
+        _ = try exchange("read", with: fixture)
+        let moved = expectation(for: NSPredicate { [asked] _, _ in
+            !asked.exists || abs(asked.frame.minY - place) > 1
+        }, evaluatedWith: nil)
+        moved.isInverted = true
+        wait(for: [moved], timeout: 12)
+        let added = app.staticTexts["And a towel."]
+        for _ in 0..<8 where !inSight(added, app) { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(inSight(added, app), "the line of the computer is not at the end")
+    }
+
+    /// Where the element is once the page has come to rest after a swipe.
+    private func placeAtRest(of element: XCUIElement) -> CGFloat {
+        var place = element.frame.minY
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.3)
+            let now = element.frame.minY
+            if now == place { break }
+            place = now
+        }
+        return place
     }
 
     /// Neither side loses a line: the phone's go to a chat of their own, a fork, and the computer's chat stays.
@@ -99,4 +135,12 @@ final class ChatSyncTests: ModelChatTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20), "no chat \(title) from \(origin)")
         row.tap()
     }
+}
+
+/// Whether the middle of the element is between the bar at the top and the field at the bottom. A row out of the page
+/// has no hit point to ask for.
+private func inSight(_ element: XCUIElement, _ app: XCUIApplication) -> Bool {
+    guard element.exists else { return false }
+    let page = app.scrollViews.firstMatch.frame.insetBy(dx: 0, dy: 60)
+    return page.contains(CGPoint(x: page.midX, y: element.frame.midY))
 }

@@ -547,6 +547,9 @@ def answer_chats(path, command, restart):
         if chat["origin"] != "phone":
             raise RuntimeError("The chat of the phone has another origin.")
         add_line(path, chat["id"], message("user", "Add an umbrella: it rains there in May."))
+    elif command == "read":
+        chat = wait_for_chat(path, lambda chat: [item["text"] for item in chat["items"]][-2:-1] == ["Make it a long list"])[0]
+        add_line(path, chat["id"], message("user", "And a towel."))
     elif command == "both":
         add_line(path, TRIP, message("user", "The tickets are in the blue folder."))
         restart()
