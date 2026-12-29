@@ -31,7 +31,8 @@ class ComputerTestCase: XCTestCase {
     func openChatHistory() {
         let button = app.navigationBars.buttons["Chat history"]
         if button.waitForExistence(timeout: 3) { button.tap() }
-        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the history did not open")
     }
 
     func chat(_ title: String) -> XCUIElement {

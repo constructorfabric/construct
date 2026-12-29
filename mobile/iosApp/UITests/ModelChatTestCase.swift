@@ -74,7 +74,8 @@ class ModelChatTestCase: ComputerTestCase {
     /// button before the Chat title of the bar goes back to the chat.
     func openHistory() {
         app.navigationBars.buttons["Chat history"].tap()
-        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the history did not open")
     }
 
     func send(_ text: String) {
