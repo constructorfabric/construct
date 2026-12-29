@@ -11,6 +11,12 @@
 //! file from before it existed is read as before and gets one; a file with no phones has no
 //! `reset`, so an older agent still reads it, but it refuses one that has the field.
 //!
+//! **The unpaired phones.** `unpaired-phones.json`, next to it, keeps the token hashes of the
+//! phones that were removed, so that one that was away at that moment is still told when it comes
+//! back (see the module above). It is a file of its own, which an older agent does not read. It
+//! holds the newest [`MAX_UNPAIRED`] hashes; one that cannot be read counts as empty, since it
+//! must not stop the phones that are paired.
+//!
 //! The phones live in this file, next to the certificate, and not in `settings.json`: the settings
 //! file is read and rewritten by the app's settings commands and holds the model key, while this
 //! one holds what proves a phone, and only the pairing code writes it.
@@ -31,6 +37,10 @@ use crate::host::write_private;
 /// File name inside the config directory.
 pub const FILE_NAME: &str = "phones.json";
 const VERSION: u32 = 1;
+/// File of the removed phones, inside the config directory.
+const UNPAIRED_FILE_NAME: &str = "unpaired-phones.json";
+/// How many removed phones are remembered.
+const MAX_UNPAIRED: usize = 64;
 /// The longest phone name that is kept, in characters.
 const MAX_NAME: usize = 64;
 
@@ -62,6 +72,13 @@ impl Default for Content {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unpaired {
+    version: u32,
+    token_hashes: Vec<String>,
+}
+
 /// What the app may know of a paired phone: never the token or its hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PhoneInfo {
@@ -84,6 +101,7 @@ impl From<&Phone> for PhoneInfo {
 /// The paired phones, in memory and in the file.
 pub struct Paired {
     path: PathBuf,
+    unpaired_path: PathBuf,
     phones: Mutex<Kept>,
     /// The id of each phone that was unpaired, for the channels it has open.
     revoked: broadcast::Sender<String>,
@@ -94,6 +112,25 @@ pub struct Paired {
 struct Kept {
     phones: Vec<Phone>,
     reset: Option<String>,
+    /// The token hashes of the removed phones, oldest first.
+    unpaired: Vec<String>,
+}
+
+fn read_unpaired(path: &Path) -> Vec<String> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Unpaired>(&bytes).ok())
+        .filter(|content| content.version == VERSION)
+        .map_or_else(Vec::new, |content| content.token_hashes)
+}
+
+fn write_unpaired(path: &Path, token_hashes: &[String]) -> Result<(), Error> {
+    let content = Unpaired {
+        version: VERSION,
+        token_hashes: token_hashes.to_vec(),
+    };
+    let data = serde_json::to_vec(&content).map_err(|_| Error::Storage)?;
+    write_private(path, &data).map_err(|_| Error::Storage)
 }
 
 fn new_marker() -> Result<String, Error> {
@@ -149,11 +186,14 @@ impl Paired {
                 Kept {
                     phones: content.phones,
                     reset: content.reset,
+                    unpaired: Vec::new(),
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Kept::default(),
             Err(_) => return Err(Error::Storage),
         };
+        let unpaired_path = dir.join(UNPAIRED_FILE_NAME);
+        kept.unpaired = read_unpaired(&unpaired_path);
         if kept.phones.is_empty() {
             kept.reset = None;
         } else if kept.reset.is_none() {
@@ -164,6 +204,7 @@ impl Paired {
         }
         Ok(Self {
             path,
+            unpaired_path,
             phones: Mutex::new(kept),
             revoked: broadcast::channel(16).0,
         })
@@ -237,6 +278,18 @@ impl Paired {
         self.lock().phones.iter().any(|p| p.id == id)
     }
 
+    /// Whether `token` is the one of a phone that was removed.
+    #[must_use]
+    pub fn was_unpaired(&self, token: &str) -> bool {
+        self.lock().unpaired.contains(&hash_token(token))
+    }
+
+    /// Whether any removed phone may still have to be told.
+    #[must_use]
+    pub fn has_unpaired(&self) -> bool {
+        !self.lock().unpaired.is_empty()
+    }
+
     /// Hear the id of every phone that is unpaired from now on.
     #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
@@ -253,10 +306,15 @@ impl Paired {
             return Ok(false);
         };
         let mut next = kept.clone();
-        next.phones.remove(at);
+        let phone = next.phones.remove(at);
         if next.phones.is_empty() {
             next.reset = None;
         }
+        next.unpaired.push(phone.token_hash);
+        let excess = next.unpaired.len().saturating_sub(MAX_UNPAIRED);
+        next.unpaired.drain(..excess);
+        // Remembered first: a phone that is removed and not remembered would never learn of it.
+        write_unpaired(&self.unpaired_path, &next.unpaired)?;
         write_phones(&self.path, &next)?;
         *kept = next;
         // No receiver is fine: the phone has no channel open.

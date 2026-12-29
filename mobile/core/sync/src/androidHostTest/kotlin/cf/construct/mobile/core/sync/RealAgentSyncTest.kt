@@ -409,16 +409,25 @@ class RealAgentSyncTest {
     }
 
     @Test
-    fun aPhoneThatTheComputerUnpairedKeepsItsCopy() {
+    fun aPhoneThatTheComputerUnpairedWhileItWasAwayLearnsItWhenItWatchesAgain() {
         val agent = start("a", someData("a"))
         pair(agent)
         sync()
         assertEquals("unpaired", agent.control("unpair"))
 
+        // A sync alone takes nothing away; the app's watch of the computer does.
         assertEquals(SyncResult.Missed(ComputerLink.Unreachable), sync())
-
         assertEquals(2, copy.facts().facts.size)
-        assertEquals(1, copy.conversations().size)
+
+        val link = MutableStateFlow<ComputerLink?>(null)
+        runBlocking {
+            val watch = launch { phone.monitor { link.value = it.link } }
+            withTimeout(WATCH_TIMEOUT) { link.first { it == ComputerLink.NotPaired } }
+            watch.cancelAndJoin()
+        }
+
+        assertEquals(emptyList(), copy.facts().facts)
+        assertEquals(emptyList(), copy.conversations())
     }
 
     @Test

@@ -21,7 +21,9 @@
 //! that proved itself (a right QR proof, a verified typed confirmation or a known token) is told
 //! that its version is too old. A phone with a token-authenticated session that sets
 //! `watch_revocation` also gets a final `{"revoked": true}` line when it is unpaired while
-//! connected; a phone that does not set it is closed without one.
+//! connected; a phone that does not set it is closed without one. A phone that was not connected
+//! then learns it the next time it comes: the token of a removed phone, with `watch_revocation`,
+//! gets `ok`, and its first command gets `{"revoked": true}` and nothing else.
 //!
 //! **Limits of a pairing.** One budget of [`pairing::MAX_FAILURES`] failed attempts covers the
 //! whole pairing and every peer on the network: a wrong QR proof, and a typed challenge that
@@ -418,7 +420,12 @@ async fn serve(stream: TcpStream, acceptor: TlsAcceptor, state: &State) -> Optio
     let watch = hello.get("watch_revocation") == Some(&Value::Bool(true));
     // Hear the unpairing before looking the phone up, so none falls between the two.
     let mut revoked = state.paired.subscribe();
-    let id = state.paired.id_of(token)?;
+    let Some(id) = state.paired.id_of(token) else {
+        if watch && state.paired.was_unpaired(token) {
+            return tell_unpaired(reader, writer, version).await;
+        }
+        return None;
+    };
     if version != Version::Ok {
         return write_line(&mut writer, &version_reply(version)).await.ok();
     }
@@ -428,21 +435,54 @@ async fn serve(stream: TcpStream, acceptor: TlsAcceptor, state: &State) -> Optio
     let result = commands(&mut reader, &mut writer, state, &id, &mut revoked).await;
     if watch && !state.paired.has_id(&id) {
         // Only a session that passed token authentication receives the final notification.
-        write_line(&mut writer, &json!({"revoked": true}))
-            .await
-            .ok()?;
-        writer.shutdown().await.ok()?;
-        // Closing a socket with an unread ping can reset the connection before the phone
-        // reads the notice. Allow the normal session idle window for a delayed phone, while
-        // the half-closed socket can no longer answer it.
-        let mut remaining = reader.take(MAX_LINE as u64);
-        let _ = tokio::time::timeout(
-            IDLE_TIME,
-            tokio::io::copy(&mut remaining, &mut tokio::io::sink()),
-        )
-        .await;
+        send_revoked(reader, writer).await?;
     }
     result
+}
+
+/// Answer a removed phone that was away when it was removed: it is let in far enough to ask, and
+/// whatever it asks, the answer is that it is unpaired.
+async fn tell_unpaired<R, W>(
+    mut reader: BufReader<R>,
+    mut writer: W,
+    version: Version,
+) -> Option<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    if version != Version::Ok {
+        return write_line(&mut writer, &version_reply(version)).await.ok();
+    }
+    write_line(&mut writer, &json!({"v": PROTOCOL, "ok": true}))
+        .await
+        .ok()?;
+    tokio::time::timeout(IDLE_TIME, read_line(&mut reader))
+        .await
+        .ok()??;
+    send_revoked(reader, writer).await
+}
+
+/// The last line of a channel of a removed phone.
+async fn send_revoked<R, W>(reader: BufReader<R>, mut writer: W) -> Option<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    write_line(&mut writer, &json!({"revoked": true}))
+        .await
+        .ok()?;
+    writer.shutdown().await.ok()?;
+    // Closing a socket with an unread ping can reset the connection before the phone
+    // reads the notice. Allow the normal session idle window for a delayed phone, while
+    // the half-closed socket can no longer answer it.
+    let mut remaining = reader.take(MAX_LINE as u64);
+    let _ = tokio::time::timeout(
+        IDLE_TIME,
+        tokio::io::copy(&mut remaining, &mut tokio::io::sink()),
+    )
+    .await;
+    Some(())
 }
 
 async fn pair_by_code<R, W>(

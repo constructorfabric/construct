@@ -1022,7 +1022,7 @@ async fn two_phones_pair_and_unpairing_one_leaves_the_other() {
 }
 
 #[tokio::test]
-async fn the_last_unpair_closes_the_port_and_drops_an_open_channel() {
+async fn the_last_unpair_drops_an_open_channel_and_keeps_the_port() {
     let dir = Dir::new();
     let port = free_port();
     let phones = service(&dir, port).await;
@@ -1046,7 +1046,7 @@ async fn the_last_unpair_closes_the_port_and_drops_an_open_channel() {
     assert_eq!(phone.recv().await, None);
     phone.send(&json!({"cmd": "ping"})).await;
     assert_eq!(phone.recv().await, None);
-    assert!(closes(port).await);
+    assert!(is_open(port).await);
     assert!(phones.phones().is_empty());
     assert!(!phones.unpair(&id).await.unwrap());
 }
@@ -1070,7 +1070,6 @@ async fn a_watching_phone_gets_a_final_revocation_on_last_unpair() {
 
     assert_eq!(phone.recv().await, Some(json!({"revoked": true})));
     assert_eq!(phone.recv().await, None);
-    assert!(closes(port).await);
 }
 
 #[tokio::test]
@@ -1102,11 +1101,45 @@ async fn the_next_ping_reads_the_final_revocation_instead_of_an_answer() {
     phone.writer.flush().await.unwrap();
     assert_eq!(phone.recv().await, Some(json!({"revoked": true})));
     assert_eq!(phone.recv().await, None);
-    assert!(closes(port).await);
 }
 
 #[tokio::test]
-async fn an_unpaired_phone_gets_no_answer_while_the_port_is_open_for_another_pairing() {
+async fn a_phone_that_was_away_is_told_it_was_unpaired_also_after_a_restart() {
+    let dir = Dir::new();
+    let port = free_port();
+    let phones = service(&dir, port).await;
+    let offer = phones.open_pairing(TTL).await.unwrap();
+    let addr = server_addr(&offer);
+    let fingerprint = fp_bytes(&offer.fingerprint);
+    let token = pair(addr, &offer).await;
+    let id = phones.phones()[0].id.clone();
+    assert!(phones.unpair(&id).await.unwrap());
+    phones.stop().await;
+
+    let phones = service(&dir, port).await;
+    // Twice: a phone that lost the answer asks again.
+    for command in [json!({"cmd": "ping"}), json!({"cmd": "sync-check"})] {
+        let mut phone = Phone::connect(addr, Some(fingerprint)).await.unwrap();
+        phone
+            .send(&json!({"v": PROTOCOL, "token": token, "watch_revocation": true}))
+            .await;
+        assert_eq!(phone.recv().await.unwrap()["ok"], true);
+        phone.send(&command).await;
+        assert_eq!(phone.recv().await, Some(json!({"revoked": true})));
+        assert_eq!(phone.recv().await, None);
+    }
+    // Without the flag, and with a token nobody had, there is no answer.
+    assert!(ping(addr, fingerprint, &token).await.is_none());
+    let mut stranger = Phone::connect(addr, Some(fingerprint)).await.unwrap();
+    stranger
+        .send(&json!({"v": PROTOCOL, "token": "0".repeat(64), "watch_revocation": true}))
+        .await;
+    assert!(stranger.recv().await.is_none());
+    assert!(phones.phones().is_empty());
+}
+
+#[tokio::test]
+async fn an_unpaired_phone_gets_no_data_while_the_port_is_open_for_another_pairing() {
     let dir = Dir::new();
     let port = free_port();
     let phones = service(&dir, port).await;
@@ -1125,7 +1158,9 @@ async fn an_unpaired_phone_gets_no_answer_while_the_port_is_open_for_another_pai
     offline
         .send(&json!({"v": PROTOCOL, "token": token, "watch_revocation": true}))
         .await;
-    assert!(offline.recv().await.is_none());
+    assert_eq!(offline.recv().await.unwrap()["ok"], true);
+    offline.send(&json!({"cmd": "sync-check"})).await;
+    assert_eq!(offline.recv().await, Some(json!({"revoked": true})));
 }
 
 fn mode_of(path: &std::path::Path) -> u32 {
@@ -1271,7 +1306,7 @@ async fn an_unpaired_phone_stays_unpaired_after_a_restart_and_the_file_stays_use
     assert!(ping(addr, fingerprint, &token_a).await.is_none());
     assert_eq!(ping(addr, fingerprint, &token_b).await.unwrap()["ok"], true);
 
-    // The last one: after a restart there is no port at all.
+    // The last one: after a restart the port is still there, to tell the removed phones.
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     let id = phones.phones()[0].id.clone();
     assert!(phones.unpair(&id).await.unwrap());
@@ -1279,7 +1314,7 @@ async fn an_unpaired_phone_stays_unpaired_after_a_restart_and_the_file_stays_use
     phones.stop().await;
     let phones = service(&dir, port).await;
     assert!(phones.phones().is_empty());
-    assert!(!is_open(port).await);
+    assert!(is_open(port).await);
 }
 
 #[tokio::test]
@@ -1365,7 +1400,7 @@ async fn the_app_commands_open_close_list_and_unpair_and_show_no_secret() {
     let id = listed["phones"][0]["id"].as_str().unwrap();
     let (after, _) = ask("phone-unpair", json!({"id": id}).to_string()).await;
     assert_eq!(after["phones"], json!([]));
-    assert!(!is_open(port).await);
+    assert!(is_open(port).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
