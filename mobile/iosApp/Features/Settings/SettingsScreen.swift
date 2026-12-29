@@ -50,6 +50,7 @@ struct SettingsScreen<Computer: View>: View {
                         .padding(.bottom, ConstructTheme.Space.large)
                     }
                 }
+                .syncNoticeLabel()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

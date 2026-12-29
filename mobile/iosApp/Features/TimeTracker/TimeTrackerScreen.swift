@@ -38,6 +38,7 @@ struct TimeTrackerContent: View {
         ScrollView {
             content
         }
+        .syncNoticeLabel()
         .navigationDestination(isPresented: Binding(get: { openDetails != nil }, set: { if !$0 { ticket = nil } })) {
             if let details = openDetails { TicketScreen(ticket: details, span: state.span) }
         }

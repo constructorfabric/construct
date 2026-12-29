@@ -72,11 +72,17 @@ final class SyncTests: ComputerTestCase {
     private func verifyTheSyncWhenTheAppOpens() {
         app.terminate()
         app.launch()
+        let greeting = app.staticTexts["chat-greeting"]
         XCTAssertTrue(app.staticTexts[syncing].waitForExistence(timeout: 15))
+        let whileSyncing = greeting.frame.minY
         shot("syncing")
         XCTAssertTrue(app.staticTexts[justSynced].waitForExistence(timeout: 15))
+        let whenSynced = greeting.frame.minY
         shot("justsynced")
         XCTAssertTrue(app.staticTexts[justSynced].waitForNonExistence(timeout: 10), "the notice stays")
+        // The notice comes and goes by itself, so nothing under a finger may move for it.
+        XCTAssertEqual(whileSyncing, greeting.frame.minY, accuracy: 0.5, "the page moved for \"Syncing\"")
+        XCTAssertEqual(whenSynced, greeting.frame.minY, accuracy: 0.5, "the page moved for \"Synced just now\"")
     }
 
     /// The check every few seconds shows nothing, and a chat the program gets appears in the open list.

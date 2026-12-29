@@ -77,6 +77,7 @@ struct MemoryContent: View {
                 .padding(.bottom, ConstructTheme.Space.extraLarge)
             }
         }
+        .syncNoticeLabel()
     }
 
     private var failure: some View {

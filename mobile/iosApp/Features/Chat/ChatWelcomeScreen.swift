@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What a new chat shows above its message box: the mark, the day and a greeting for the time of the day. The
 /// greeting has the first name of the copied profile, and only the time of the day when the profile has none. The
-/// notice about the sync is its first row, as on every first screen of a page.
+/// notice about the sync is at its top, as on every first screen of a page.
 struct ChatWelcomeScreen: View {
     let name: String
     var now = Date.now
@@ -31,10 +31,12 @@ struct ChatWelcomeScreen: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, ConstructTheme.Space.large)
-                .padding(.top, ConstructTheme.Space.large)
+                // Room for the notice that comes and goes over the top of the page, so that it does not hide the logo.
+                .padding(.top, ConstructTheme.ControlSize.touch + ConstructTheme.Space.large)
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .syncNoticeLabel()
     }
 
     private var greeting: String {

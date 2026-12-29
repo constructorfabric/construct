@@ -53,6 +53,7 @@ struct SuggestionCardScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .syncNoticeLabel()
         .background(ConstructTheme.color(.background))
     }
 

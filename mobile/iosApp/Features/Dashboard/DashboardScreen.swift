@@ -48,6 +48,7 @@ struct DashboardContent: View {
                 .padding(.bottom, ConstructTheme.Space.large)
             }
         }
+        .syncNoticeLabel()
     }
 
     @ViewBuilder private var widgets: some View {
