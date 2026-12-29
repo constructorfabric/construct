@@ -799,7 +799,7 @@ impl Dashboard {
                 continue;
             };
             let over = began.elapsed() >= page_time;
-            if over && part.is_some() && looked {
+            if over && (!page.is_empty() || (part.is_some() && looked)) {
                 break;
             }
             looked = true;
@@ -815,7 +815,7 @@ impl Dashboard {
             };
             if let Some(item) = item {
                 let (one, bytes) = make(item);
-                if !page.is_empty() && (over || size + bytes > BUDGET) {
+                if !page.is_empty() && size + bytes > BUDGET {
                     break;
                 }
                 size += bytes;
