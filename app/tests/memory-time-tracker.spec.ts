@@ -134,7 +134,7 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await expect(tracked).toContainText('Plan the quarter');
       // What only the Time tracker counted is said in one quiet line, not in a banner.
       await expect(tracked.locator('#memory-tracked-note')).toHaveText(
-        'Counted by the Time tracker; not in your memory yet.',
+        'Counted by the Time tracker; nothing about it is stored yet.',
       );
       await expect(tracked.getByRole('alert')).toHaveCount(0);
       await screenshotBothThemes(page, 'memory-tracked-project');

@@ -25,6 +25,7 @@ import {
   distinct,
   filterTasks,
   noTicket,
+  taskPlaces,
   segmentColour,
   spentByValues,
   spentRows,
@@ -388,8 +389,7 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                             </button>
                           </span>
                           <span className={styles.taskMeta}>
-                            {task.product === '' ? '' : `${task.product} · `}
-                            {task.project} · {task.activity} ·{' '}
+                            {taskPlaces(task).join(' · ')} · {task.activity} ·{' '}
                             {task.ticket === '' ? (
                               t('TimeTracker.NoTicket')
                             ) : (

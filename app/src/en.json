@@ -888,7 +888,7 @@
   "MemoryPage.Card.PeopleLabel": "People: {{names}}",
   "MemoryPage.Card.Overdue": "{{count}} overdue",
   "MemoryPage.Card.DueSoon": "{{count}} due soon",
-  "MemoryPage.Tracked.Note": "Counted by the Time tracker; not in your memory yet.",
+  "MemoryPage.Tracked.Note": "Counted by the Time tracker; nothing about it is stored yet.",
   "MemoryPage.Tracked.Tasks": "Tasks this week and last week",
   "MemoryPage.Tracked.Unmatched": "Some names from the Time tracker could not be matched with your memory yet, as your model did not answer. Memory tries again shortly.",
   "MemoryPage.Tracked.Gone": "The Time tracker counted nothing for this one this week or last week.",
