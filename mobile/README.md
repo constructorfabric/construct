@@ -558,7 +558,8 @@ exchange has authenticated the channel. The pairing record stays in Android's Ke
 storage.
 
 `feature/status` watches the connection while the app is in the foreground. A paired phone pings on
-the authenticated channel. A revocation received on that channel clears the pairing and, as Unpair
+the authenticated channel. A revocation received on that channel (at once when the app is connected,
+or when it next reaches the computer) clears the pairing and, as Unpair
 does, the computer's copied chats, facts and dashboard; a lost route or a computer that does not
 answer keeps the pairing and the copy and shows the time of the last sync.
 

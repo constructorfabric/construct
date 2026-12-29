@@ -237,8 +237,8 @@ class PhoneConnection internal constructor(
 
     /**
      * The computer revoked this phone, so the computer's copy and the record must go, the copy first, as on
-     * [unpair]. A failed removal is shown as a storage error and tried again: the computer answers an unknown
-     * token with silence, so the revocation is not read twice.
+     * [unpair]. A failed removal is shown as a storage error and tried again here, without asking the computer:
+     * it may not be reachable by then.
      */
     @Suppress("TooGenericExceptionCaught")
     private suspend fun clearRevokedPairing(
