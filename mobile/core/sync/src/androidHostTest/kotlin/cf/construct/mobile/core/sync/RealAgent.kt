@@ -94,6 +94,12 @@ class MadeUpData(
     var chats = listOf<JsonObject>()
     var sessions = listOf<JsonObject>()
 
+    /** The texts of the notes by their id: the type that only the test program and the test know. */
+    var notes: JsonObject? = null
+
+    /** The suggestions the program lists and does presses on; none for a computer without them. */
+    var suggestions: List<JsonObject>? = null
+
     fun write(): MadeUpData {
         file.writeText(
             buildJsonObject {
@@ -109,6 +115,8 @@ class MadeUpData(
                 put("chats", JsonArray(chats))
                 put("document", JsonNull)
                 put("sessions", JsonArray(sessions))
+                notes?.let { put("notes", it) }
+                suggestions?.let { put("suggestions", JsonArray(it)) }
             }.toString(),
         )
         return this

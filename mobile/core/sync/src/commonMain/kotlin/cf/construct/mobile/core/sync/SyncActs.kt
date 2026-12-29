@@ -36,7 +36,6 @@ internal sealed interface ActAnswer {
 
 // The suggestion is not open or a run goes on it already: what the person wanted is so, or cannot be had any more.
 private val AS_WANTED = setOf("no open suggestion", "busy")
-private const val INVALID = "invalid sync request"
 private val REFUSED_ACT = setOf(INVALID, "suggestions unavailable", "finished", "no run", "no folder")
 
 // The person's words are not in what the computer did, so they are not dropped for either of these.
@@ -89,20 +88,18 @@ internal fun ComputerChannel.act(
     return when {
         reply == null -> ActAnswer.Refused(INVALID)
         reply["ok"] == JsonPrimitive(true) -> done(reply["suggestion"])
-        else -> notDone(reply["error"], withWords = waiting.act.words.isNotEmpty())
+        else -> notDone(reply.text("error").orEmpty(), withWords = waiting.act.words.isNotEmpty())
     }
 }
 
-/** What the [error] of the computer's answer means for the press. */
-private fun notDone(
-    error: JsonElement?,
+/** What the [reason] of the computer means for the press. */
+internal fun notDone(
+    reason: String,
     withWords: Boolean,
-): ActAnswer {
-    val reason = (error as? JsonPrimitive)?.takeIf { it.isString }?.content
-    return when (reason) {
+): ActAnswer =
+    when (reason) {
         ERASING -> throw Cut()
-        in (if (withWords) REFUSED_WORDS else REFUSED_ACT) -> ActAnswer.Refused(reason.orEmpty())
+        in (if (withWords) REFUSED_WORDS else REFUSED_ACT) -> ActAnswer.Refused(reason)
         in AS_WANTED -> ActAnswer.Taken
         else -> ActAnswer.Unavailable
     }
-}

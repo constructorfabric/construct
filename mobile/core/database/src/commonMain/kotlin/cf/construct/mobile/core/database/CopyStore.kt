@@ -537,6 +537,9 @@ class CopyStore(
             update.chats?.let(::applyChats)
             update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
+            // An older computer changes what a type holds by the older commands: its token says nothing of it any more.
+            if (update.format < FORMAT_TYPES) queries.deleteTypeTokens()
+            update.types.forEach(::applyType)
             update.resetMarker?.let(queries::saveResetMarker)
             queries.saveSyncedAt(update.syncedAt)
             queries.saveComputerFormat(update.format.toLong())
@@ -660,13 +663,41 @@ class CopyStore(
         queries.saveDashboardToken(update.token, update.zone)
     }
 
+    private fun applyType(update: TypeUpdate) {
+        update.write()
+        queries.saveTypeToken(update.type, update.token)
+    }
+
+    /** The token of the objects of this type that the copy holds; null when it has none of them from this computer. */
+    fun typeToken(type: String): String? = queries.typeToken(type).executeAsOneOrNull()
+
+    /**
+     * What the copy holds of the suggestions, the objects of [type], is not what it was when their token came: the
+     * list is read at the next chance, also when the computer has the same token for it again (a run that ended as the
+     * one before it).
+     */
+    fun readSuggestionsAgain(type: String) =
+        queries.transaction {
+            queries.deleteTypeToken(type)
+            queries.saveSuggestionsToken(null)
+        }
+
     private fun applySuggestions(update: SuggestionsUpdate) {
-        saveSuggestions(update.suggestions)
-        // A press on a suggestion the computer no longer lists has nothing to act on.
-        val listed = update.suggestions.map { it.id }.toSet()
-        for (act in suggestionActs()) if (act.suggestionId !in listed) queries.deleteSuggestionAct(act.suggestionId)
+        replaceSuggestions(update.suggestions)
         queries.saveSuggestionsToken(update.token)
     }
+
+    /**
+     * The suggestions are now these, whichever way they came. A press on one the computer no longer lists has nothing
+     * to act on, and the token of the older command no longer stands for what the copy holds.
+     */
+    fun replaceSuggestions(suggestions: List<Suggestion>) =
+        queries.transaction {
+            saveSuggestions(suggestions)
+            val listed = suggestions.map { it.id }.toSet()
+            for (act in suggestionActs()) if (act.suggestionId !in listed) queries.deleteSuggestionAct(act.suggestionId)
+            queries.saveSuggestionsToken(null)
+        }
 
     /** Replaces the suggestions when they differ from the ones held; the same list is not written again. */
     internal fun saveSuggestions(suggestions: List<Suggestion>) {
@@ -798,6 +829,7 @@ class CopyStore(
         queries.deleteAllTracker()
         queries.deleteAllSuggestions()
         queries.deleteAllSuggestionActs()
+        queries.deleteTypeTokens()
         queries.deleteSync()
     }
 

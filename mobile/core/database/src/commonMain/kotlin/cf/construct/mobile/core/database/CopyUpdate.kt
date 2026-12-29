@@ -39,6 +39,9 @@ const val FORMAT_WORDS = 6
 /** The first format of the computer that tells the steps of a run while it goes. */
 const val FORMAT_STEPS = 7
 
+/** The first format of the computer that gives and takes objects of any type. */
+const val FORMAT_TYPES = 8
+
 /**
  * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
  * computer holds, which decides what is still to be fetched. [timed] is false for a chat copied before the lines had
@@ -120,6 +123,16 @@ class SuggestionsUpdate(
 )
 
 /**
+ * What one type of the sync has to write, and the [token] the computer gave for it. [write] runs in the transaction of
+ * the whole sync, so a write that fails leaves the copy as it was.
+ */
+class TypeUpdate(
+    val type: String,
+    val token: String,
+    val write: () -> Unit,
+)
+
+/**
  * One sync, whole. A part that is null did not change and is not touched. [computer] is the identity of the
  * computer it came from: the copy refuses it unless it is the copy's own computer. [resetMarker] is the marker
  * the computer gave in this sync, and [format] the version of its sync format.
@@ -132,6 +145,7 @@ class CopyUpdate(
     val chats: ChatsUpdate? = null,
     val dashboard: DashboardUpdate? = null,
     val suggestions: SuggestionsUpdate? = null,
+    val types: List<TypeUpdate> = emptyList(),
     val format: Int = 0,
 )
 

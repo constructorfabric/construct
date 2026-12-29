@@ -13,6 +13,7 @@ import cf.construct.mobile.core.database.CopyChanged
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
 import cf.construct.mobile.core.database.DashboardUpdate
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.FactsUpdate
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFacts
@@ -64,9 +65,6 @@ interface Syncer {
     fun record(): SyncRecord
 }
 
-/** The most times a part is read again when it keeps changing under the reader. */
-private const val MAX_READS = 3
-
 /**
  * Copies what the paired computer keeps into the copy on the phone: its facts, its chats and its dashboard.
  *
@@ -79,6 +77,10 @@ private const val MAX_READS = 3
  * deletes of chats (see [SyncPush]). That is all it writes to the computer, and a sync that is cut sends nothing
  * twice and loses nothing.
  *
+ * The kinds that are GTS types ([types] come from the computer, [sources] go to it) are read and sent by one path
+ * that knows none of them (see [SyncType]). The other kinds, and any kind of a computer before format 8, have their
+ * own commands.
+ *
  * It also holds the rules of the two things that empty a copy: a computer that erased everything about the person
  * (its reset marker differs from the one the copy kept: the copy is emptied, the chats started on the phone too,
  * and refilled), and another computer than the one the copy came from (the copy of the old computer's data goes).
@@ -88,6 +90,8 @@ class SyncEngine(
     private val copy: CopyStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> String = { Clock.System.now().toString() },
+    private val types: List<SyncType> = listOf(SuggestionCards(copy)),
+    private val sources: List<SyncSource> = listOf(SuggestionActions(copy)),
 ) : Syncer {
     private val running = Mutex()
 
@@ -128,7 +132,9 @@ class SyncEngine(
                 record = stored { copy.syncRecord() }
             }
             // What the computer holds of the chats changes by what it takes, so the tokens are asked again.
-            if (SyncPush(channel, copy, now).run(check.format)) check = channel.check()
+            if (SyncPush(channel, copy, sources, now).run(check.format)) check = channel.check()
+            // An answer to a press may have dropped a token of the copy.
+            record = stored { copy.syncRecord() }
             Fetched(
                 CopyUpdate(
                     computer = identity,
@@ -137,36 +143,17 @@ class SyncEngine(
                     facts = changed(check.facts, record.factsToken) { facts(channel, progress) },
                     chats = changed(check.chats, record.chatsToken) { chats(channel, progress) },
                     dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
-                    suggestions = changed(check.suggestions, record.suggestionsToken) { channel.suggestions() },
+                    suggestions =
+                        changed(check.suggestions.takeIf { check.format < FORMAT_TYPES }, record.suggestionsToken) {
+                            channel.suggestions()
+                        },
+                    types = channel.typeUpdates(types, check),
                     format = check.format,
                 ),
             )
         } catch (_: Cut) {
             null
         }
-
-    /**
-     * Reads a part when the computer can give it (it has a token) and the copy does not hold that token. A part the
-     * computer cannot give now is left as it is, and read at a later sync: the others are not held back by it.
-     */
-    private fun <T> changed(
-        now: String?,
-        kept: String?,
-        read: () -> T,
-    ): T? = if (now == null || now == kept) null else readAgainWhenPartsMoved(read)
-
-    private fun <T> readAgainWhenPartsMoved(read: () -> T): T? {
-        repeat(MAX_READS) {
-            try {
-                return read()
-            } catch (_: PartChanged) {
-                // The pages did not fit together: read it again.
-            } catch (_: PartUnavailable) {
-                return null
-            }
-        }
-        throw Cut()
-    }
 
     private fun facts(
         channel: ComputerChannel,

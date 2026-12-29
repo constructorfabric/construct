@@ -103,6 +103,13 @@ CREATE TABLE sync (
     computer_format INTEGER NOT NULL DEFAULT 0
 );
 
+-- The types of the sync: the token the computer gave for the objects of each when they were last copied. What the objects
+-- are is in the tables of their kind.
+CREATE TABLE sync_type (
+    type TEXT NOT NULL PRIMARY KEY,
+    token TEXT NOT NULL
+);
+
 -- The computer's suggestions in the order it lists them (the newest first). `suggestion_json` is the suggestion as the
 -- phone holds it. The whole list is replaced when the computer's token for it changes.
 CREATE TABLE suggestion (
@@ -338,6 +345,18 @@ UPDATE sync SET dashboard_token = ?, zone = ? WHERE id = 1;
 
 saveSuggestionsToken:
 UPDATE sync SET suggestions_token = ? WHERE id = 1;
+
+typeToken:
+SELECT token FROM sync_type WHERE type = ?;
+
+saveTypeToken:
+INSERT OR REPLACE INTO sync_type(type, token) VALUES (?, ?);
+
+deleteTypeToken:
+DELETE FROM sync_type WHERE type = ?;
+
+deleteTypeTokens:
+DELETE FROM sync_type;
 
 saveComputerFormat:
 UPDATE sync SET computer_format = ? WHERE id = 1;
