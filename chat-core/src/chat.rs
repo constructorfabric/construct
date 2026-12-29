@@ -1563,6 +1563,14 @@ impl Chat {
             .collect()
     }
 
+    /// The records of one stored conversation, none when there is no such one.
+    ///
+    /// # Errors
+    /// When it cannot be read.
+    pub fn conversation(&self, id: &str) -> io::Result<Vec<Record>> {
+        self.read(id)
+    }
+
     /// The one line the chat shows for a call to the tool `name`.
     #[must_use]
     pub fn tool_line(&self, name: &str, arguments: &str) -> String {

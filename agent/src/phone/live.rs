@@ -242,6 +242,15 @@ impl Data for Live {
             .collect())
     }
 
+    fn chat(&self, id: &str) -> Result<Option<ChatRead>, Reason> {
+        let records = self
+            .chat
+            .conversation(id)
+            .map_err(|_| "chats unavailable")?;
+        let line = |name: &str, arguments: &str| self.chat.tool_line(name, arguments);
+        Ok(chat_read(id.to_owned(), &records, &line))
+    }
+
     fn take_chat(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, Reason> {
         self.chat.take_from_phone(push, erased)
     }

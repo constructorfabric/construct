@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 mod suggest_support;
+#[path = "common/typed.rs"]
+mod typed;
 
 use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
@@ -20,9 +22,7 @@ use construct_agent::phone::MAX_LINE;
 use construct_agent::phone::live::Live;
 use construct_agent::phone::suggestions;
 use construct_agent::phone::sync::{Data, Engine, Zone};
-use construct_agent::phone::types::{
-    ACTION_TYPE, CARD_TYPE, SuggestionActionV1, SuggestionCardV1, SyncedV1,
-};
+use construct_agent::phone::types::{ACTION_TYPE, CARD_TYPE, SuggestionActionV1, SuggestionCardV1};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::progress::Progress;
 use construct_agent::suggest::run::{Agent, Report};
@@ -35,6 +35,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+use typed::wrong_with;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -982,23 +983,6 @@ async fn steps_are_not_told_of_what_the_phone_has_no_card_of() {
 
     rig.settle("dismissed").await;
     assert_eq!(rig.steps(0).await, json!({"error": "no open suggestion"}));
-}
-
-/// The first thing that is wrong with `object` for its type, whose own schema is `schema`.
-fn wrong_with(schema: &Value, object: &Value) -> Option<String> {
-    let mut own = schema.clone();
-    own["allOf"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|part| part.get("$ref").is_none());
-    for key in ["$id", "$schema"] {
-        own.as_object_mut().unwrap().remove(key);
-    }
-    let base = SyncedV1::<()>::gts_schema_with_refs();
-    let whole = json!({"allOf": [base, own]});
-    let validator = jsonschema::draft7::new(&whole).unwrap();
-    let error = validator.iter_errors(object).next()?;
-    Some(format!("{}: {}", error.instance_path(), error.masked()))
 }
 
 fn card_error(object: &Value) -> Option<String> {

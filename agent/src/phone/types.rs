@@ -8,6 +8,8 @@
 //!   [`super::suggestions`]) without `kind` and `id`.
 //! * [`ACTION_TYPE`]: what the person pressed on a suggestion. A phone sends it and never reads it. Its id is the id of the
 //!   press, so one that is sent again starts nothing twice (see [`super::act`]). The computer answers with the card.
+//!
+//! The types of a chat are in [`super::chat_types`].
 
 // The structs give the schemas. The bodies are written and read as JSON, and the tests check them against the types.
 
@@ -244,7 +246,7 @@ impl Collection for Actions {
 }
 
 /// The object of an item of the older commands: its `id`, and the rest without `kind`.
-fn object_of(mut item: Value) -> Option<Object> {
+pub(super) fn object_of(mut item: Value) -> Option<Object> {
     let body = item.as_object_mut()?;
     body.remove("kind");
     let Some(Value::String(id)) = body.remove("id") else {

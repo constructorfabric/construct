@@ -331,6 +331,14 @@ impl Chat {
         self.core.conversations()
     }
 
+    /// The records of one stored conversation, none when there is no such one.
+    ///
+    /// # Errors
+    /// When it cannot be read.
+    pub fn conversation(&self, id: &str) -> io::Result<Vec<Record>> {
+        self.core.conversation(id)
+    }
+
     /// The line the chat shows for a call to the tool `name`.
     #[must_use]
     pub fn tool_line(&self, name: &str, arguments: &str) -> String {

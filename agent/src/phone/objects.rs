@@ -9,9 +9,13 @@
 //! older commands, a token changes when the objects of its type do, and it is `null` while they cannot be read. A phone
 //! reads the types it knows and skips the others, so a new type, or a new version of one, breaks no older phone.
 //!
-//! **Read.** `{"cmd": "sync-objects", "type", "after"?, "token"?}` answers a page as the older commands do (see
+//! **Read.** `{"cmd": "sync-objects", "type", "of"?, "after"?, "token"?}` answers a page as the older commands do (see
 //! [`super::sync`]), and its items are objects. An object that does not fit a line has the body `{"cut": true}`; a type with
 //! big bodies cuts them itself, so that a phone has something to show. The answer of a write does the same.
+//!
+//! A type whose objects belong to objects of another type (the lines of a chat) is asked with `"of": "<id>"`, the id of
+//! the one they belong to. It is not in the check: a phone reads it when it reads what it belongs to, and holds it to the
+//! token of that.
 //!
 //! **Write.** `{"cmd": "sync-put", "type", "id", "body"}` gives the computer one object. The answer is `{"ok": true,
 //! "format", "type", "id", "object"}`: the object that is so because of it, which may be of another type (an action on a
@@ -19,8 +23,8 @@
 //! again (the phone lost the answer) has the same id, and a type sees to it that it is not done twice.
 //!
 //! **Errors**, each `{"error": "<reason>"}`, with nothing changed: `invalid sync request`, `erasing`, `unknown type`, `not
-//! listed` (the type is only sent to the computer), `read only` (it is only read), and the reasons of the type. No error and
-//! no log has a text of an object.
+//! listed` (the type is only sent to the computer, or `of` has to be there, or not to be), `read only` (it is only read),
+//! and the reasons of the type. No error and no log has a text of an object.
 
 use std::sync::Arc;
 
@@ -61,10 +65,18 @@ pub trait Collection: Send + Sync {
     /// The GTS id of the type, with its version.
     fn type_id(&self) -> &str;
 
-    /// Every object, in the order a phone shows them; `None` for a type that only comes from a phone.
+    /// Every object, in the order a phone shows them; `None` for a type that only comes from a phone, and for one that is
+    /// read with [`Self::list_of`].
     ///
     /// The inner error is a fixed reason why they cannot be read now.
     fn list(&self) -> Option<Result<Listed, Reason>>;
+
+    /// Every object that belongs to `owner`, for a type that is read this way; its [`Self::list`] is `None`.
+    ///
+    /// The inner error is a fixed reason: there is no such owner, or they cannot be read now.
+    fn list_of(&self, _owner: &str) -> Option<Result<Listed, Reason>> {
+        None
+    }
 
     /// Takes the object `id` a phone sent. `erased` is asked once what is written is held, and nothing is written when it
     /// says yes (see `manage::Manager::erasures`).
@@ -94,36 +106,39 @@ impl Types {
     }
 
     /// The token of each type a phone can read, `null` for one that cannot be read now.
-    pub(super) fn tokens(&self) -> Value {
+    pub(super) fn tokens(&self) -> Map<String, Value> {
         self.0
             .iter()
             .filter_map(|collection| {
                 let token = collection.list()?.map_or(Value::Null, |l| json!(l.token));
                 Some((collection.type_id().to_owned(), token))
             })
-            .collect::<Map<_, _>>()
-            .into()
+            .collect()
     }
 
     /// Answers `sync-objects`.
     pub(super) fn read(&self, erasing: bool, request: &Value) -> Value {
-        let Some((type_id, after)) = read_request(request) else {
+        let Some(asked) = read_request(request) else {
             return failure("invalid sync request");
         };
         if erasing {
             return failure("erasing");
         }
-        let listed = self
-            .get(type_id)
-            .and_then(|collection| collection.list().unwrap_or(Err("not listed")));
+        let listed = self.get(asked.type_id).and_then(|collection| {
+            match asked.owner {
+                Some(owner) => collection.list_of(owner),
+                None => collection.list(),
+            }
+            .unwrap_or(Err("not listed"))
+        });
         match listed {
             Ok(listed) => {
                 let items: Vec<Value> = listed
                     .objects
                     .into_iter()
-                    .map(|object| wrapped(type_id, object))
+                    .map(|object| wrapped(asked.type_id, object))
                     .collect();
-                page_of(&listed.token, &items, after)
+                page_of(&listed.token, &items, asked.after)
             }
             Err(reason) => failure(reason),
         }
@@ -168,9 +183,19 @@ fn wrapped(type_id: &str, object: Object) -> Value {
     json!({ "type": type_id, "id": id, "body": { "cut": true } })
 }
 
-/// The type and the position a `sync-objects` asks for; the engine compares the token.
-fn read_request(request: &Value) -> Option<(&str, usize)> {
-    let object = only(request, &["cmd", "type", "after", "token"])?;
+/// What a `sync-objects` asks for; the engine compares the token.
+struct Asked<'a> {
+    type_id: &'a str,
+    owner: Option<&'a str>,
+    after: usize,
+}
+
+fn read_request(request: &Value) -> Option<Asked<'_>> {
+    let object = only(request, &["cmd", "type", "of", "after", "token"])?;
+    let owner = match object.get("of") {
+        None => None,
+        Some(of) => Some(of.as_str().filter(|of| !of.is_empty())?),
+    };
     let after = match object.get("after") {
         None | Some(Value::Null) => 0,
         Some(after) => usize::try_from(after.as_u64()?).ok()?,
@@ -181,7 +206,11 @@ fn read_request(request: &Value) -> Option<(&str, usize)> {
     ) {
         return None;
     }
-    Some((object.get("type")?.as_str()?, after))
+    Some(Asked {
+        type_id: object.get("type")?.as_str()?,
+        owner,
+        after,
+    })
 }
 
 fn put_request(request: &Value) -> Option<(&str, &str, &Value)> {

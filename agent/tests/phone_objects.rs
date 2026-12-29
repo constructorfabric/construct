@@ -18,6 +18,7 @@ use construct_agent::phone::sync::{
 use serde_json::{Value, json};
 
 const NOTE: &str = "gts.cf.construct.core.synced.v1~cf.construct.test.note.v1~";
+const PAGE: &str = "gts.cf.construct.core.synced.v1~cf.construct.test.page.v1~";
 
 /// A computer with nothing but what a test registers.
 struct Nothing;
@@ -107,6 +108,32 @@ impl Collection for Fixed {
     }
 }
 
+/// The pages of the notes: a type that is read one note at a time, and is in no check.
+struct Pages;
+
+impl Collection for Pages {
+    fn type_id(&self) -> &'static str {
+        PAGE
+    }
+    fn list(&self) -> Option<Result<Listed, Reason>> {
+        None
+    }
+    fn list_of(&self, owner: &str) -> Option<Result<Listed, Reason>> {
+        if owner != "n1" {
+            return Some(Err("no such note"));
+        }
+        Some(Ok(Listed {
+            token: "t".to_owned(),
+            objects: (0..40)
+                .map(|n| Object {
+                    id: format!("n1/{n}"),
+                    body: note(&"x".repeat(900)),
+                })
+                .collect(),
+        }))
+    }
+}
+
 /// A type the computer only takes.
 struct Told;
 
@@ -143,6 +170,7 @@ fn engine(notes: &Arc<Notes>) -> Engine {
         .with_type(Arc::clone(notes) as Arc<dyn Collection>)
         .with_type(Arc::new(Fixed))
         .with_type(Arc::new(Told))
+        .with_type(Arc::new(Pages))
 }
 
 fn note(text: &str) -> Value {
@@ -335,4 +363,51 @@ fn nothing_is_given_or_taken_while_everything_is_erased() {
     erasing.store(false, Ordering::SeqCst);
     assert_eq!(engine.answer(&put), refused);
     assert_eq!(notes.held.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_type_that_belongs_to_objects_of_another_is_read_for_one_of_them() {
+    let engine = engine(&Notes::with([("n1".to_owned(), note("one"))]));
+    // It is not in the check: a phone reads it when it reads what it belongs to.
+    let check = engine.answer(&json!({"cmd": "sync-check"}));
+    assert!(check["types"].get(PAGE).is_none());
+
+    let mut request = json!({"cmd": "sync-objects", "type": PAGE, "of": "n1", "after": 30});
+    let mut ids = Vec::new();
+    loop {
+        let page = engine.answer(&request);
+        assert_eq!(page["ok"], true, "{page}");
+        assert!(page.to_string().len() < MAX_LINE);
+        ids.extend(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].clone()),
+        );
+        let Some(next) = page["next"].as_u64() else {
+            break;
+        };
+        request["after"] = json!(next);
+        request["token"] = page["token"].clone();
+    }
+    assert_eq!(ids, (30..40).map(|n| format!("n1/{n}")).collect::<Vec<_>>());
+    request["token"] = json!("another");
+    assert_eq!(engine.answer(&request)["changed"], true);
+
+    for (request, reason) in [
+        (json!({"type": PAGE, "of": "n2"}), "no such note"),
+        (json!({"type": PAGE}), "not listed"),
+        (json!({"type": NOTE, "of": "n1"}), "not listed"),
+        (json!({"type": PAGE, "of": 1}), "invalid sync request"),
+        (json!({"type": PAGE, "of": ""}), "invalid sync request"),
+    ] {
+        let mut request = request;
+        request["cmd"] = json!("sync-objects");
+        assert_eq!(
+            engine.answer(&request),
+            json!({ "error": reason }),
+            "{request}"
+        );
+    }
 }
