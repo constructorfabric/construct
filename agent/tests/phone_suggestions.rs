@@ -76,12 +76,16 @@ enum Works {
     /// Ends as soon as it starts, with the file of the suggestions made unwritable: the run is
     /// kept as going, and its end cannot be kept.
     BreaksTheFile,
+    /// Works until it is let end, and then fails every reply.
+    FailsReplies,
 }
 
 /// An agent that works as `works` says.
 struct Gate {
     release: Notify,
     started: AtomicBool,
+    /// How many runs were started.
+    starts: AtomicUsize,
     stopped: AtomicBool,
     works: Works,
     /// The prompts of the replies the agent got.
@@ -107,8 +111,9 @@ impl Agent for Gate {
         _: &Progress,
     ) -> Result<Report, String> {
         self.started.store(true, Ordering::SeqCst);
+        self.starts.fetch_add(1, Ordering::SeqCst);
         match &self.works {
-            Works::UntilReleased => {}
+            Works::UntilReleased | Works::FailsReplies => {}
             Works::Fails => return Err("The agent could not start".into()),
             Works::Panics => panic!("the agent crashed"),
             Works::BreaksTheFile => {
@@ -133,6 +138,9 @@ impl Agent for Gate {
         _: &Progress,
     ) -> Result<Report, String> {
         self.resumed.lock().unwrap().push(prompt.to_owned());
+        if matches!(self.works, Works::FailsReplies) {
+            return Err("The agent lost the session".into());
+        }
         Ok("again".into())
     }
 }
@@ -220,6 +228,7 @@ impl Rig {
         let gate = Arc::new(Gate {
             release: Notify::new(),
             started: AtomicBool::new(false),
+            starts: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
             works,
             resumed: std::sync::Mutex::default(),
@@ -376,7 +385,7 @@ async fn dismissing_takes_a_suggestion_out_of_every_list() {
     let answer = rig.settle("dismissed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 5, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 6, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -395,7 +404,7 @@ async fn closing_a_suggestion_that_did_nothing_takes_it_out_of_every_list() {
     let answer = rig.settle("closed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 5, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 6, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
 }
@@ -405,7 +414,7 @@ async fn a_run_goes_on_after_the_answer_and_its_end_is_in_the_list() {
     let rig = Rig::new(true).await;
     let answer = rig.run("do_it").await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 5);
+    assert_eq!(answer["format"], 6);
     assert_eq!(answer["id"], rig.id);
     // The answer came while the agent works, with the run going and none of the computer's own
     // bookkeeping of it.
@@ -676,7 +685,7 @@ async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
     rig.run_is(RunStatus::Done).await;
     let answer = rig.ask(reply).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 5);
+    assert_eq!(answer["format"], 6);
     rig.run_is(RunStatus::Done).await;
     let items = rig.listed().await;
     assert_eq!(items[0]["run"]["message"], "again");
@@ -719,7 +728,7 @@ async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_f
     assert!(!rig.gate.started.load(Ordering::SeqCst));
     let answer = rig.ask(instruct(QUOTE)).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 5);
+    assert_eq!(answer["format"], 6);
     assert_eq!(answer["id"], rig.id);
     assert_eq!(answer["suggestion"]["run"]["status"], "running", "{answer}");
     assert_eq!(
@@ -735,4 +744,108 @@ async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_f
     assert_eq!(items[0]["run"]["status"], "done");
     assert_eq!(items[0]["run"]["option"], "instruct");
     assert_eq!(items[0]["run"]["message"], "Fixed the export");
+}
+
+/// A run of the option as a phone of format 6 asks for it: with the id of the press.
+fn pressed(rig: &Rig, press: &str) -> Value {
+    json!({"cmd": "sync-suggestion-run", "id": rig.id, "option": "do_it", "press": press})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_press_sent_again_after_its_run_failed_does_not_run_again() {
+    // The phone lost the answer and asks again, when the run is over already: a failed run takes
+    // another one, so only the id of the press tells the two apart.
+    let rig = Rig::working(Works::Fails).await;
+    assert_eq!(rig.ask(pressed(&rig, "p1")).await["ok"], true);
+    rig.run_is(RunStatus::Failed).await;
+    let again = rig.ask(pressed(&rig, "p1")).await;
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(again["suggestion"]["run"]["status"], "failed", "{again}");
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 1);
+    // The person presses again: that is another press.
+    assert_eq!(rig.ask(pressed(&rig, "p2")).await["ok"], true);
+    rig.run_is(RunStatus::Failed).await;
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 2);
+    // What was taken is known to the computer that starts again, and is in no item.
+    let reopened = Suggestions::open(&rig.root.join("data"));
+    assert!(reopened.took_press(&rig.id, "p1"));
+    assert!(reopened.took_press(&rig.id, "p2"));
+    assert!(!reopened.took_press(&rig.id, "p3"));
+    assert!(!rig.listed().await[0].to_string().contains("p1"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_sent_again_after_it_ended_is_not_sent_to_the_agent_again() {
+    let rig = Rig::new(true).await;
+    rig.run("do_it").await;
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    let reply =
+        json!({"cmd": "sync-suggestion-reply", "id": rig.id, "reply": QUOTE, "press": "p1"});
+    assert_eq!(rig.ask(reply.clone()).await["ok"], true);
+    rig.run_is(RunStatus::Done).await;
+    let again = rig.ask(reply).await;
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(again["suggestion"]["run"]["message"], "again", "{again}");
+    // The answer does not wait for the agent, so a second go would show only after a moment.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.gate.resumed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_press_that_comes_twice_at_once_runs_once() {
+    let rig = Rig::new(true).await;
+    let (one, two) = tokio::join!(rig.ask(pressed(&rig, "p1")), rig.ask(pressed(&rig, "p1")));
+    let taken = |answer: &Value| answer["ok"] == true;
+    // The second is told that it is taken, or to ask again: never that it is refused.
+    let later = |answer: &Value| *answer == json!({"error": "cannot act"});
+    assert!(taken(&one) || taken(&two), "{one} {two}");
+    assert!(taken(&one) || later(&one), "{one}");
+    assert!(taken(&two) || later(&two), "{two}");
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.ask(pressed(&rig, "p1")).await["ok"], true);
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_press_that_was_refused_is_not_taken_and_may_be_sent_again() {
+    // Another run is going: the words are not lost on it, and go once it has ended.
+    let rig = Rig::new(true).await;
+    rig.run("do_it").await;
+    let reply =
+        json!({"cmd": "sync-suggestion-reply", "id": rig.id, "reply": QUOTE, "press": "p1"});
+    assert_eq!(rig.ask(reply.clone()).await, json!({"error": "busy"}));
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    assert_eq!(rig.ask(reply).await["ok"], true);
+    rig.run_is(RunStatus::Done).await;
+    assert_eq!(rig.gate.resumed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_that_fails_leaves_the_message_and_says_why_until_the_next_one() {
+    let rig = Rig::working(Works::FailsReplies).await;
+    rig.run("do_it").await;
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    assert_eq!(rig.listed().await[0]["run"]["reply_failed"], Value::Null);
+    let answer = rig
+        .ask(json!({"cmd": "sync-suggestion-reply", "id": rig.id, "reply": QUOTE, "press": "p1"}))
+        .await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    let failed = || async { rig.listed().await[0]["run"]["reply_failed"].clone() };
+    for _ in 0..200 {
+        if failed().await != Value::Null {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let items = rig.listed().await;
+    assert_eq!(items[0]["run"]["status"], "done");
+    assert_eq!(items[0]["run"]["message"], "Fixed the export");
+    assert_eq!(
+        items[0]["run"]["reply_failed"],
+        "The agent lost the session"
+    );
+    assert!(!items[0]["run"].to_string().contains(QUOTE));
 }

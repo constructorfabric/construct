@@ -67,7 +67,7 @@ mod unix {
     };
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::Data as Activity;
-    use construct_agent::phone::act::Act;
+    use construct_agent::phone::act::{Act, Asked};
     use construct_agent::phone::sync::{
         ChatRead, Data, Engine, FactsRead, Reason, Zone, local_calendar,
     };
@@ -76,6 +76,8 @@ mod unix {
 
     /// The mark of a suggestion in the file whose run is refused; the phone never sees it.
     const NO_FOLDER: &str = "no_folder";
+    /// The ids of the presses the computer did on a suggestion, which its items do not have.
+    const PRESSES: &str = "presses";
 
     /// Made-up data, read from the file again at every call.
     struct FileData(PathBuf);
@@ -132,6 +134,24 @@ mod unix {
         suggestion["choices"]
             .as_array()
             .is_some_and(|choices| choices.iter().any(|choice| choice["id"] == option))
+    }
+
+    /// Whether nothing the suggestion offers runs the agent, so that it takes an instruction.
+    fn takes_words(suggestion: &Value) -> bool {
+        suggestion["choices"].as_array().is_none_or(|choices| {
+            choices
+                .iter()
+                .all(|c| c["id"] == "dismiss" || c["id"] == "add_item")
+        })
+    }
+
+    /// A suggestion as the phone reads it, without what is only for this program.
+    fn sent(mut suggestion: Value) -> Value {
+        if let Some(item) = suggestion.as_object_mut() {
+            item.remove(NO_FOLDER);
+            item.remove(PRESSES);
+        }
+        suggestion
     }
 
     /// The same turn, as the computer holds it: the phone's turns are told apart by their time, role and text.
@@ -337,27 +357,31 @@ mod unix {
                 .ok_or("suggestions unavailable")?;
             Ok(listed
                 .iter_mut()
-                .map(|suggestion| {
-                    if let Some(item) = suggestion.as_object_mut() {
-                        item.remove(NO_FOLDER);
-                    }
-                    suggestion.take()
-                })
+                .map(|suggestion| sent(suggestion.take()))
                 .collect())
         }
 
         /// Does what the phone asked in the file, with the rules of the agent: a suggestion that is dismissed, or
         /// closed with nothing done, is in no list any more.
-        fn act_on_suggestion(&self, id: &str, act: Act<'_>) -> Result<Option<Value>, Reason> {
+        fn act_on_suggestion(&self, asked: &Asked<'_>) -> Result<Option<Value>, Reason> {
+            let (id, act) = (asked.id, asked.act);
             let mut file = self.read()?;
             let listed = file["suggestions"]
                 .as_array_mut()
                 .ok_or("suggestions unavailable")?;
             let at = listed
                 .iter()
-                .position(|s| s["id"] == id && s["state"] == "open")
+                .position(|s| {
+                    s["id"] == id && (s["state"] == "open" || matches!(act, Act::Reply(_)))
+                })
                 .ok_or("no open suggestion")?;
             let suggestion = &mut listed[at];
+            if let Some(press) = asked.press {
+                let done = suggestion[PRESSES].as_array();
+                if done.is_some_and(|done| done.iter().any(|p| p == press)) {
+                    return Ok(Some(sent(suggestion.clone())));
+                }
+            }
             let status = suggestion["run"]["status"].as_str().unwrap_or_default();
             match act {
                 Act::Close if status == "done" => suggestion["state"] = json!("closed"),
@@ -366,18 +390,37 @@ mod unix {
                     self.write(&file)?;
                     return Ok(None);
                 }
-                Act::Run(_) if status == "running" => return Err("busy"),
-                Act::Run(_) if status == "done" => return Err("finished"),
+                Act::Run(_) | Act::Instruct(_) | Act::Reply(_) if status == "running" => {
+                    return Err("busy");
+                }
+                Act::Run(_) | Act::Instruct(_) if status == "done" => return Err("finished"),
                 Act::Run(option) if !has_option(suggestion, option) => return Err("no run"),
-                Act::Run(_) if suggestion[NO_FOLDER] == true => return Err("no folder"),
-                Act::Run(option) => {
+                Act::Instruct(_) if !takes_words(suggestion) => return Err("has option"),
+                Act::Run(_) | Act::Instruct(_) if suggestion[NO_FOLDER] == true => {
+                    return Err("no folder");
+                }
+                Act::Reply(_) if !matches!(status, "done" | "failed") => {
+                    return Err("no run to reply to");
+                }
+                Act::Reply(_) => suggestion["run"]["status"] = json!("running"),
+                Act::Run(_) | Act::Instruct(_) => {
+                    let option = match act {
+                        Act::Run(option) => option,
+                        _ => "instruct",
+                    };
                     suggestion["run"] = json!({
                         "status": "running", "option": option, "message": "", "skills": [], "began": true,
                     });
                 }
-                Act::Instruct(_) | Act::Reply(_) => return Err("suggestions unavailable"),
             }
-            let item = suggestion.clone();
+            if let Some(press) = asked.press {
+                if suggestion[PRESSES].is_null() {
+                    suggestion[PRESSES] = json!([]);
+                }
+                let done = suggestion[PRESSES].as_array_mut();
+                done.ok_or("suggestions unavailable")?.push(json!(press));
+            }
+            let item = sent(suggestion.clone());
             self.write(&file)?;
             Ok(Some(item))
         }

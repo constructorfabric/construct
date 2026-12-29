@@ -1356,6 +1356,7 @@ mod tests {
             task,
             time_log: None,
             earlier: Vec::new(),
+            presses: Vec::new(),
         }
     }
 

@@ -12,9 +12,16 @@
 //! "<option id>"}`, `{"cmd": "sync-suggestion-instruct", "id", "instruction": "<words>"}` and
 //! `{"cmd": "sync-suggestion-reply", "id", "reply": "<words>"}`. `id` is the `id` of a
 //! `suggestion` item, and `option` the `id` of one of its `choices`. Each value is a text that is not
-//! empty, and the spaces around them are cut (the answer has the `id` cut); any other key, or any other type, is an invalid request.
+//! empty, and the spaces around them are cut (the answer has the `id` cut); any other key, or any
+//! other type, is an invalid request.
 //!
-//! **Answer.** `{"ok": true, "format": 5, "id", "suggestion"}`. `suggestion` is the suggestion as
+//! From format 6 the last three also take `press`: an id of up to [`PRESS_MAX`] characters the phone
+//! makes for each press and sends again with it. The computer keeps the last ones it did with the
+//! suggestion, and a press it did already (the phone lost the answer) starts nothing: the answer is
+//! the suggestion as it is now. Without it the phone cannot tell a run that ended from one that
+//! never began, and the agent would run twice.
+//!
+//! **Answer.** `{"ok": true, "format": 6, "id", "suggestion"}`. `suggestion` is the suggestion as
 //! the computer keeps it now, as the `suggestion` item `sync-suggestions` gives, so a phone shows
 //! the result at once; it is `null` when the suggestion is in no list any more (it was dismissed,
 //! or closed with nothing done), and the phone drops it. The next `sync-suggestions` has the same
@@ -42,10 +49,11 @@
 //! * `no run`: the option is not one that runs the agent.
 //! * `has option`: an instruction is for a suggestion that offers nothing to run.
 //! * `no run to reply to`: the suggestion has no run that ended and can go on.
+//! * `reply elsewhere`: a reply about logged time, while another suggestion covers the same time.
 //! * `no folder`: the computer knows no folder to run in.
 //! * `cannot write`: the suggestions cannot be stored now.
-//! * `cannot act`: anything else; the text of a failure of the agent is not an error, for it may
-//!   quote the person.
+//! * `cannot act`: anything else, also when the same `press` is being started now; the text of a
+//!   failure of the agent is not an error, for it may quote the person.
 
 use serde_json::{Value, json};
 
@@ -66,6 +74,19 @@ pub enum Act<'a> {
     Reply(&'a str),
 }
 
+/// The most characters of the id of a press.
+pub const PRESS_MAX: usize = 64;
+
+/// A request of a phone, read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked<'a> {
+    /// The suggestion's id.
+    pub id: &'a str,
+    /// The id of the press, when the phone gave one.
+    pub press: Option<&'a str>,
+    pub act: Act<'a>,
+}
+
 /// Answers a `sync-suggestion-settle` or a `sync-suggestion-run`: does it through `data`, unless
 /// everything is being erased (see [`begin_write`]). An erasure that begins later empties the
 /// suggestions, and then there is no open suggestion to act on, so nothing asks `data` whether one
@@ -76,23 +97,22 @@ pub(super) fn answer(
     erasures: &dyn Fn() -> u64,
     request: &Value,
 ) -> Value {
-    let Some((id, act)) = read(request) else {
+    let Some(asked) = read(request) else {
         return failure("invalid sync request");
     };
     if let Err(reason) = begin_write(erasing, erasures) {
         return failure(reason);
     }
-    match data.act_on_suggestion(id, act) {
+    match data.act_on_suggestion(&asked) {
         Ok(suggestion) => {
-            json!({ "ok": true, "format": FORMAT, "id": id, "suggestion": suggestion })
+            json!({ "ok": true, "format": FORMAT, "id": asked.id, "suggestion": suggestion })
         }
         Err(reason) => failure(reason),
     }
 }
 
-/// What a `sync-suggestion-settle` or a `sync-suggestion-run` asks, read: the suggestion's id and
-/// what to do to it; `None` for a request of any other shape.
-fn read(request: &Value) -> Option<(&str, Act<'_>)> {
+/// What a request asks; `None` for one of any other shape.
+fn read(request: &Value) -> Option<Asked<'_>> {
     let object = request.as_object()?;
     let command = object.get("cmd")?.as_str()?;
     let key = match command {
@@ -104,10 +124,16 @@ fn read(request: &Value) -> Option<(&str, Act<'_>)> {
     };
     if object
         .keys()
-        .any(|k| !matches!(k.as_str(), "cmd" | "id") && k.as_str() != key)
+        .any(|k| !matches!(k.as_str(), "cmd" | "id" | "press") && k.as_str() != key)
     {
         return None;
     }
+    let press = match object.get("press") {
+        // Closing and dismissing twice is as doing it once, so they take none.
+        Some(_) if key == "state" => return None,
+        Some(press) => Some(text(press).filter(|p| p.chars().count() <= PRESS_MAX)?),
+        None => None,
+    };
     let id = text(object.get("id")?)?;
     let value = text(object.get(key)?)?;
     let act = match (command, value) {
@@ -118,7 +144,7 @@ fn read(request: &Value) -> Option<(&str, Act<'_>)> {
         ("sync-suggestion-reply", words) => Act::Reply(words),
         _ => return None,
     };
-    Some((id, act))
+    Some(Asked { id, press, act })
 }
 
 /// A text that has something in it, without the spaces around it.
@@ -130,27 +156,63 @@ fn text(value: &Value) -> Option<&str> {
 mod tests {
     use super::*;
 
+    /// A request with no id of the press, as a phone of format 5 sends it.
+    fn asked<'a>(id: &'a str, act: Act<'a>) -> Asked<'a> {
+        Asked {
+            id,
+            press: None,
+            act,
+        }
+    }
+
     #[test]
     fn a_settle_and_a_run_are_read() {
         let close = json!({"cmd": "sync-suggestion-settle", "id": "s1", "state": "closed"});
-        assert_eq!(read(&close), Some(("s1", Act::Close)));
+        assert_eq!(read(&close), Some(asked("s1", Act::Close)));
         let dismiss = json!({"cmd": "sync-suggestion-settle", "id": "s1", "state": "dismissed"});
-        assert_eq!(read(&dismiss), Some(("s1", Act::Dismiss)));
+        assert_eq!(read(&dismiss), Some(asked("s1", Act::Dismiss)));
         let run = json!({"cmd": "sync-suggestion-run", "id": "s1", "option": "do_it"});
-        assert_eq!(read(&run), Some(("s1", Act::Run("do_it"))));
+        assert_eq!(read(&run), Some(asked("s1", Act::Run("do_it"))));
         let instruct =
             json!({"cmd": "sync-suggestion-instruct", "id": "s1", "instruction": "Fix it"});
-        assert_eq!(read(&instruct), Some(("s1", Act::Instruct("Fix it"))));
+        assert_eq!(read(&instruct), Some(asked("s1", Act::Instruct("Fix it"))));
         let reply = json!({"cmd": "sync-suggestion-reply", "id": "s1", "reply": "Yes"});
-        assert_eq!(read(&reply), Some(("s1", Act::Reply("Yes"))));
+        assert_eq!(read(&reply), Some(asked("s1", Act::Reply("Yes"))));
+    }
+
+    #[test]
+    fn a_press_has_an_id_where_it_starts_the_agent() {
+        for (command, key) in [
+            ("sync-suggestion-run", "option"),
+            ("sync-suggestion-instruct", "instruction"),
+            ("sync-suggestion-reply", "reply"),
+        ] {
+            let mut request = json!({"cmd": command, "id": "s1", "press": "p1"});
+            request[key] = json!("words");
+            assert_eq!(read(&request).unwrap().press, Some("p1"), "{request}");
+            for wrong in [
+                json!(""),
+                json!(" "),
+                json!(7),
+                json!(null),
+                json!("p".repeat(65)),
+            ] {
+                request["press"] = wrong;
+                assert_eq!(read(&request), None, "{request}");
+            }
+        }
+        // Closing and dismissing twice is as doing it once.
+        let close =
+            json!({"cmd": "sync-suggestion-settle", "id": "s1", "state": "closed", "press": "p1"});
+        assert_eq!(read(&close), None);
     }
 
     #[test]
     fn the_spaces_around_the_texts_are_cut() {
         let run = json!({"cmd": "sync-suggestion-run", "id": " s1 ", "option": " do_it\n"});
-        assert_eq!(read(&run), Some(("s1", Act::Run("do_it"))));
+        assert_eq!(read(&run), Some(asked("s1", Act::Run("do_it"))));
         let close = json!({"cmd": "sync-suggestion-settle", "id": "\ts1", "state": "closed "});
-        assert_eq!(read(&close), Some(("s1", Act::Close)));
+        assert_eq!(read(&close), Some(asked("s1", Act::Close)));
     }
 
     #[test]

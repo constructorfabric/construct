@@ -1166,6 +1166,7 @@ fn the_erase_command_removes_the_suggestions_and_the_turns_waiting_for_a_look() 
                 state: State::Open,
                 run: None,
                 earlier: Vec::new(),
+                presses: Vec::new(),
             },
         )
         .unwrap();
