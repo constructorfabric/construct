@@ -57,6 +57,8 @@ struct RootView: View {
                 // The run of the open card has ended: a sync nobody waits for brings its final message now.
                 suggestions.onEnded { [sync] in sync.holder.checkNow() }
                 suggestions.setOnScreen(suggestionsShown)
+                // Either side can end the pairing, and the notice of the old computer goes then.
+                sync.holder.follow(connection: connection.holder)
                 setForeground(scenePhase == .active)
             }
             .onChange(of: scenePhase) { phase in setForeground(phase == .active) }

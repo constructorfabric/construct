@@ -159,6 +159,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The computer can end the pairing too, and its notice goes then, as after Unpair on the phone.
+        sync.holder.follow(connection.holder)
         // A press on a suggestion is written down in the copy; a sync sends it now when the computer is there.
         suggestions.holder.onActed = { sync.holder.syncChange() }
         // The run of the open card has ended: a sync nobody waits for brings its final message now.

@@ -15,6 +15,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +97,7 @@ class SyncHolder(
     private var ticker: Job? = null
     private var running: Job? = null
     private var hiding: Job? = null
+    private var following: Job? = null
     private var userWaits = false
 
     /** Whether the person did something during the running sync, which may have sent what waited before that. */
@@ -147,21 +151,27 @@ class SyncHolder(
     fun checkNow() = request(waits = false)
 
     /**
-     * What the copy remembers, or null when the copy cannot be read (a full disk, a damaged file). Then the state
-     * stays as it was: it is not guessed, and the next check reads again.
+     * Checks at once when [connection] learns that the phone is not paired, whoever ended the pairing, so a "not
+     * reachable" of the old computer goes then and not at the next check. A sync of the ended pairing is stopped: it
+     * can only miss the computer, and would bring the notice back. A second call replaces the first.
      */
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun readRecord(): SyncRecord? =
-        try {
-            withContext(storageDispatcher) { syncer.record() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
+    fun follow(connection: ConnectionHolder) {
+        following?.cancel()
+        following =
+            scope.launch {
+                connection.state
+                    .map { it.kind == ConnectionStatusKind.NotPaired }
+                    .distinctUntilChanged()
+                    .filter { it }
+                    .collect {
+                        running?.cancel()
+                        checkNow()
+                    }
+            }
+    }
 
     private suspend fun read() {
-        val record = readRecord() ?: return
+        val record = syncer.recordOrNull(storageDispatcher) ?: return
         mutable.update {
             it.copy(
                 known = true,
@@ -216,7 +226,7 @@ class SyncHolder(
     ) {
         when (result) {
             SyncResult.Done -> {
-                val record = readRecord()
+                val record = syncer.recordOrNull(storageDispatcher)
                 // A computer that is back is told, also by a check nobody waits for: "not reachable" does not just
                 // vanish, the person reads that the copy is up to date again.
                 val back = mutable.value.notice == SyncNotice.NotReachable
@@ -279,3 +289,17 @@ const val SYNC_INTERVAL_MILLIS = 60_000L
 
 /** How long "Up to date. Synced just now." shows. */
 const val JUST_SYNCED_MILLIS = 3_000L
+
+/**
+ * What the copy remembers, or null when the copy cannot be read (a full disk, a damaged file). Then the state
+ * stays as it was: it is not guessed, and the next check reads again.
+ */
+@Suppress("TooGenericExceptionCaught")
+private suspend fun Syncer.recordOrNull(dispatcher: CoroutineDispatcher): SyncRecord? =
+    try {
+        withContext(dispatcher) { record() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
