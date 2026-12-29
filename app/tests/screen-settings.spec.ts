@@ -302,11 +302,44 @@ test('the browsers of the automation grant are listed in its row, under its stat
   });
 });
 
-test('a grant that was not asked yet reads as not allowed', async ({ session }) => {
-  const grants = [{ name: 'accessibility', state: 'not_asked' as const }];
+test('a grant that was not asked yet says so, and keeps its button', async ({ session }) => {
+  const grants = [
+    { name: 'accessibility', state: 'not_asked' as const },
+    {
+      name: 'automation',
+      state: 'not_asked' as const,
+      browsers: [
+        { name: 'Chrome', state: 'not_asked' as const },
+        { name: 'Safari', state: 'not_asked' as const },
+      ],
+    },
+  ];
   await withAgent(session, newAgent({ screen: true, grants }), async (page) => {
-    await expect(grantState(page, 'accessibility')).toHaveText('Not allowed');
+    await expect(grantState(page, 'accessibility')).toHaveText('Not asked yet');
     await expect(grantState(page, 'accessibility')).toHaveAttribute('data-state', 'not_asked');
+    await expect(page.locator('#screen-grant-accessibility')).toContainText(
+      'In System Settings, turn on "construct-agent" in the list.',
+    );
+    await expect(
+      page.getByRole('button', { name: 'Open System Settings: Accessibility' }),
+    ).toBeVisible();
+    // Not asked may be a refusal the agent has not seen since it started, so the button stays.
+    await expect(grantState(page, 'automation')).toHaveText('Not asked yet');
+    await expect(page.locator('#screen-grant-automation')).toContainText(
+      'macOS asks when Chrome or Safari is next in front, once Accessibility is allowed. Choose Allow.',
+    );
+    await expect(page.locator('#screen-grant-automation-open')).toBeVisible();
+    await expect(page.locator('#screen-grant-automation-browsers li')).toHaveText([
+      'ChromeNot asked yet',
+      'SafariNot asked yet',
+    ]);
+    const row = page.locator('#screen-grant-automation');
+    // The section opens with an animation, so the row is scrolled to again until it shows whole.
+    await expect(async () => {
+      await row.scrollIntoViewIfNeeded();
+      await expect(row).toBeInViewport({ ratio: 1, timeout: 500 });
+    }).toPass();
+    await screenshotBothThemes(page, 'screen-settings-not-asked');
   });
 });
 

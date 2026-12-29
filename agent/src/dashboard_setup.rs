@@ -46,7 +46,8 @@
 //! closes, the screen locks, the computer sleeps) ends the worker, which stops the run first (see
 //! [`SetupJob::interrupt`]): the files are put back, the notes of the sessions read so far stay, and
 //! the state says that the run was going. The next worker starts it again (see
-//! [`SetupJob::resume`]), and it reads only what has no notes yet.
+//! [`SetupJob::resume`]), and it reads only what has no notes yet. Its counts go on from those of
+//! the run it starts again.
 //!
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
@@ -167,6 +168,10 @@ struct Run {
     /// meter.
     sent: u64,
     received: u64,
+    /// The part of them that was counted before the run was started again: the meter does not
+    /// hold it.
+    sent_before: u64,
+    received_before: u64,
     error: Option<String>,
     /// How many facts the host stored, and why it did not take them all.
     facts_stored: Option<u64>,
@@ -187,9 +192,17 @@ struct Run {
     wiped: bool,
     /// What the run has used up to its last change of state, over all its pauses.
     spent: Spent,
-    /// How many sessions of the read are read, of how many; not kept when it changes.
-    #[serde(skip)]
+    /// How many sessions of the read are read, of how many; not saved when it changes, only with
+    /// the next change of the state.
     progress: Option<(u64, u64)>,
+}
+
+impl Run {
+    /// Takes what the meter of this run has counted, over what was counted before it.
+    fn count(&mut self, sent: u64, received: u64) {
+        self.sent = self.sent_before + sent;
+        self.received = self.received_before + received;
+    }
 }
 
 /// The period and kind of read a run was started with.
@@ -552,7 +565,7 @@ impl SetupJob {
         let Some((request, resumes, spent)) = lock(&self.inner.resume).take() else {
             return false;
         };
-        if let Err(reason) = self.inner.begin(request, resumes, spent) {
+        if let Err(reason) = self.inner.begin(request, resumes, Some(spent)) {
             eprintln!("setup: the run was not started again: {reason}");
             return false;
         }
@@ -568,7 +581,13 @@ impl SetupJob {
         let inner = &self.inner;
         inner.interrupted.store(true, Ordering::SeqCst);
         // Kept at once: the worker may be killed before the run has ended.
-        inner.update(|run| run.interrupted = run.step.running());
+        let usage = lock(&inner.meter).total();
+        inner.update(|run| {
+            run.interrupted = run.step.running();
+            if run.interrupted {
+                run.count(usage.sent, usage.received);
+            }
+        });
         let _ = inner.chat.stop(CONVERSATION);
     }
 
@@ -683,7 +702,7 @@ impl SetupJob {
             Ok(started) => started,
             Err(message) => return error_response(message),
         };
-        match self.inner.begin(started, 0, Spent::default()) {
+        match self.inner.begin(started, 0, None) {
             Ok(()) => {
                 let inner = Arc::clone(&self.inner);
                 std::thread::spawn(move || inner.execute(started));
@@ -734,9 +753,14 @@ impl SetupJob {
 }
 
 impl Inner {
-    /// Why a run may not start now, or the start of one.
-    /// `spent` is what the run had used before a pause.
-    fn begin(&self, request: Started, resumes: u32, spent: Spent) -> Result<(), &'static str> {
+    /// Why a run may not start now, or the start of one. A run that is started again has
+    /// `spent`, what it had used before: it goes on with that and with the counts of the last one.
+    fn begin(
+        &self,
+        request: Started,
+        resumes: u32,
+        spent: Option<Spent>,
+    ) -> Result<(), &'static str> {
         if self.interrupted.load(Ordering::SeqCst) {
             return Err("Construct is closing the memory; start the setup when it is open again");
         }
@@ -764,8 +788,21 @@ impl Inner {
             } else {
                 None
             };
+            let last = if spent.is_some() {
+                run.clone()
+            } else {
+                Run::default()
+            };
+            let spent = spent.unwrap_or_default();
             *run = Run {
                 step: Step::WritingFiles,
+                sessions: last.sessions,
+                text_bytes: last.text_bytes,
+                sent: last.sent,
+                received: last.received,
+                sent_before: last.sent,
+                received_before: last.received,
+                progress: last.progress,
                 facts_waiting: waiting,
                 facts_error: why,
                 request: Some(request),
@@ -798,7 +835,10 @@ impl Inner {
         let run = lock(&self.run).clone();
         let (sent, received) = if run.step.running() {
             let usage = lock(&self.meter).total();
-            (usage.sent, usage.received)
+            (
+                run.sent_before + usage.sent,
+                run.received_before + usage.received,
+            )
         } else {
             (run.sent, run.received)
         };
@@ -1233,8 +1273,7 @@ impl Inner {
         if self.interrupted.load(Ordering::SeqCst) && !matches!(end, End::Done) && !self.cancelled()
         {
             self.update(|run| {
-                run.sent = usage.sent;
-                run.received = usage.received;
+                run.count(usage.sent, usage.received);
                 run.interrupted = true;
             });
             crate::diagnostics::Event::Setup("paused until the memory opens again").emit();
@@ -1246,8 +1285,7 @@ impl Inner {
             .read_whole(pattern_calls::FILE, pattern_calls::MAX_FILE)
             .is_ok();
         self.update(|run| {
-            run.sent = usage.sent;
-            run.received = usage.received;
+            run.count(usage.sent, usage.received);
             run.interrupted = false;
             if matches!(end, End::Done) && rebuilt && run.facts_waiting == 0 {
                 run.wiped = false;
@@ -1273,12 +1311,17 @@ impl Inner {
         .emit();
     }
 
-    fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
-        if let Some(hook) = &self.on_step {
-            hook(Step::WritingFiles);
-        }
+    /// Writes the session files of the period and counts them for the status; `Err` is how the run
+    /// ends instead of going on.
+    fn write_sessions(&self, days: Option<NonZeroU32>) -> Result<SessionFiles<'_>, End> {
         let sources = self.sources();
         let sink = FileSink::new(&self.data_dir);
+        // A run that was started again shows the counts of before until it has passed them.
+        let (sessions_before, bytes_before) = {
+            let run = lock(&self.run);
+            (run.sessions, run.text_bytes)
+        };
+        let mut count = (0, 0);
         let written = SessionFiles::write(
             &self.workspace,
             &sink,
@@ -1287,17 +1330,35 @@ impl Inner {
             OffsetDateTime::now_utc(),
             &mut |sessions, bytes| {
                 // Not saved: the answers read it from here, and a run that dies is `failed`.
+                count = (sessions as u64, bytes);
                 let mut run = lock(&self.run);
-                run.sessions = sessions as u64;
-                run.text_bytes = bytes;
+                run.sessions = count.0.max(sessions_before);
+                run.text_bytes = count.1.max(bytes_before);
                 drop(run);
                 !self.stopped()
             },
         );
         let files = match written {
             Ok(Some(files)) => files,
-            Ok(None) => return End::Cancelled,
-            Err(_) => return End::Failed("the session files could not be written".into()),
+            Ok(None) => return Err(End::Cancelled),
+            Err(_) => {
+                return Err(End::Failed("the session files could not be written".into()));
+            }
+        };
+        {
+            let mut run = lock(&self.run);
+            (run.sessions, run.text_bytes) = count;
+        }
+        Ok(files)
+    }
+
+    fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
+        if let Some(hook) = &self.on_step {
+            hook(Step::WritingFiles);
+        }
+        let files = match self.write_sessions(days) {
+            Ok(files) => files,
+            Err(end) => return end,
         };
         if files.sessions() == 0 {
             return End::Failed(
