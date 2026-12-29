@@ -505,6 +505,16 @@
   padding: 0;
 }
 
+/* In the walk-through the permissions are given in their order, so each name carries its number. */
+.grantSteps {
+  counter-reset: grant;
+}
+
+.grantSteps .grantName::before {
+  content: counter(grant) '. ';
+  counter-increment: grant;
+}
+
 /* The permissions take the full width of their section: the text gets what the state and the button leave. */
 .grantList {
   display: flex;
