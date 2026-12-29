@@ -50,7 +50,10 @@ struct RootView: View {
                         .accessibilityAddTraits(.isModal)
                 }
             }
-            .onAppear { setForeground(scenePhase == .active) }
+            .onAppear {
+                suggestions.onActed { [sync] in sync.holder.syncNow() }
+                setForeground(scenePhase == .active)
+            }
             .onChange(of: scenePhase) { phase in setForeground(phase == .active) }
             .onChange(of: sync.state.value.notice) { SyncAnnouncement.post($0) }
     }

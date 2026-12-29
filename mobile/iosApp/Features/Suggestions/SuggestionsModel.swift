@@ -8,7 +8,7 @@ struct SuggestionsActions {
     let open: (String) -> Void
     let closeCard: () -> Void
     /// A press on one of the card's options ("Do it"), on Close and on Dismiss: each is written down on the phone
-    /// and goes to the computer at the next sync.
+    /// and starts a sync, which takes it to the computer; with no computer in reach it goes at a later one.
     let run: (String) -> Void
     let closeSuggestion: () -> Void
     let dismissSuggestion: () -> Void
@@ -27,6 +27,11 @@ final class SuggestionsModel: ObservableObject {
     init(construct: Construct) {
         holder = SuggestionsHolder(construct: construct, scope: scope)
         state = FlowState(holder.state)
+    }
+
+    /// What to do when a press was written down on the phone: the app syncs, so that it goes now if it can.
+    func onActed(_ action: @escaping () -> Void) {
+        holder.onActed = action
     }
 
     var actions: SuggestionsActions {

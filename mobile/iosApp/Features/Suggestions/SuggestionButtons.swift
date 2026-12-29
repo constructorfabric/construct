@@ -31,8 +31,8 @@ struct SuggestionButtonsLayout: Equatable {
 }
 
 /// The buttons at the end of a card: what Construct can run ("Do it"), Close and Dismiss. A press is written down on
-/// the phone and goes to the computer at the next sync, so while one waits the card says what it waits for. A refusal
-/// of the computer is shown above the buttons, and the person may press again.
+/// the phone and goes to the computer with the sync it starts, so while one waits the card says what it waits for. A
+/// refusal of the computer is shown above the buttons, and the person may press again.
 struct SuggestionButtons: View {
     let card: SuggestionCard
     let actions: SuggestionsActions
@@ -52,20 +52,23 @@ struct SuggestionButtons: View {
                 DesignAlert(text: refused, tone: .warning)
                     .accessibilityIdentifier("suggestion-refused")
             }
-            ForEach(layout.runs, id: \.id) { run in
-                Button(run.label) { actions.run(run.id) }
-                    .buttonStyle(DesignButtonStyle(tone: run.tone))
-                    .accessibilityIdentifier("suggestion-run-\(run.id)")
+            Group {
+                ForEach(layout.runs, id: \.id) { run in
+                    Button(run.label) { actions.run(run.id) }
+                        .buttonStyle(DesignButtonStyle(tone: run.tone))
+                        .accessibilityIdentifier("suggestion-run-\(run.id)")
+                }
+                if layout.settle {
+                    Button("Close", action: actions.closeSuggestion)
+                        .buttonStyle(DesignButtonStyle(tone: .outline))
+                        .accessibilityIdentifier("suggestion-close")
+                    Button("Dismiss", action: actions.dismissSuggestion)
+                        .buttonStyle(DesignButtonStyle(tone: .ghost))
+                        .accessibilityIdentifier("suggestion-dismiss")
+                }
             }
-            if layout.settle {
-                Button("Close", action: actions.closeSuggestion)
-                    .buttonStyle(DesignButtonStyle(tone: .outline))
-                    .accessibilityIdentifier("suggestion-close")
-                Button("Dismiss", action: actions.dismissSuggestion)
-                    .buttonStyle(DesignButtonStyle(tone: .ghost))
-                    .accessibilityIdentifier("suggestion-dismiss")
-            }
+            // The buttons alone: VoiceOver would read the note about what waits as dimmed too.
+            .disabled(!layout.enabled)
         }
-        .disabled(!layout.enabled)
     }
 }

@@ -13,6 +13,7 @@ struct SuggestionCardScreen: View {
 
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
+            SyncNoticeRow()
             SuggestionsFailureRow(failure: failure, tryAgain: actions.refresh)
             ScrollView {
                 VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {

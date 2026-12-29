@@ -24,6 +24,8 @@ struct DesignButtonStyle: ButtonStyle {
                         .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
                 }
             }
+            // The whole button takes the tap: one with no fill would take it only on its word.
+            .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.42)
     }
 
