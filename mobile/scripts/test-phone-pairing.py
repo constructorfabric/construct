@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the Computer page test of the app, and with --sync the sync test (on Android and on the iPhone), with
---dashboard the iPhone Tracker test (the flag keeps its name) or with --suggestions the iPhone test of the buttons of
-a suggestion, against the phone_pairing example on a disposable Android emulator or on the
+--dashboard the iPhone Tracker test (the flag keeps its name), with --suggestions the iPhone test of the buttons of
+a suggestion or with --chats the iPhone test of the chats, against the phone_pairing example on a disposable Android emulator or on the
 shared iPhone Simulator (see shared_simulator.py)."""
 
 import argparse
@@ -39,6 +39,7 @@ IOS_COMPUTER_TEST = "ConstructUITests/ComputerPageTests/testComputerPage"
 IOS_SYNC_TEST = "ConstructUITests/SyncTests/testSync"
 IOS_DASHBOARD_TEST = "ConstructUITests/TrackerTests/testTimeTracker"
 IOS_SUGGESTIONS_TEST = "ConstructUITests/SuggestionSyncTests/testPressesGoToTheComputer"
+IOS_CHATS_TEST = "ConstructUITests/ChatSyncTests/testChatsGoBothWays"
 # The time zone of the computer in the data file: the days of the Tracker tab are its days.
 COMPUTER_ZONE = "Europe/Berlin"
 # The sync test waits for a loading screen that is slowed on purpose, then for checks, so it runs longer.
@@ -495,6 +496,67 @@ def finish(suggestion):
     suggestion["run"].update(status="done", message="The deck is in your drafts.")
 
 
+# The chat of the computer in the test of the chats, with an id of the kind the phone goes on in.
+TRIP = "5f0e6d1c-2b3a-4c5d-8e9f-0a1b2c3d4e5f"
+
+
+def message(role, text):
+    return {"kind": "message", "role": role, "text": text,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+def trip_chat():
+    lines = [("user", "Pack for the trip", "2026-11-01T10:00:00Z"),
+             ("assistant", "Start with the passport and the charger.", "2026-11-01T10:00:05Z")]
+    return {"id": TRIP, "title": lines[0][1], "started": lines[0][2],
+            "items": [{"kind": "message", "role": role, "text": text, "time": at} for role, text, at in lines]}
+
+
+def wait_for_chat(path, holds):
+    """The chats of the data file once `holds` is true for one of them, with that one first."""
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        chats = json.loads(path.read_text())["chats"]
+        found = [chat for chat in chats if holds(chat)]
+        if found:
+            return found + [chat for chat in chats if chat is not found[0]]
+        time.sleep(0.2)
+    raise RuntimeError("The computer did not get what the phone did in a chat.")
+
+
+def says(*texts):
+    return lambda chat: [item["text"] for item in chat["items"]][-len(texts):] == list(texts)
+
+
+def add_line(path, chat_id, line):
+    """The computer goes on in a chat: a line more in the data file."""
+    data = json.loads(path.read_text())
+    next(chat for chat in data["chats"] if chat["id"] == chat_id)["items"].append(line)
+    part = path.with_suffix(".line")
+    part.write_text(json.dumps(data))
+    part.replace(path)
+
+
+def answer_chats(path, command, restart):
+    """A step of the test of the chats: the script sees that the computer holds what the phone did, and goes on in a
+    chat as the person does at the computer."""
+    if command == "turns":
+        wait_for_chat(path, says("And the shoes?", "The shoes go in the side pocket."))
+    elif command == "started":
+        chat = wait_for_chat(path, says("Write a packing list", "Socks, shirts and a jacket."))[0]
+        if chat["origin"] != "phone":
+            raise RuntimeError("The chat of the phone has another origin.")
+        add_line(path, chat["id"], message("user", "Add an umbrella: it rains there in May."))
+    elif command == "both":
+        add_line(path, TRIP, message("user", "The tickets are in the blue folder."))
+        restart()
+    elif command == "deleted":
+        wait_for_chat(path, lambda chat: chat["id"] == TRIP and chat.get("deleted_at"))
+    else:
+        return None
+    return "ready"
+
+
 def write_sync_data(path, chats, facts=None, sessions=None, hidden=(), suggestions=None):
     """Made-up facts, chats and sessions for the computer's test program, which reads the file again at every command.
     The dashboard is the program's default one, a total, bars per day, two tables and the summary of a day, unless
@@ -586,16 +648,18 @@ def serve_files(device, process, answer):
         device.write("sync-reply", answer(command))
 
 
-def verify_sync(args, device, dashboard=False, suggestions=False):
+def verify_sync(args, device, dashboard=False, suggestions=False, trip=False):
     """The sync test: the program serves the data file, and the test asks the script to add a chat, stop and restart.
     With `dashboard` the file holds sessions too, and the test asks what the page must show for them (`expect`). With
     `suggestions` it holds suggestions, and the test asks the script to go on with the runs it started (`work`) and to end
-    them (`finish`)."""
+    them (`finish`). With `trip` it holds one chat, and the test goes on in it (see `answer_chats`)."""
     protected = set()
     digests = set()
     sessions, expectation = dashboard_sessions() if dashboard else ([], "")
     chats = [sync_chat("c1", "Plan the trip"), sync_chat("c2", "Tea notes"), sync_chat("c3", "Garden ideas"),
              sync_chat("c4", "Reading list")]
+    if trip:
+        chats = [trip_chat()]
     with tempfile.TemporaryDirectory(prefix="construct-sync-test-") as temporary, contextlib.ExitStack() as running:
         root = Path(temporary)
         directory = root / "agent"
@@ -606,9 +670,18 @@ def verify_sync(args, device, dashboard=False, suggestions=False):
         current = [process]
         port = int(offer["address"].rsplit(":", 1)[1])
 
+        def restart():
+            # The program comes back on the port the phone knows, on the loopback side of the host.
+            current[0] = running.enter_context(
+                agent(args.agent, device, directory, protected, f"127.0.0.1:{port}", data)
+            )[0]
+            return "ready"
+
         def answer(command):
             if command == "offer" and device.offer_in_command:
                 return offer["address"] + "\n" + offer["code"]
+            if trip and (done := answer_chats(data, command, restart)):
+                return done
             if command in ("work", "finish") and suggestions:
                 change_runs(data, work_on if command == "work" else finish)
                 return "ready"
@@ -627,14 +700,10 @@ def verify_sync(args, device, dashboard=False, suggestions=False):
                 current[0].wait(timeout=CONTROL_TIMEOUT)
                 return "ready"
             if command == "restart":
-                # The program comes back on the port the phone knows, on the loopback side of the host.
-                current[0] = running.enter_context(
-                    agent(args.agent, device, directory, protected, f"127.0.0.1:{port}", data)
-                )[0]
-                return "ready"
+                return restart()
             raise RuntimeError(f"The app test asked for {command}.")
 
-        name = "dashboard" if dashboard else "suggestions" if suggestions else "sync"
+        name = "dashboard" if dashboard else "suggestions" if suggestions else "chats" if trip else "sync"
         device.run_sync(name, protected, digests, answer, offer)
         device.collect_screenshots()
 
@@ -670,6 +739,7 @@ def main():
     parser.add_argument("--dashboard", action="store_true", help="run the iPhone Tracker test instead")
     parser.add_argument("--suggestions", action="store_true",
                         help="run the iPhone test of the buttons of a suggestion instead")
+    parser.add_argument("--chats", action="store_true", help="run the iPhone test of the chats instead")
     parser.add_argument("--screenshots", help="optional directory for the screenshots of the test")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
@@ -680,6 +750,8 @@ def main():
             parser.error("the Tracker test runs on the iPhone only")
         if args.suggestions:
             parser.error("the test of the buttons of a suggestion runs on the iPhone only")
+        if args.chats:
+            parser.error("the test of the chats runs on the iPhone only")
         if args.sync:
             verify_sync(args, Android(args.device, args.screenshots, ANDROID_SYNC_TEST, SYNC_SCREENSHOTS,
                                       args.android_theme))
@@ -694,6 +766,8 @@ def main():
         elif args.suggestions:
             verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_SUGGESTIONS_TEST, "Suggestions"),
                         suggestions=True)
+        elif args.chats:
+            verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_CHATS_TEST, "Chats"), trip=True)
         elif args.sync:
             verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_SYNC_TEST, "Sync"))
         else:

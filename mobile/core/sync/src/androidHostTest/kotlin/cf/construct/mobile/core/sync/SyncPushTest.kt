@@ -3,6 +3,7 @@ package cf.construct.mobile.core.sync
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.database.CopyStore
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -25,12 +27,32 @@ private const val FIRST_LINE_TIME = "2026-11-01T10:00:00Z"
 private const val SECOND_LINE_TIME = "2026-11-01T10:00:05Z"
 private const val LINE_LIMIT = 16 * 1024
 
+/** To a computer that has the chats as types. */
+class SyncPushTest : ChatsSentTest(FORMAT_TYPES)
+
+/** To a computer that has only the older commands of the chats: the rules are the same. */
+class SyncPushToOlderTest : ChatsSentTest(format = 3)
+
+/** With a computer that has types, and its chats by the older commands only. */
+class SyncPushToOlderChatsTest : ChatsSentTest(FORMAT_TYPES, chatsAsTypes = false)
+
 /** What the sync sends to the computer: the phone's chats, its turns in the computer's chats, and its deletes. */
-class SyncPushTest {
+abstract class ChatsSentTest(
+    private val format: Int,
+    chatsAsTypes: Boolean = true,
+) {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ConstructDatabase.Schema.create(it) }
     private val copy = CopyStore(driver, now = { DELETED_AT })
-    private val computer = FakeComputer()
+    private val computer =
+        FakeComputer().also {
+            it.format = format
+            it.chatsAsTypes = chatsAsTypes
+        }
     private val engine = SyncEngine(computer, copy, now = { "2026-11-10T12:00:00Z" })
+
+    /** A test that passes by the wrong requests would say nothing of the computer it is about. */
+    @AfterTest
+    fun theChatsWereAskedTheWayTheComputerHasThem() = assertTrue(computer.chatsWereAskedItsWay())
 
     private fun at(second: Int) = "2026-11-04T10:%02d:%02dZ".format(second / 60, second % 60)
 
@@ -427,7 +449,7 @@ class SyncPushTest {
             assertEquals(emptyList(), computer.asked("sync-delete-chat"))
             assertEquals(listOf("c1"), copy.pendingDeletes().map { it.id })
 
-            computer.format = 3
+            computer.format = format
             assertEquals(SyncResult.Done, engine.sync())
             assertEquals(1, computer.asked("sync-delete-chat").size)
             assertEquals(emptyList(), copy.pendingDeletes())
@@ -664,6 +686,27 @@ class SyncPushTest {
             assertEquals(SyncResult.Done, engine.sync())
             assertNotNull(computer.chats.getValue("p1").deletedAt)
             assertEquals(emptyList(), copy.pendingDeletes())
+        }
+
+    /**
+     * Where the turns are parted must not move with an update of the app or of the computer: turns whose answer was
+     * lost are sent again, and the computer knows them only when they are the same ones.
+     */
+    @Test
+    fun aTurnThatJustFitsTheOlderCommandGoesWholeToAnyComputer() =
+        runTest {
+            val older =
+                """{"cmd":"sync-push-chat","id":"p1","seen":null,"turns":[{"role":"user","time":"${at(
+                    1,
+                )}","text":""}]}"""
+            val text = "x".repeat(MAX_PUSH_BYTES - older.length)
+            user("p1", text, 1)
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(listOf(text), onComputer("p1"))
+            assertEquals(1, pushes().size)
+            assertTrue(computer.requests.all { it.toString().encodeToByteArray().size <= LINE_LIMIT })
         }
 
     @Test

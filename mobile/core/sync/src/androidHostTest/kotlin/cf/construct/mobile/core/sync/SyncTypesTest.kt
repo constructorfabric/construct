@@ -35,12 +35,15 @@ internal class Notes(
 
     override fun keptToken(): String? = copy.typeToken(id)
 
-    override fun read(objects: List<SyncedObject>): () -> Unit {
+    override fun read(
+        objects: List<SyncedObject>,
+        more: TypeReader,
+    ): () -> Unit {
         val read = objects.mapNotNull { one -> one.body.text("text")?.let { one.id to it } }.toMap()
         return { held = read }
     }
 
-    override fun waiting(): List<SyncedObject> = waiting.map { (id, text) -> note(id, text) }
+    override fun waiting(): Sequence<SyncedObject> = waiting.map { (id, text) -> note(id, text) }.asSequence()
 
     override fun answered(
         sent: SyncedObject,
@@ -115,6 +118,49 @@ class SyncTypesTest {
         }
 
     @Test
+    fun whatBelongsToAnObjectIsReadFromAPlaceOnAndAtTheSameState() =
+        runTest {
+            computer.chats["c1"] =
+                FakeComputer.FakeChat("One", "t0", (1..5).map { message("user", "line $it", "t$it") })
+            val read = mutableListOf<String>()
+            val chats =
+                object : SyncType {
+                    override val id = CHAT_TYPE
+
+                    override fun keptToken(): String? = null
+
+                    override fun read(
+                        objects: List<SyncedObject>,
+                        more: TypeReader,
+                    ): () -> Unit {
+                        read.clear()
+                        objects.forEach { chat -> read += more.belongingTo(chat.id, LINE_TYPE, from = 1).map { it.id } }
+                        return {}
+                    }
+                }
+            assertEquals(
+                SyncResult.Done,
+                SyncEngine(computer, copy, types = listOf(chats), sources = emptyList()).sync(),
+            )
+            assertEquals(listOf("c1/1", "c1/2", "c1/3", "c1/4"), read)
+
+            // The chat grows after the list was read and before its lines are: all of it is read again, not a mix.
+            computer.requests.clear()
+            var pages = 0
+            computer.beforeAnswer = {
+                if (it == "sync-chat" && ++pages == 1) {
+                    computer.chats.getValue("c1").items += message("user", "line 6", "t6")
+                }
+            }
+            assertEquals(
+                SyncResult.Done,
+                SyncEngine(computer, copy, types = listOf(chats), sources = emptyList()).sync(),
+            )
+            assertEquals(2, computer.asked("sync-chats").size)
+            assertEquals(listOf("c1/1", "c1/2", "c1/3", "c1/4", "c1/5"), read)
+        }
+
+    @Test
     fun aTypeThatChangesWhileItIsReadIsReadAgain() =
         runTest {
             computer.objects[NOTE_TYPE] = listOf(note("a", "one"), note("b", "two"), note("c", "three"))
@@ -180,6 +226,7 @@ class SyncTypesTest {
                 """{"ok":true,"type":"$NOTE_TYPE","object":{"text":"one"}}""" to PutAnswer.Unread,
                 """{"ok":true,"id":"a","object":null}""" to PutAnswer.Unread,
             )
+        val check = Check(null, null, null, null, FORMAT_TYPES)
         for ((reply, meaning) in replies) {
             val channel =
                 object : ComputerChannel {
@@ -188,7 +235,7 @@ class SyncTypesTest {
                     override fun ask(request: JsonObject) = Json.parseToJsonElement(reply).jsonObject
                 }
             notes.waiting["a"] = "one"
-            assertTrue(channel.sendObjects(listOf(notes), FORMAT_TYPES))
+            assertTrue(channel.sendObjects(listOf(notes), check))
             assertEquals(meaning, notes.answers.last(), reply)
         }
     }
@@ -197,7 +244,7 @@ class SyncTypesTest {
     fun anObjectThatFitsNoLineIsRefusedOnThePhone() =
         runTest {
             computer.objects[NOTE_TYPE] = emptyList()
-            notes.waiting["a"] = "x".repeat(MAX_PUSH_BYTES)
+            notes.waiting["a"] = "x".repeat(MAX_PUT_BYTES)
             synced()
             assertEquals(0, computer.asked("sync-put").size)
             assertEquals(mapOf("a" to "invalid sync request"), notes.refused)

@@ -1,7 +1,6 @@
 package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
-import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.TypeUpdate
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -24,48 +23,46 @@ interface SyncType {
     /** The GTS id of the type with its version. A type of the computer that the phone has none of is not read. */
     val id: String
 
+    /** The step of the sync that reading this type is, when the person is told how far it is. */
+    val step: SyncStep? get() = null
+
     /** The token the copy keeps for the objects it holds; null when it holds none of them. */
     fun keptToken(): String?
 
     /**
      * Every object of the type, in the computer's order. An object the phone cannot read is left out. What is given
-     * back writes them into the copy, in the one transaction of the whole sync.
+     * back writes them into the copy, in the one transaction of the whole sync. [more] reads what belongs to them.
      */
-    fun read(objects: List<SyncedObject>): () -> Unit
+    fun read(
+        objects: List<SyncedObject>,
+        more: TypeReader,
+    ): () -> Unit
 }
 
-/** A type the phone sends to the computer. */
-interface SyncSource {
-    val id: String
+/** What a type can ask for while its objects are read. */
+interface TypeReader {
+    /** The token the computer gave for the objects. */
+    val token: String
 
-    /** What waits, in the order it goes. The id of each is the same every time it is sent, so none is done twice. */
-    fun waiting(): List<SyncedObject>
+    /**
+     * The objects of [type] that belong to the object [owner], from the position [from] on, as they are at [token]:
+     * when they changed meanwhile, all of it is read again.
+     */
+    fun belongingTo(
+        owner: String,
+        type: String,
+        from: Int = 0,
+    ): List<SyncedObject>
 
-    /** Writes down what the computer answered to [sent]. False when the rest of this type waits for a later sync. */
-    fun answered(
-        sent: SyncedObject,
-        answer: PutAnswer,
-    ): Boolean
+    /** Tells how many objects of the [SyncType.step] are copied, of how many. */
+    fun progress(
+        copied: Int,
+        total: Int,
+        done: Boolean = false,
+    )
 }
 
-/** What the computer answered to an object of the phone. */
-sealed interface PutAnswer {
-    /** It took the object, and keeps [now] of [type] because of it: null when there is no such object any more. */
-    data class Taken(
-        val type: String,
-        val now: SyncedObject?,
-    ) : PutAnswer
-
-    /** It took the object, and the phone cannot read what it keeps because of it: that comes with the list. */
-    data object Unread : PutAnswer
-
-    /** Nothing was done, for the computer's own word (never a text of the object). */
-    data class Failed(
-        val reason: String,
-    ) : PutAnswer
-}
-
-internal const val INVALID = "invalid sync request"
+internal const val OBJECTS = "sync-objects"
 
 /** The most times a part is read again when it keeps changing under the reader. */
 private const val MAX_READS = 3
@@ -97,21 +94,56 @@ private fun <T> readAgainWhenPartsMoved(read: () -> T): T? {
 internal fun ComputerChannel.typeUpdates(
     types: List<SyncType>,
     check: Check,
+    progress: (StepProgress) -> Unit,
 ): List<TypeUpdate> =
     types.mapNotNull { type ->
-        changed(check.types[type.id], stored { type.keptToken() }) {
-            val read = objects(type.id)
-            TypeUpdate(type.id, read.token, type.read(read.items.mapNotNull(::syncedObject)))
-        }
+        changed(check.types[type.id], stored { type.keptToken() }) { typeUpdate(type, progress) }
     }
 
-/** Every object of a type. */
-private fun ComputerChannel.objects(type: String): Pages =
-    allPages { after, pinned ->
+private fun ComputerChannel.typeUpdate(
+    type: SyncType,
+    progress: (StepProgress) -> Unit,
+): TypeUpdate {
+    fun tell(
+        copied: Int = 0,
+        total: Int? = null,
+        done: Boolean = false,
+    ) = type.step?.let { progress(StepProgress(it, copied, total, done)) } ?: Unit
+    tell()
+    val read = objects(type.id) { tell(it) }
+    val more =
+        object : TypeReader {
+            override val token = read.token
+
+            override fun belongingTo(
+                owner: String,
+                type: String,
+                from: Int,
+            ) = objects(type, owner, from, token).items.mapNotNull(::syncedObject)
+
+            override fun progress(
+                copied: Int,
+                total: Int,
+                done: Boolean,
+            ) = tell(copied, total, done)
+        }
+    return TypeUpdate(type.id, read.token, type.read(read.items.mapNotNull(::syncedObject), more))
+}
+
+/** Every object of a type, or every one that belongs to [owner], from [from] on and at [token]. */
+private fun ComputerChannel.objects(
+    type: String,
+    owner: String? = null,
+    from: Int = 0,
+    token: String? = null,
+    onItems: (Int) -> Unit = {},
+): Pages =
+    allPages(from, token, onItems = onItems) { after, pinned ->
         page(
             buildJsonObject {
-                put("cmd", "sync-objects")
+                put("cmd", OBJECTS)
                 put("type", type)
+                if (owner != null) put("of", owner)
                 if (after > 0) put("after", after)
                 if (pinned != null) put("token", pinned)
             },
@@ -121,56 +153,4 @@ private fun ComputerChannel.objects(type: String): Pages =
 private fun syncedObject(item: JsonObject): SyncedObject? {
     val id = item.text("id") ?: return null
     return (item["body"] as? JsonObject)?.let { SyncedObject(id, it) }
-}
-
-/** Sends what waits of each type. True when the computer took something. One before format 8 takes no objects. */
-internal fun ComputerChannel.sendObjects(
-    sources: List<SyncSource>,
-    format: Int,
-): Boolean {
-    if (format < FORMAT_TYPES) return false
-    return sources.map(::sendAll).any { it }
-}
-
-private fun ComputerChannel.sendAll(source: SyncSource): Boolean {
-    var took = false
-    for (one in stored { source.waiting() }) {
-        val answer = put(source.id, one)
-        if (answer !is PutAnswer.Failed) took = true
-        if (!stored { source.answered(one, answer) }) break
-    }
-    return took
-}
-
-/** Gives the computer one object. One that is longer than the computer reads is not sent: it would cut every sync. */
-private fun ComputerChannel.put(
-    type: String,
-    one: SyncedObject,
-): PutAnswer {
-    val request =
-        buildJsonObject {
-            put("cmd", "sync-put")
-            put("type", type)
-            put("id", one.id)
-            put("body", one.body)
-        }
-    val reply = if (request.toString().encodeToByteArray().size > MAX_PUSH_BYTES) null else ask(request)
-    return when {
-        reply == null -> PutAnswer.Failed(INVALID)
-        reply["ok"] == JsonPrimitive(true) -> taken(reply)
-        else -> PutAnswer.Failed(reply.text("error").orEmpty().also { if (it == ERASING) throw Cut() })
-    }
-}
-
-/** Only a computer that says so has no such object any more: an answer the phone cannot read removes nothing. */
-private fun taken(reply: JsonObject): PutAnswer {
-    val type = reply.text("type")
-    val id = reply.text("id")
-    val now = reply["object"]
-    return when {
-        type == null || id == null -> PutAnswer.Unread
-        now == JsonNull -> PutAnswer.Taken(type, null)
-        now is JsonObject -> PutAnswer.Taken(type, SyncedObject(id, now))
-        else -> PutAnswer.Unread
-    }
 }

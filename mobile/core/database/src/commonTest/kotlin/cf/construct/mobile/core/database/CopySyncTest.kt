@@ -69,7 +69,7 @@ class CopySyncTest {
         dashboard: DashboardUpdate? = DashboardUpdate("td1", "Europe/Berlin", document, listOf(input to numbers)),
         at: String = "2026-11-03T10:00:00Z",
         computer: String = "A",
-    ) = CopyUpdate(computer, at, marker, facts, chats, dashboard)
+    ) = CopyUpdate(computer, at, marker, facts, dashboard, types = listOfNotNull(chats?.let(store::chatsOf)))
 
     private fun startPhoneChat() =
         store.appendPhoneRecord(

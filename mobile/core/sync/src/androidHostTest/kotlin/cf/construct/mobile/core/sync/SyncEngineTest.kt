@@ -9,6 +9,7 @@ import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.database.ChatsUpdate
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,12 +35,32 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class SyncEngineTest {
+/** With a computer that has the chats as types. */
+class SyncEngineTest : WholeSyncTest(FORMAT_TYPES)
+
+/** With a computer that has only the older commands. */
+class SyncEngineOlderTest : WholeSyncTest(format = 3)
+
+/** With a computer that has types, and its chats by the older commands only. */
+class SyncEngineOlderChatsTest : WholeSyncTest(FORMAT_TYPES, chatsAsTypes = false)
+
+abstract class WholeSyncTest(
+    format: Int,
+    chatsAsTypes: Boolean = true,
+) {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ConstructDatabase.Schema.create(it) }
     private val failing = FailingDriver(driver)
     private val copy = CopyStore(failing)
-    private val computer = FakeComputer()
+    private val computer =
+        FakeComputer().also {
+            it.format = format
+            it.chatsAsTypes = chatsAsTypes
+        }
     private val engine = SyncEngine(computer, copy, now = { "2026-11-10T12:00:00Z" })
+
+    /** A test that passes by the wrong requests would say nothing of the computer it is about. */
+    @AfterTest
+    fun theChatsWereAskedTheWayTheComputerHasThem() = assertTrue(computer.chatsWereAskedItsWay())
 
     /** A chat the user started on the phone, as the phone's own chat writes it. */
     private fun phoneChat() {
@@ -157,7 +179,7 @@ class SyncEngineTest {
             assertEquals(listOf("Hi", "Hello", "One more"), copy.messages("c1")?.map { it.text })
             assertEquals(listOf("New chat"), copy.messages("c3")?.map { it.text })
             assertEquals(2L, copy.facts().version)
-            val chatReads = computer.requests.filter { it["cmd"]!!.toString().contains("sync-chat\"") }
+            val chatReads = computer.asked("sync-chat")
             // c1 is read from its third line, c3 from its first, and c2, which did not grow, not at all.
             assertEquals(setOf("c1", "c3"), chatReads.map { (it["id"] as JsonPrimitive).content }.toSet())
             assertEquals(

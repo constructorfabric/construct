@@ -4,11 +4,6 @@ import cf.construct.mobile.core.connection.ComputerAccess
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.connection.ComputerReach
-import cf.construct.mobile.core.database.COMPUTER_ORIGIN
-import cf.construct.mobile.core.database.ChatOnCopy
-import cf.construct.mobile.core.database.ChatUpdate
-import cf.construct.mobile.core.database.ChatsUpdate
-import cf.construct.mobile.core.database.CopiedLine
 import cf.construct.mobile.core.database.CopyChanged
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
@@ -78,8 +73,9 @@ interface Syncer {
  * twice and loses nothing.
  *
  * The kinds that are GTS types ([types] come from the computer, [sources] go to it) are read and sent by one path
- * that knows none of them (see [SyncType]). The other kinds, and any kind of a computer before format 8, have their
- * own commands.
+ * that knows none of them (see [SyncType]). The facts and the dashboard, and the suggestions of a computer before
+ * format 8, have their own commands. The chats of an older computer go by its commands too, below the path (see
+ * [withTypes]).
  *
  * It also holds the rules of the two things that empty a copy: a computer that erased everything about the person
  * (its reset marker differs from the one the copy kept: the copy is emptied, the chats started on the phone too,
@@ -90,8 +86,9 @@ class SyncEngine(
     private val copy: CopyStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> String = { Clock.System.now().toString() },
-    private val types: List<SyncType> = listOf(SuggestionCards(copy)),
-    private val sources: List<SyncSource> = listOf(SuggestionActions(copy)),
+    private val types: List<SyncType> = listOf(Chats(copy, now), SuggestionCards(copy)),
+    private val sources: List<SyncSource> =
+        listOf(ChatDeletes(copy), SuggestionActions(copy), ChatTurns(copy, now)),
 ) : Syncer {
     private val running = Mutex()
 
@@ -131,8 +128,8 @@ class SyncEngine(
                 stored { copy.reset(marker) }
                 record = stored { copy.syncRecord() }
             }
-            // What the computer holds of the chats changes by what it takes, so the tokens are asked again.
-            if (SyncPush(channel, copy, sources, now).run(check.format)) check = channel.check()
+            // What the computer holds changes by what it takes, so the tokens are asked again.
+            if (SyncPush(channel.withTypes(check), copy, sources).run(check)) check = channel.check()
             // An answer to a press may have dropped a token of the copy.
             record = stored { copy.syncRecord() }
             Fetched(
@@ -141,13 +138,13 @@ class SyncEngine(
                     syncedAt = now(),
                     resetMarker = marker,
                     facts = changed(check.facts, record.factsToken) { facts(channel, progress) },
-                    chats = changed(check.chats, record.chatsToken) { chats(channel, progress) },
+                    // The types come here, before the dashboard, so that the steps are in the order of [SyncStep].
+                    types = channel.withTypes(check).typeUpdates(types, check, progress),
                     dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
                     suggestions =
                         changed(check.suggestions.takeIf { check.format < FORMAT_TYPES }, record.suggestionsToken) {
                             channel.suggestions()
                         },
-                    types = channel.typeUpdates(types, check),
                     format = check.format,
                 ),
             )
@@ -177,95 +174,6 @@ class SyncEngine(
         // with, so the two agree; a computer that sends only old facts has them counted once they are all here.
         progress(StepProgress(SyncStep.MEMORY, things.size, things.size, done = true))
         return FactsUpdate(read.token, MemoryFacts(things, null, links, learned))
-    }
-
-    private fun chats(
-        channel: ComputerChannel,
-        progress: (StepProgress) -> Unit,
-    ): ChatsUpdate {
-        progress(StepProgress(SyncStep.CHATS))
-        val held = stored { copy.heldChats() }.associateBy(ChatOnCopy::id)
-        val list = channel.pages("sync-chats") { progress(StepProgress(SyncStep.CHATS, copied = it)) }
-        val headers = list.items.mapNotNull(::chatHeader)
-        val chats =
-            headers.mapIndexed { index, header ->
-                progress(StepProgress(SyncStep.CHATS, copied = index, total = headers.size))
-                chat(channel, header, held[header.id], list.token)
-            }
-        progress(StepProgress(SyncStep.CHATS, headers.size, headers.size, done = true))
-        return ChatsUpdate(list.token, chats)
-    }
-
-    /**
-     * A chat that grew is read from the line the copy stops at. A chat the copy holds more lines of than the
-     * computer counts is read whole and replaces it, and a chat that has the lines it should is not read at all.
-     * A chat the computer deleted has no lines to read, and a chat the copy keeps for itself (the person deleted it, or
-     * it has turns the computer does not hold yet) is not read either: what the phone has is not replaced by what the
-     * computer has. A chat that began on the phone is never replaced either, but when the computer holds more lines of
-     * it than the phone sent (the person went on in it there), those lines are read and follow the phone's.
-     */
-    private fun chat(
-        channel: ComputerChannel,
-        header: ChatHeader,
-        held: ChatOnCopy?,
-        token: String,
-    ): ChatUpdate {
-        val origin = header.origin ?: COMPUTER_ORIGIN
-        val deletedAt = header.deletedAt?.ifEmpty { now() }
-        return when {
-            deletedAt != null -> ChatUpdate(header.id, "", null, 0, emptyList(), origin, deletedAt)
-            held?.kept == true -> ChatUpdate(header.id, header.title, null, held.items, emptyList(), origin)
-            held?.phone == true -> continuePhoneChat(channel, header, held, token)
-            else -> readChat(channel, header, held, token)
-        }
-    }
-
-    /** The lines the computer added to a chat of the phone, from the line the copy stops at; none if it added none. */
-    private fun continuePhoneChat(
-        channel: ComputerChannel,
-        header: ChatHeader,
-        held: ChatOnCopy,
-        token: String,
-    ): ChatUpdate {
-        val lines =
-            if (header.count > held.items) {
-                channel.pages("sync-chat", id = header.id, from = held.items, token = token).items.map(::chatLine)
-            } else {
-                emptyList()
-            }
-        return ChatUpdate(
-            header.id,
-            header.title,
-            lines.lastOrNull()?.time,
-            held.items,
-            lines.map { CopiedLine(it.message, it.time.orEmpty()) },
-            header.origin ?: COMPUTER_ORIGIN,
-        )
-    }
-
-    /** The lines of a chat the copy does not hold yet, read from where the copy stops. */
-    private fun readChat(
-        channel: ComputerChannel,
-        header: ChatHeader,
-        held: ChatOnCopy?,
-        token: String,
-    ): ChatUpdate {
-        val from = held?.takeIf { it.items <= header.count && it.timed }?.items ?: 0
-        val lines =
-            if (from < header.count) {
-                channel.pages("sync-chat", id = header.id, from = from, token = token).items.map(::chatLine)
-            } else {
-                emptyList()
-            }
-        val time = lines.lastOrNull()?.time ?: header.started.takeIf { from == 0 }
-        return ChatUpdate(
-            header.id,
-            header.title,
-            time,
-            from,
-            lines.map { CopiedLine(it.message, it.time.orEmpty()) },
-            header.origin ?: COMPUTER_ORIGIN,
-        )
     }
 
     private fun dashboard(

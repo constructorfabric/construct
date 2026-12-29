@@ -6,7 +6,7 @@ import XCTest
 /// the steps of pairing by typed address and code, and a screenshot kept for the report when a run asks for them.
 class ComputerTestCase: XCTestCase {
     let app = XCUIApplication()
-    private var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
+    var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
 
     func fixturePort() throws -> NWEndpoint.Port {
         guard let port = ProcessInfo.processInfo.environment["CONSTRUCT_PAIRING_READY_PORT"] else {

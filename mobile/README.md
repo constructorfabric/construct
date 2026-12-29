@@ -630,6 +630,13 @@ ten minutes in this run, so the test shows that a press is sent at once; that th
 as they come, and its final message when it ends; that a reply to it goes on with the run; that a refusal is told in
 words; and that a press, and the person's own words, wait while the computer is off, also when the app is started again.
 
+`--chats` runs the iPhone test of the chats (`UITests/ChatSyncTests`) the same way, with a model provider of the test
+itself. The program's file holds one chat. The script looks in the file for what the phone sent, and adds a line to a
+chat as the person would at the computer. The test shows that a turn written on the phone goes into the computer's chat;
+that a chat of the phone goes to the computer, and what the computer adds to it comes back; that when both wrote in one
+chat while the computer was off, the phone's lines go to a chat of their own and neither side loses one; and that a
+delete goes to the computer and leaves the other chat.
+
 ## The test Simulator
 
 The scripts that test the iPhone app (`test-phone-pairing.py` with `--ios-build`, `test-glasshouse-ios.py` and
@@ -707,8 +714,12 @@ with a version, an id and a body. The check has a token for each type the comput
 objects of one in pages, and `sync-put` gives the computer one. The engine reads each `SyncType` and sends what each
 `SyncSource` has waiting, and knows nothing else of them, so a new type changes nothing in it: it has an entry of its own
 on each side and its tables in the copy (`removeComputerData` empties them, and `CopyRemovalTest` fails for one that
-nothing empties). The suggestions and the presses on them are the first (`SuggestionTypes`). A press from before the
-presses had ids, everything for a computer of an older format, and the other kinds still go by the commands of their own.
+nothing empties). The suggestions and the presses on them are types (`SuggestionTypes`), and so are the chats
+(`ChatTypes`, `ChatTurns`): a chat, its lines (they belong to it: `of` in `sync-objects` names the chat), the turns the
+phone wrote in one, and its delete. A type is read with a `TypeReader`, which reads what belongs to its objects at the
+same state. A computer that has no types of the chats is asked by its older commands, which `OlderChats` puts in the
+place of the types, so the rules of the chats are written once. A press from before the presses had ids, and the other
+kinds, still go by the commands of their own.
 
 **What a run does shows live** (`StepsHolder` in `feature/suggestions`): while the card of a suggestion in progress is on
 screen, the app asks a computer of format 7 every three seconds for the steps after the last one it has
@@ -738,9 +749,9 @@ so the person reads that the copy has caught up. A sync that is cut shows no not
 leaves "last synced" where it was. The other link states (not paired, no network permission, a pairing that
 cannot be opened, an app or a computer to update) are the Status page's to show; the Status row of Settings carries the same state as a badge, and the line under the list says the version and whether the computer answers.
 
-The tests against the fake computer run with `./gradlew check`. `RealAgentSyncTest` runs the same
-engine against the test program of the computer's endpoint, over real TLS. It is skipped unless the
-program's path is given, and the pull request workflow does not build that program yet, so it runs where
+The tests against the fake computer run with `./gradlew check`. `RealAgentSyncTest` and `RealAgentChatsTest`
+run the same engine against the test program of the computer's endpoint, over real TLS. They are skipped unless the
+program's path is given, and the pull request workflow does not build that program yet, so they run where
 someone builds it. The test program also takes the chats and the deletes a phone sends and writes them into its
 data file (the header of the example says how), so the same tests show that a chat, a turn and a delete reach the
 computer once and that a fork leaves both chats on the phone.

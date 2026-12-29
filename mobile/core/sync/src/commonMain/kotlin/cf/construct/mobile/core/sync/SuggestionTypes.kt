@@ -20,7 +20,10 @@ internal class SuggestionCards(
 
     override fun keptToken(): String? = copy.typeToken(CARD_TYPE)
 
-    override fun read(objects: List<SyncedObject>): () -> Unit {
+    override fun read(
+        objects: List<SyncedObject>,
+        more: TypeReader,
+    ): () -> Unit {
         val cards = objects.mapNotNull { suggestion(it.id, it.body) }
         return { copy.replaceSuggestions(cards) }
     }
@@ -34,7 +37,7 @@ internal class SuggestionActions(
 
     private fun acts() = copy.suggestionActs().filter { it.refused == null && it.press.isNotEmpty() }
 
-    override fun waiting(): List<SyncedObject> = acts().map(::actionOf)
+    override fun waiting(): Sequence<SyncedObject> = acts().map(::actionOf).asSequence()
 
     override fun answered(
         sent: SyncedObject,
