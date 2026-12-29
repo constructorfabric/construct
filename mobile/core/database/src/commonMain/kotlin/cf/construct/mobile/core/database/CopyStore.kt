@@ -709,6 +709,18 @@ class CopyStore(
     /** The computer took the press on this suggestion (or it is done there already): it does not wait any more. */
     fun suggestionActTaken(id: String) = queries.deleteSuggestionAct(id)
 
+    /**
+     * The computer did the press on this suggestion, and keeps it as [now] (null: in no list any more). Both are
+     * written at once, so the card is never as if nothing had been pressed until the sync ends.
+     */
+    fun suggestionActDone(
+        id: String,
+        now: Suggestion?,
+    ) = queries.transaction {
+        queries.deleteSuggestionAct(id)
+        saveSuggestions(suggestions().mapNotNull { if (it.id == id) now else it })
+    }
+
     /** The computer will not do the press on this suggestion, for [reason]: it stays, shown as refused. */
     fun suggestionActRefused(
         id: String,

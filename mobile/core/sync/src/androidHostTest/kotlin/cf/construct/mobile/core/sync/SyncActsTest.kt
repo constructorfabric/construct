@@ -72,6 +72,25 @@ class SyncActsTest {
         }
 
     @Test
+    fun whatTheComputerTookShowsAlsoWhenTheRestOfTheSyncIsLost() =
+        runTest {
+            synced("a", "b", "c")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t1")
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.DISMISS), "t2")
+            // The check and the two presses are answered, and nothing after them.
+            computer.lostAfter = computer.requests.size + 3
+
+            assertTrue(engine.sync() is SyncResult.Missed)
+
+            assertTrue(copy.suggestionActs().isEmpty())
+            // In the order the computer lists them, and not as if nothing had been pressed.
+            assertEquals(
+                listOf("a" to RunStatus.RUNNING, "c" to null),
+                copy.suggestions().map { it.id to it.run?.status },
+            )
+        }
+
+    @Test
     fun aCloseAndADismissAreSentAndTheDismissedOneLeavesTheList() =
         runTest {
             synced("a", "b")

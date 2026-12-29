@@ -1,18 +1,20 @@
 import ConstructShared
 import SwiftUI
 
-/// The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
-/// from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
-/// is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
-/// card the computer had to shorten says so at the top. A failed read shows its reason above the card.
+/// The card of one suggestion: what it is and who it is from, where it was seen and the words it was made from, what
+/// Construct knows about the work, and what Construct can do, with the buttons that do it. A suggestion in progress
+/// says that Construct is working on it; a done one shows what the run ended with. A part the suggestion does not have
+/// is left off, and a card the computer had to shorten says so at the top. A failed read shows its reason above the
+/// card.
 struct SuggestionCardScreen: View {
     let card: SuggestionCard
     let failure: String?
-    let tryAgain: () -> Void
+    let actions: SuggestionsActions
 
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
-            SuggestionsFailureRow(failure: failure, tryAgain: tryAgain)
+            SyncNoticeRow()
+            SuggestionsFailureRow(failure: failure, tryAgain: actions.refresh)
             ScrollView {
                 VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
                     head
@@ -39,6 +41,7 @@ struct SuggestionCardScreen: View {
                     answer
                     skills
                     options
+                    SuggestionButtons(card: card, actions: actions)
                 }
                 .padding(ConstructTheme.Space.large)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -493,6 +493,11 @@ function Read({
           {t('DashboardSetup.FailedHelp')}
         </Alert>
       ) : null}
+      {state === 'cancelled' && view.kind === 'ready' && view.refused === null ? (
+        <Alert id="onboarding-read-cancelled" role="status">
+          {t('DashboardSetup.Cancelled')}
+        </Alert>
+      ) : null}
       {asks ? (
         <Card size="sm">
           <CardContent>

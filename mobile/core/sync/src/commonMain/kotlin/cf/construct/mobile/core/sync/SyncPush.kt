@@ -51,6 +51,11 @@ internal class SyncPush(
         for (waiting in stored { copy.suggestionActs() }) {
             if (waiting.refused != null) continue
             when (val answer = channel.act(waiting.suggestionId, waiting.act)) {
+                is ActAnswer.Done -> {
+                    stored { copy.suggestionActDone(waiting.suggestionId, answer.now) }
+                    took = true
+                }
+
                 ActAnswer.Taken -> {
                     stored { copy.suggestionActTaken(waiting.suggestionId) }
                     took = true
