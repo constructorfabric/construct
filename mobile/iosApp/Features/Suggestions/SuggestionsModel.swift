@@ -7,12 +7,17 @@ struct SuggestionsActions {
     let showGroup: (SuggestionGroup) -> Void
     let open: (String) -> Void
     let closeCard: () -> Void
+    /// A press on one of the card's options ("Do it"), on Close and on Dismiss: each is written down on the phone
+    /// and starts a sync, which takes it to the computer; with no computer in reach it goes at a later one.
+    let run: (String) -> Void
+    let closeSuggestion: () -> Void
+    let dismissSuggestion: () -> Void
 }
 
 /// Owns the holder of the Suggestions page and the scope its reads run in, and closes the scope with the page. The
-/// page reads only the copy on the phone, so it works with the computer off and changes nothing on the computer; a
-/// sync that changes the copy shows by itself, and `refresh()` starts the watch again, which words the times again
-/// for the time now.
+/// page reads only the copy on the phone, so it works with the computer off, and a press is written into that copy for
+/// the next sync to take. A sync that changes the copy shows by itself, and `refresh()` starts the watch again, which
+/// words the times again for the time now.
 @MainActor
 final class SuggestionsModel: ObservableObject {
     let state: FlowState<SuggestionsState>
@@ -24,12 +29,20 @@ final class SuggestionsModel: ObservableObject {
         state = FlowState(holder.state)
     }
 
+    /// What to do when a press was written down on the phone: the app syncs, so that it goes now if it can.
+    func onActed(_ action: @escaping () -> Void) {
+        holder.onActed = action
+    }
+
     var actions: SuggestionsActions {
         SuggestionsActions(
             refresh: holder.refresh,
             showGroup: holder.showGroup,
             open: holder.open,
-            closeCard: holder.closeCard
+            closeCard: holder.closeCard,
+            run: holder.run,
+            closeSuggestion: holder.close,
+            dismissSuggestion: holder.dismiss
         )
     }
 

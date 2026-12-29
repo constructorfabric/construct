@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Runs the Computer page test of the app, and with --sync the sync test (on Android and on the iPhone) or with
---dashboard the iPhone Tracker test (the flag keeps its name), against the phone_pairing example on a disposable Android emulator or on the
+"""Runs the Computer page test of the app, and with --sync the sync test (on Android and on the iPhone), with
+--dashboard the iPhone Tracker test (the flag keeps its name) or with --suggestions the iPhone test of the buttons of
+a suggestion, against the phone_pairing example on a disposable Android emulator or on the
 shared iPhone Simulator (see shared_simulator.py)."""
 
 import argparse
@@ -37,6 +38,7 @@ ANDROID_SYNC_TEST = "cf.construct.mobile.android.SyncTest#sync"
 IOS_COMPUTER_TEST = "ConstructUITests/ComputerPageTests/testComputerPage"
 IOS_SYNC_TEST = "ConstructUITests/SyncTests/testSync"
 IOS_DASHBOARD_TEST = "ConstructUITests/TrackerTests/testTimeTracker"
+IOS_SUGGESTIONS_TEST = "ConstructUITests/SuggestionSyncTests/testPressesGoToTheComputer"
 # The time zone of the computer in the data file: the days of the Tracker tab are its days.
 COMPUTER_ZONE = "Europe/Berlin"
 # The sync test waits for a loading screen that is slowed on purpose, then for checks, so it runs longer.
@@ -450,14 +452,37 @@ def sync_facts(properties):
              "stored_at": "2026-11-01T10:00:00Z"} for number, (name, value) in enumerate(properties, 1)]
 
 
-def write_sync_data(path, chats, facts=None, sessions=None, hidden=()):
+def sync_suggestions():
+    """Three new suggestions: the computer runs the first and the last, and refuses to run the second."""
+    def suggestion(name, what, **more):
+        return {"kind": "suggestion", "id": name, "ask": "request", "from": "Maria Ivanova", "what": what,
+                "line": "", "source": "Slack", "time": "2026-11-01T10:00:00Z", "quote": "", "state": "open",
+                "choices": [{"id": "do_it", "label": "Do it", "does": "Runs it on your computer."}],
+                "links": [], "facts": [], **more}
+
+    return [suggestion("s1", "Send the pricing deck"), suggestion("s2", "Tidy the old folder", no_folder=True),
+            suggestion("s3", "Write the release notes")]
+
+
+def finish_runs(path):
+    """Ends every run that is going in the data file, as the computer does when its agent has answered."""
+    data = json.loads(path.read_text())
+    for suggestion in data["suggestions"]:
+        if suggestion.get("run", {}).get("status") == "running":
+            suggestion["run"].update(status="done", message="The deck is in your drafts.")
+    part = path.with_suffix(".finish")
+    part.write_text(json.dumps(data))
+    part.replace(path)
+
+
+def write_sync_data(path, chats, facts=None, sessions=None, hidden=(), suggestions=None):
     """Made-up facts, chats and sessions for the computer's test program, which reads the file again at every command.
     The dashboard is the program's default one, a total, bars per day, two tables and the summary of a day, unless
-    `hidden` names projects the person hides on the computer."""
+    `hidden` names projects the person hides on the computer. With no `suggestions` the computer has its suggester off."""
     facts = facts or sync_facts([(f"Skill {number}", f"Level {number}") for number in range(1, 13)])
     path.write_text(json.dumps({"zone": COMPUTER_ZONE, "facts": {"version": 1, "items": facts, "profile": facts},
                                 "chats": chats, "document": activity_document(hidden) if hidden else None,
-                                "sessions": sessions or []}))
+                                "sessions": sessions or [], "suggestions": suggestions}))
 
 
 def activity_document(hidden):
@@ -541,9 +566,10 @@ def serve_files(device, process, answer):
         device.write("sync-reply", answer(command))
 
 
-def verify_sync(args, device, dashboard=False):
+def verify_sync(args, device, dashboard=False, suggestions=False):
     """The sync test: the program serves the data file, and the test asks the script to add a chat, stop and restart.
-    With `dashboard` the file holds sessions too, and the test asks what the page must show for them (`expect`)."""
+    With `dashboard` the file holds sessions too, and the test asks what the page must show for them (`expect`). With
+    `suggestions` it holds suggestions, and the test asks the script to end the runs it started (`finish`)."""
     protected = set()
     digests = set()
     sessions, expectation = dashboard_sessions() if dashboard else ([], "")
@@ -554,7 +580,7 @@ def verify_sync(args, device, dashboard=False):
         directory = root / "agent"
         directory.mkdir()
         data = root / "data.json"
-        write_sync_data(data, chats, sessions=sessions)
+        write_sync_data(data, chats, sessions=sessions, suggestions=sync_suggestions() if suggestions else None)
         process, _, offer = running.enter_context(agent(args.agent, device, directory, protected, data=data))
         current = [process]
         port = int(offer["address"].rsplit(":", 1)[1])
@@ -562,6 +588,9 @@ def verify_sync(args, device, dashboard=False):
         def answer(command):
             if command == "offer" and device.offer_in_command:
                 return offer["address"] + "\n" + offer["code"]
+            if command == "finish" and suggestions:
+                finish_runs(data)
+                return "ready"
             if command == "chat":
                 chats.append(sync_chat("c5", "A chat from the computer"))
                 write_sync_data(data, chats, sessions=sessions)
@@ -584,7 +613,8 @@ def verify_sync(args, device, dashboard=False):
                 return "ready"
             raise RuntimeError(f"The app test asked for {command}.")
 
-        device.run_sync("dashboard" if dashboard else "sync", protected, digests, answer, offer)
+        name = "dashboard" if dashboard else "suggestions" if suggestions else "sync"
+        device.run_sync(name, protected, digests, answer, offer)
         device.collect_screenshots()
 
 
@@ -617,6 +647,8 @@ def main():
     parser.add_argument("--android-theme", choices=("light", "dark"), help="emulator appearance")
     parser.add_argument("--sync", action="store_true", help="run the sync test instead of the Computer page test")
     parser.add_argument("--dashboard", action="store_true", help="run the iPhone Tracker test instead")
+    parser.add_argument("--suggestions", action="store_true",
+                        help="run the iPhone test of the buttons of a suggestion instead")
     parser.add_argument("--screenshots", help="optional directory for the screenshots of the test")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
@@ -625,6 +657,8 @@ def main():
     if args.device:
         if args.dashboard:
             parser.error("the Tracker test runs on the iPhone only")
+        if args.suggestions:
+            parser.error("the test of the buttons of a suggestion runs on the iPhone only")
         if args.sync:
             verify_sync(args, Android(args.device, args.screenshots, ANDROID_SYNC_TEST, SYNC_SCREENSHOTS,
                                       args.android_theme))
@@ -636,6 +670,9 @@ def main():
     with test_simulator(args.ios_device_type, args.ios_runtime, args.ios_build, args.ios_theme) as device:
         if args.dashboard:
             verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_DASHBOARD_TEST, "Dashboard"), True)
+        elif args.suggestions:
+            verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_SUGGESTIONS_TEST, "Suggestions"),
+                        suggestions=True)
         elif args.sync:
             verify_sync(args, Ios(device, args.ios_build, args.screenshots, IOS_SYNC_TEST, "Sync"))
         else:

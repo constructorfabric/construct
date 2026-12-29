@@ -623,6 +623,12 @@ of what it looks at) and waits before each sync and after each report of progres
 counts rise. A release build has neither. The test asks the script for each step
 over a port on the loopback address, so no pairing secret is passed as a launch argument.
 
+`--suggestions` runs the iPhone test of the buttons of a suggestion (`UITests/SuggestionSyncTests`) the same way. The
+program's file holds three suggestions, and the program takes a press by the rules of the agent but runs none: the
+script ends a run when the test asks. The app checks the computer by itself only every ten minutes in this run, so the
+test shows that a press is sent at once; that the final message comes back; that a refusal is told in words; and that a
+press waits while the computer is off, also when the app is started again.
+
 ## The test Simulator
 
 The scripts that test the iPhone app (`test-phone-pairing.py` with `--ios-build`, `test-glasshouse-ios.py` and

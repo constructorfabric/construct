@@ -46,6 +46,67 @@ final class SuggestionShotsTests: XCTestCase {
         }
     }
 
+    /// The buttons of the cards, in both themes: the card of a new suggestion has Do it, Close and Dismiss; after a
+    /// press on Do it, which the example computer never takes, the card says it waits and the buttons are off. The
+    /// cards of a suggestion in progress and of a done one have none. A press waits for good, so each theme is its own
+    /// launch.
+    func testSuggestionButtonsForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        for theme in ["light", "dark"] {
+            if app.state != .notRunning { app.terminate() }
+            app.launchArguments = ["--design-shots"]
+            app.launch()
+            app.tabBars.buttons["Settings"].tap()
+            open("open-appearance")
+            open("appearance-\(theme)")
+            app.tabBars.buttons["Chat"].tap()
+            let lightbulb = app.buttons["suggestions-button"]
+            XCTAssertTrue(lightbulb.waitForExistence(timeout: 20))
+            lightbulb.tap()
+            try checkButtons(theme)
+        }
+    }
+
+    private var runButtons: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion-run-'"))
+    }
+
+    private func openFirstCard(of group: String) {
+        XCTAssertTrue(chip(group).waitForExistence(timeout: 10), group)
+        chip(group).tap()
+        XCTAssertTrue(suggestionRows.firstMatch.waitForExistence(timeout: 10), group)
+        suggestionRows.firstMatch.tap()
+        XCTAssertTrue(exists("suggestion-card"), group)
+        app.swipeUp()
+    }
+
+    private func checkButtons(_ theme: String) throws {
+        for group in ["In progress", "Done"] {
+            openFirstCard(of: group)
+            XCTAssertEqual(runButtons.count, 0, group)
+            XCTAssertFalse(app.buttons["suggestion-close"].exists, group)
+            XCTAssertFalse(app.buttons["suggestion-dismiss"].exists, group)
+            back()
+        }
+        openFirstCard(of: "New")
+        XCTAssertTrue(runButtons.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(runButtons.firstMatch.isEnabled)
+        XCTAssertTrue(app.buttons["suggestion-close"].isEnabled)
+        XCTAssertTrue(app.buttons["suggestion-dismiss"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["suggestion-waiting"].exists)
+        shot(theme, "6-suggestion-buttons")
+        runButtons.firstMatch.tap()
+        XCTAssertTrue(exists("suggestion-waiting"))
+        XCTAssertFalse(runButtons.firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["suggestion-close"].isEnabled)
+        XCTAssertFalse(app.buttons["suggestion-dismiss"].isEnabled)
+        shot(theme, "6-suggestion-buttons-waiting")
+        back()
+    }
+
     /// The Suggestions page in the states the three example suggestions do not have, in both themes: a copy not read
     /// yet, a first read that failed, none at all, one that is done (no badge, an empty New list), twelve new ("9+")
     /// and a read that fails after the lists were read. Each state is its own launch (`--design-shots-suggestions=`);

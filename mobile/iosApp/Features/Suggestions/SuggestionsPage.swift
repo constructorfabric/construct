@@ -16,7 +16,7 @@ struct SuggestionsPage: View {
                 set: { if !$0 { actions.closeCard() } }
             )) {
                 if let card = state.value.card {
-                    SuggestionCardScreen(card: card, failure: state.value.failure, tryAgain: actions.refresh)
+                    SuggestionCardScreen(card: card, failure: state.value.failure, actions: actions)
                         .navigationTitle("Suggestion")
                         .navigationBarTitleDisplayMode(.inline)
                 }
