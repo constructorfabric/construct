@@ -131,6 +131,8 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
       await page.locator('#consent-allow').click();
       await expect(pick(page)).toBeHidden();
       await expect(page.locator('#onboarding-connect')).toBeVisible();
+      // The permissions belong to apps and websites, which is not ticked here.
+      await expect(page.locator('#onboarding-grants')).toHaveCount(0);
       await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
       await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
       // The person agreed to the collecting. The first read, which a model does, waits for a press.
@@ -304,6 +306,14 @@ test('a person who already answered is not asked', async ({ session }) => {
   });
 });
 
+type GrantState = 'granted' | 'denied' | 'not_asked' | 'browser_not_running';
+
+interface StandInGrant {
+  readonly name: string;
+  readonly state: GrantState;
+  readonly browsers?: readonly { readonly name: string; readonly state: GrantState }[];
+}
+
 /**
  * A stand-in agent that has not been answered, asks about `sources`, and may refuse to save. Its
  * first `oldReads` answers to `settings-get` are those of an agent from before the question, which
@@ -335,6 +345,24 @@ interface StandIn {
   model: string | undefined;
   /** How many times the window asked for its status. */
   looks: number;
+  /** The permissions of its `screen` row, and the state of that row. */
+  grants: readonly StandInGrant[];
+  screen: 'off' | 'collecting' | 'needs_permission';
+}
+
+/** What the agent of a Mac tells: the window in front, then the browsers, which macOS asks for itself. */
+function macGrants(accessibility: GrantState, automation: GrantState): StandInGrant[] {
+  return [
+    { name: 'accessibility', state: accessibility },
+    {
+      name: 'automation',
+      state: automation,
+      browsers: [
+        { name: 'Chrome', state: automation },
+        { name: 'Safari', state: automation },
+      ],
+    },
+  ];
 }
 
 /** The estimate of a setup of 59 sessions on a Claude Team plan. */
@@ -367,6 +395,13 @@ function standIn(overrides: Partial<StandIn> = {}): StandIn {
     settings: undefined,
     model: undefined,
     looks: 0,
+    grants: [
+      { name: 'accessibility', state: 'granted' },
+      { name: 'screen_recording', state: 'denied' },
+      { name: 'automation', state: 'browser_not_running' },
+      { name: 'input_monitoring', state: 'granted' },
+    ],
+    screen: 'off',
     ...overrides,
   };
 }
@@ -420,16 +455,7 @@ function standInReply(agent: StandIn, line: string): string {
     ...(agent.model === undefined ? {} : { model: agent.model }),
     ...(agent.host === undefined ? {} : { construct: { state: agent.host } }),
     ...(agent.connectors === undefined ? {} : { connectors: agent.connectors }),
-    screen: {
-      state: 'off',
-      samples_today: 0,
-      grants: [
-        { name: 'accessibility', state: 'granted' },
-        { name: 'screen_recording', state: 'denied' },
-        { name: 'automation', state: 'browser_not_running' },
-        { name: 'input_monitoring', state: 'granted' },
-      ],
-    },
+    screen: { state: agent.screen, samples_today: 0, grants: agent.grants },
   });
 }
 
@@ -758,7 +784,7 @@ test('a chosen tool that is not installed says so at once', async ({ session }) 
   });
 });
 
-test('the icons of the pages the first read filled are as large as the ones of other buttons', async ({
+test('the buttons of the pages the first read filled sit under the message on the left, with the icons as large as the ones of other buttons and on the line of the text', async ({
   session,
 }) => {
   const agent = standIn({ run: { state: 'done', sessions: 40 } });
@@ -767,43 +793,103 @@ test('the icons of the pages the first read filled are as large as the ones of o
     await page.locator('#consent-allow').click();
     await startRead(page);
     await expect(page.locator('#onboarding-ready')).toBeVisible();
+    const messageLeft = await page
+      .locator('#onboarding-ready')
+      .evaluate((row) => row.previousElementSibling?.getBoundingClientRect().left ?? Number.NaN);
+    const first = await page.locator('#onboarding-open-tracker').boundingBox();
+    expect(Math.abs((first?.x ?? Number.NaN) - messageLeft)).toBeLessThanOrEqual(1);
     for (const id of ['onboarding-open-tracker', 'onboarding-open-memory']) {
       const icon = await page.locator(`#${id} svg`).boundingBox();
       expect([icon?.width, icon?.height]).toEqual([16, 16]);
+      const button = await page.locator(`#${id}`).boundingBox();
+      const iconMiddle = (icon?.y ?? 0) + (icon?.height ?? 0) / 2;
+      const buttonMiddle = (button?.y ?? 0) + (button?.height ?? 0) / 2;
+      expect(Math.abs(iconMiddle - buttonMiddle)).toBeLessThanOrEqual(1);
     }
     await screenshotBothThemes(page, 'onboarding-ready');
   });
 });
 
-test('apps and websites shows its permissions while it is on, and Allow saves it', async ({
+/** The permissions step of the walk-through, and every button a person can press in it. */
+const grantsStep = (page: Page) => page.locator('#onboarding-grants');
+const grantsButtons = (page: Page) => grantsStep(page).getByRole('button');
+
+test('apps and websites asks for its permissions after the question, one at a time', async ({
   session,
 }) => {
-  const agent = standIn();
+  const agent = standIn({ grants: macGrants('denied', 'not_asked') });
   await withQuestion(session, agent, async (page) => {
-    await expect(sourceBox(page, 'screen')).not.toBeChecked();
-    await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
     await tick(page, 'screen');
-    await expect(pick(page).locator('#screen-grants')).toBeVisible();
-    await expect(pick(page).locator('#screen-grant-screen_recording-state')).toHaveAttribute(
-      'data-state',
-      'denied',
-    );
-    await pick(page).locator('#screen-grants').scrollIntoViewIfNeeded();
+    await expect(sourceBox(page, 'screen')).toBeChecked();
+    // The question keeps its one button: the permissions are the next step, not rows under it.
+    await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
+    await expect(pick(page).getByRole('button')).toHaveText(['Continue']);
+    await expect(pick(page)).toContainText('the next step shows any that are missing');
     await screenshotBothThemes(page, 'consent-screen');
-
-    await tick(page, 'screen');
-    await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
-    await tick(page, 'screen');
-    await expect(pick(page).locator('#screen-grants')).toBeVisible();
     for (const source of [...coding, 'new_tool']) {
       await tick(page, source);
     }
 
     await page.locator('#consent-allow').click();
-    await expect(pick(page)).toBeHidden();
+    await expect(grantsStep(page)).toBeVisible();
+    // Nothing else is shown until the person leaves the step.
+    await expect(page.locator('#onboarding-connect')).toHaveCount(0);
+    await expect(page.locator('#onboarding-read')).toHaveCount(0);
+
+    // The window in front comes first, and has the only button to System Settings.
+    await expect(grantsStep(page).locator('#screen-grants > li')).toHaveCount(2);
+    await expect(grantsButtons(page)).toHaveText([
+      'Open System Settings',
+      'Continue without permissions',
+    ]);
+    await expect(
+      grantsStep(page).getByRole('button', { name: 'Open System Settings: Accessibility' }),
+    ).toBeVisible();
+    await expect(grantsStep(page).locator('#screen-grant-accessibility')).toContainText(
+      'turn on "construct-agent"',
+    );
+    // The browsers were not asked for yet: the row says so and when macOS asks.
+    await expect(grantsStep(page).locator('#screen-grant-automation-state')).toHaveText(
+      'Not asked yet',
+    );
+    await expect(grantsStep(page).locator('#screen-grant-automation')).toContainText(
+      'macOS asks when Chrome or Safari is next in front',
+    );
+    await expect(grantsStep(page).locator('#onboarding-grants-without-text')).toContainText(
+      'Without Accessibility, Construct sees no app and no website.',
+    );
+    await grantsStep(page).scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'onboarding-grants');
+
+    // With the window allowed System Settings has nothing left to turn on: the one button is Continue.
+    agent.grants = macGrants('granted', 'not_asked');
+    await expect(grantsButtons(page)).toHaveText(['Continue'], { timeout: waitMs });
+    await screenshotBothThemes(page, 'onboarding-grants-continue');
+
+    // A browser the person refused has a switch in System Settings, so it is the next thing to do.
+    agent.grants = macGrants('granted', 'denied');
+    await expect(grantsButtons(page)).toHaveText(
+      ['Open System Settings', 'Continue without permissions'],
+      { timeout: waitMs },
+    );
+    await expect(
+      grantsStep(page).getByRole('button', { name: 'Open System Settings: Automation' }),
+    ).toBeVisible();
+    await expect(grantsStep(page).locator('#onboarding-grants-without-text')).toContainText(
+      'Without Automation, Construct sees the app in front but not the website.',
+    );
+
+    agent.grants = macGrants('granted', 'granted');
+    await expect(grantsButtons(page)).toHaveText(['Continue'], { timeout: waitMs });
+    await page.locator('#onboarding-grants-continue').click();
+    await expect(grantsStep(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-answer-grants')).toHaveText('Continue');
     // Apps and websites is no connector: the connect step shows the state of the agent's screen row,
     // which was off when the agent last looked, before the answer switched it on.
     await expect(page.locator('#onboarding-tool-screen')).toContainText('Connecting…');
+    // The first read comes after the step, and waits for Start as it does without the step.
+    await expect(page.locator('#onboarding-start-read')).toBeVisible();
+    expect(agent.starts).toHaveLength(0);
   });
   expect(agent.sets).toEqual([
     {
@@ -819,6 +905,94 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
       },
     },
   ]);
+});
+
+test('the person can go on without the permissions, and is told what that leaves out', async ({
+  session,
+}) => {
+  const agent = standIn({ grants: macGrants('denied', 'not_asked'), screen: 'needs_permission' });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'screen');
+    await page.locator('#consent-allow').click();
+    await expect(grantsStep(page).locator('#onboarding-grants-without-text')).toHaveText(
+      'Without Accessibility, Construct sees no app and no website. The other tools you chose are read all the same, and you can allow this later in Settings.',
+    );
+    await page.locator('#onboarding-grants-without').click();
+    await expect(grantsStep(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-answer-grants')).toHaveText(
+      'Continue without permissions',
+    );
+    await expect(page.locator('#onboarding-tool-screen')).toContainText('Needs permission');
+    // The permissions were the step before: the tools show the state, with nothing to press for it.
+    await expect(page.locator('#onboarding-connect').getByRole('button')).toHaveCount(0);
+    await expect(page.locator('#onboarding #screen-grants')).toHaveCount(0);
+    await expect(page.locator('#onboarding-start-read')).toBeVisible();
+  });
+});
+
+test('permissions that were not known in their step are shown with the tools when one is missing', async ({
+  session,
+}) => {
+  const agent = standIn({ grants: [] });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'screen');
+    await page.locator('#consent-allow').click();
+    await expect(grantsStep(page).locator('#screen-grants-unknown')).toBeVisible();
+    await page.locator('#onboarding-grants-continue').click();
+    agent.grants = macGrants('denied', 'not_asked');
+    agent.screen = 'needs_permission';
+    await expect(page.locator('#onboarding-connect #screen-grant-accessibility-open')).toBeVisible({
+      timeout: waitMs,
+    });
+  });
+});
+
+test('with every permission given already, apps and websites goes straight to the tools', async ({
+  session,
+}) => {
+  // Before the answer the agent has read no browser, so it cannot tell that they are allowed.
+  const agent = standIn({ grants: macGrants('granted', 'not_asked'), screen: 'collecting' });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'screen');
+    await page.locator('#consent-allow').click();
+    await expect(page.locator('#onboarding-connect')).toBeVisible();
+    await expect(grantsStep(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-answer-grants')).toHaveCount(0);
+    await expect(page.locator('#onboarding-tool-screen')).toContainText('Connected');
+  });
+});
+
+test('a permissions step that does not fit in the window is shown from its start', async ({
+  session,
+}) => {
+  // Four permissions, as the agent of another system tells them, in the smallest window the app has:
+  // more rows than it holds.
+  const agent = standIn();
+  await withStandIn(
+    session,
+    (line) => standInReply(agent, line),
+    async (page, app) => {
+      await expect(start(page)).toBeVisible({ timeout: waitMs });
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(720, 480);
+      });
+      await page.waitForFunction(() => window.innerHeight <= 480);
+      await sayYes(page);
+      await tick(page, 'screen');
+      await page.locator('#consent-allow').click();
+      await expect(grantsStep(page)).toBeVisible();
+      // Two frames: a scroll to the end would have come by then.
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      // The rows are given from the first one down, so the first one is what must not be scrolled past.
+      await expect(grantsStep(page).locator('#screen-grants > li').first()).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(page.locator('#onboarding-answer-pick')).not.toBeInViewport();
+      await screenshotBothThemes(page, 'onboarding-grants-low-window');
+    },
+  );
 });
 
 test('a message sent after the first read is shown below the onboarding, with its answer', async ({
