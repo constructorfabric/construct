@@ -526,6 +526,49 @@ fn a_full_read_leaves_only_what_it_found_and_adds_a_kind_proposed_in_many_sessio
 }
 
 #[test]
+fn the_profile_is_written_by_the_model_chosen_for_it_and_the_sessions_are_read_by_the_other() {
+    let short = "I like short answers.";
+    let guesses = [
+        seen(short, "work on the shop", None),
+        seen(short, "work on the blog", None),
+    ];
+    let stand = Stand::new(
+        &guesses,
+        &json!({ "statements": ["Not this one."], "kinds": [] }),
+    );
+    let writer = Arc::new(Model {
+        guesses: Mutex::new(String::new()),
+        profile: Mutex::new(
+            json!({ "statements": ["I work on the shop."], "kinds": [] }).to_string(),
+        ),
+        sentences: Mutex::new(BTreeMap::new()),
+        asked: Mutex::new(Vec::new()),
+    });
+    let job = stand
+        .rig
+        .open_job(None)
+        .with_notes(stand.model.clone())
+        .with_profile(writer.clone());
+    let _ = job.start("");
+    let mut last = Value::Null;
+    wait_for("the end of the read", || {
+        last = job.status();
+        last["state"] == "done" || last["state"] == "failed"
+    });
+    assert_eq!(last["state"], "done", "{last}");
+
+    // The profile is one call, and the only one of its model.
+    assert_eq!(writer.asked.lock().unwrap().len(), 1);
+    assert_eq!(writer.calls(profile_build::INSTRUCTION), 1);
+    assert_eq!(stand.model.calls(profile_build::INSTRUCTION), 0);
+    assert!(stand.model.calls(session_notes::INSTRUCTION) > 0);
+    assert_eq!(stand.model.calls(pattern_calls::INSTRUCTION), 1);
+    let state = stand.host.state.lock().unwrap();
+    assert!(state.facts.contains(&"I work on the shop.".to_string()));
+    assert!(!state.facts.contains(&"Not this one.".to_string()));
+}
+
+#[test]
 fn a_history_that_proposes_no_kind_adds_no_kind_whatever_the_model_names() {
     let short = "I like short answers.";
     let guesses = [

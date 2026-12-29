@@ -446,6 +446,8 @@ struct Inner {
     /// What reads the sessions for the notes: the model the person chose, whatever the harness.
     /// Without it a run reads no notes and builds the dashboard as it always did.
     notes: Option<Arc<dyn Ask>>,
+    /// What writes the profile from the notes. Without it the reader of the sessions does.
+    profile: Option<Arc<dyn Ask>>,
     /// Where the person's agents keep their rules, copied into the run's folder. Without it no
     /// rules are copied.
     rules: Option<crate::rules_files::Roots>,
@@ -501,6 +503,7 @@ impl SetupJob {
                 tools: ToolCount::default(),
                 active: AtomicBool::new(false),
                 notes: None,
+                profile: None,
                 rules: None,
                 scan: None,
                 resume: Mutex::new(None),
@@ -589,6 +592,16 @@ impl SetupJob {
     pub fn with_notes(mut self, ask: Arc<dyn Ask>) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.notes = Some(ask);
+        }
+        self
+    }
+
+    /// Write the profile through `ask` instead of the answerer of [`Self::with_notes`]. The notes go
+    /// to it, so it must be the person's choice as well.
+    #[must_use]
+    pub fn with_profile(mut self, ask: Arc<dyn Ask>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.profile = Some(ask);
         }
         self
     }
@@ -1769,7 +1782,9 @@ impl Inner {
     /// person's schema does not have yet. Nothing is changed here: the kinds are added once the
     /// run is kept. An empty error means there was nothing to ask.
     fn ask_profile(&self) -> Result<profile_build::Built, String> {
-        let (Some(manager), Some(ask)) = (&self.facts, &self.notes) else {
+        let (Some(manager), Some(ask)) =
+            (&self.facts, self.profile.as_ref().or(self.notes.as_ref()))
+        else {
             return Err(String::new());
         };
         let guesses = crate::session_guesses::merge(&self.workspace)

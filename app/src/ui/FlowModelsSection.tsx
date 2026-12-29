@@ -26,6 +26,7 @@ const flowNames: Readonly<Record<string, string>> = {
   labeller: t('FlowModelsSection.Flow.labeller'),
   recommendations: t('FlowModelsSection.Flow.recommendations'),
   session_notes: t('FlowModelsSection.Flow.session_notes'),
+  profile: t('FlowModelsSection.Flow.profile'),
   memory_match: t('FlowModelsSection.Flow.memory_match'),
 };
 

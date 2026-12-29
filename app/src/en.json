@@ -235,6 +235,7 @@
   "FlowModelsSection.Flow.labeller": "Time tracker: labels of tasks and activities",
   "FlowModelsSection.Flow.recommendations": "Time tracker: recommendations",
   "FlowModelsSection.Flow.session_notes": "Dashboard setup: notes of your sessions",
+  "FlowModelsSection.Flow.profile": "Dashboard setup: your profile, written from the notes",
   "FlowModelsSection.Flow.memory_match": "Time tracker: the projects of your memory",
   "ClaudeCodeBlock.Title": "Claude Code on this computer",
   "ClaudeCodeBlock.Description": "The chat runs the Claude Code you installed and signed in to yourself. Construct does not ship it and never reads its sign-in.",
