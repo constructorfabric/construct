@@ -60,8 +60,27 @@ fn address_key(repository: &str) -> String {
         .unwrap_or(address)
 }
 
+/// The last part of a path or an address, without `.git`, in lower case: `git@h:t/Shop.git` and
+/// `/w/shop/` are both `shop`.
+fn last_part(name: &str) -> String {
+    let name = name.trim_end_matches(['/', '\\']);
+    let name = name.rsplit(['/', '\\', ':']).next().unwrap_or(name);
+    name.strip_suffix(".git").unwrap_or(name).to_lowercase()
+}
+
+/// Whether `project` is only the name of the repository or of a folder it was worked in: that is
+/// where the work was done, not a project.
+fn names_a_place(project: &str, repository: &str, folders: &[String]) -> bool {
+    let project = last_part(project);
+    !project.is_empty()
+        && std::iter::once(repository)
+            .chain(folders.iter().map(String::as_str))
+            .any(|place| !place.is_empty() && last_part(place) == project)
+}
+
 /// The links of the findings, a repository once however many projects it is linked to. Its main
-/// project is the first that is important, or the first when none is.
+/// project is the first that is important, or the first when none is. A project that is only the
+/// name of the repository or of a folder is left out.
 fn linked(findings: &Value) -> Vec<Linked> {
     let mut all: Vec<Linked> = Vec::new();
     for mapping in findings
@@ -77,7 +96,11 @@ fn linked(findings: &Value) -> Vec<Linked> {
         }
         let important = mapping.get("important").and_then(Value::as_bool) == Some(true);
         let folders = pieces(mapping, "folders");
-        let project = (!project.is_empty()).then_some((project, tracker));
+        let project = (!project.is_empty() && !names_a_place(&project, &repository, &folders))
+            .then_some((project, tracker));
+        if repository.is_empty() && project.is_none() {
+            continue;
+        }
         let key = address_key(&repository);
         let held = all
             .iter_mut()
@@ -109,6 +132,15 @@ fn linked(findings: &Value) -> Vec<Linked> {
     all
 }
 
+/// A project as a statement names it: with its tracker, when the findings give one.
+fn project_name((project, tracker): &(String, String)) -> String {
+    if tracker.is_empty() {
+        format!("the project {project}")
+    } else {
+        format!("the project {project} of the task tracker {tracker}")
+    }
+}
+
 /// What the findings say of the repositories and the projects of the trackers. A repository is
 /// one statement: two that each name another project contradict each other, and the profile keeps
 /// the one it hears last.
@@ -120,27 +152,29 @@ fn mapping_lines(findings: &Value) -> Vec<String> {
             None => format!(
                 "I work on the repository {repository}, which belongs to no tracker project."
             ),
-            Some((project, tracker)) if repository.is_empty() => {
-                format!("I work on the project {project} of the task tracker {tracker}.")
+            Some(project) if repository.is_empty() => {
+                format!("I work on {}.", project_name(project))
             }
-            Some((project, tracker)) => format!(
-                "I work on the repository {repository}, which is the project {project} of the task tracker {tracker}."
+            Some(project) => format!(
+                "I work on the repository {repository}, which is {}.",
+                project_name(project)
             ),
         };
         if !link.folders.is_empty() {
             let _ = write!(line, " It is in my folders {}.", link.folders.join(", "));
         }
         if link.important {
-            line.push_str(" It is one of the projects that matter most to me.");
+            match link.projects.first() {
+                Some((project, _)) => {
+                    let _ = write!(
+                        line,
+                        " The project {project} is one of the projects that matter most to me."
+                    );
+                }
+                None => line.push_str(" It is one of the repositories I work on most."),
+            }
         }
-        let others: Vec<String> = link
-            .projects
-            .iter()
-            .skip(1)
-            .map(|(project, tracker)| {
-                format!("the project {project} of the task tracker {tracker}")
-            })
-            .collect();
+        let others: Vec<String> = link.projects.iter().skip(1).map(project_name).collect();
         if !others.is_empty() {
             let _ = write!(
                 line,
@@ -344,7 +378,7 @@ mod tests {
         );
         let said = "I work on the repository https://git.example.test/front/site, which is the \
              project PLAT of the task tracker YouTrack. It is in my folders /w/site, \
-             /w/site/packages/app. It is one of the projects that matter most \
+             /w/site/packages/app. The project PLAT is one of the projects that matter most \
              to me. I also link it to the project LAB of the task tracker YouTrack, which is not \
              its main one.";
         // The important one is the main one, wherever it is in the list.
@@ -375,12 +409,53 @@ mod tests {
             assert!(lines[0].contains("which is the project PLAT of the task tracker YouTrack."));
             assert!(
                 lines[0].ends_with(
-                    "I also link it to the project t/shop of the task tracker GitLab and the \
-                     project LAB of the task tracker YouTrack, which are not its main ones."
+                    "I also link it to the project LAB of the task tracker YouTrack, which is \
+                     not its main one."
                 ),
                 "{lines:?}"
             );
         }
+    }
+
+    /// As in a real run: the setup named the repository's folder as its project.
+    #[test]
+    fn a_repository_or_a_folder_written_as_a_project_is_never_said_to_be_one() {
+        let repository = "git@github.com:me/knowledge-twin-pm.git";
+        let folder = "/Users/me/work/knowledge-twin-pm";
+        for project in [
+            "knowledge-twin-pm",
+            "Knowledge-Twin-PM",
+            "me/knowledge-twin-pm",
+        ] {
+            let mut place = link("", project, repository, true);
+            place["folders"] = json!([folder]);
+            let lines = lines(&json!({ "mappings": [place] }));
+            assert_eq!(
+                lines,
+                [format!(
+                    "I work on the repository {repository}, which belongs to no tracker project. \
+                     It is in my folders {folder}. It is one of the repositories I work on most."
+                )]
+            );
+        }
+        let mut only_folder = link("", "knowledge-twin-pm", "", true);
+        only_folder["folders"] = json!([folder]);
+        assert!(lines(&json!({ "mappings": [only_folder] })).is_empty());
+    }
+
+    #[test]
+    fn a_project_with_no_tracker_is_said_without_one() {
+        let lines = lines(&json!({ "mappings": [
+            link("", "Onboarding", "", false),
+            link("", "Onboarding", "https://git.example.test/t/shop", false),
+        ]}));
+        assert_eq!(
+            lines,
+            [
+                "I work on the project Onboarding.",
+                "I work on the repository https://git.example.test/t/shop, which is the project Onboarding."
+            ]
+        );
     }
 
     #[test]

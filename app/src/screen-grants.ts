@@ -77,9 +77,40 @@ function parseBrowsers(browsers: unknown): BrowserGrant[] {
   );
 }
 
+/** The name macOS lists the agent under in System Settings: the file name of its program. */
+export const agentInSettings = 'construct-agent';
+
+/** Where the installed agent is, for a person who has to add it to a list of System Settings. */
+export const agentPath = `/Applications/Construct.app/Contents/Resources/${agentInSettings}`;
+
+function isMissing(grant: Grant): boolean {
+  return grant.state === 'denied' || grant.state === 'not_asked';
+}
+
 /** The permissions the person has not given: a browser that is not running is not one. */
 export function missingGrants(grants: readonly Grant[] | undefined): GrantName[] {
-  return (grants ?? [])
-    .filter((grant) => grant.state === 'denied' || grant.state === 'not_asked')
-    .map((grant) => grant.name);
+  return (grants ?? []).filter(isMissing).map((grant) => grant.name);
+}
+
+/**
+ * Whether the pane of `grant` in System Settings is known to have something to turn on. macOS lists
+ * a program under Automation only once the program has asked for a browser. Not asked can also mean
+ * that the agent has not read a browser since it started, so the pane may have a switch all the same.
+ */
+function hasPane(grant: Grant): boolean {
+  return grant.name !== 'automation' || grant.state !== 'not_asked';
+}
+
+/** The first permission the person can give in System Settings now, in the order the agent lists them. */
+export function nextGrant(grants: readonly Grant[] | undefined): Grant | undefined {
+  return (grants ?? []).find((grant) => isMissing(grant) && hasPane(grant));
+}
+
+/**
+ * Whether the walk-through stops at the permissions: there is one to give in System Settings, or the
+ * agent has not told them, which the step then shows as not known. The agent learns of the browsers
+ * only by reading them, which it does not before the answer, so not asked is nothing to stop for.
+ */
+export function grantsToGive(grants: readonly Grant[] | undefined): boolean {
+  return grants === undefined || grants.length === 0 || nextGrant(grants) !== undefined;
 }

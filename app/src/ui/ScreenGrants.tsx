@@ -3,14 +3,16 @@ import { Badge, Button, Text } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
+import { agentInSettings, agentPath, nextGrant } from '../screen-grants';
 import type { Grant, GrantState } from '../screen-grants';
 import { t } from '../translation';
 import styles from './app.module.css';
 
+/** Not asked yet is no refusal: nobody said no, so it is no alarm. */
 const badgeVariants = {
   granted: 'success',
   denied: 'danger',
-  not_asked: 'danger',
+  not_asked: 'secondary',
   browser_not_running: 'secondary',
 } as const satisfies Record<GrantState, string>;
 
@@ -42,22 +44,55 @@ function BrowserStates({ grant }: { readonly grant: Grant }): ReactNode {
   );
 }
 
+/**
+ * What the person does about a grant that is not given, or null when the state says it all. The
+ * browsers are asked for by macOS itself, and only once the agent reads one, which it does not
+ * before it may read the window in front.
+ */
+function howToGive(grant: Grant): string | null {
+  if (grant.state !== 'denied' && grant.state !== 'not_asked') {
+    return null;
+  }
+  if (grant.name !== 'automation') {
+    return t('ScreenGrants.Give.TurnOn', { program: agentInSettings, path: agentPath });
+  }
+  return grant.state === 'denied'
+    ? t('ScreenGrants.Give.Browser', { program: agentInSettings })
+    : t('ScreenGrants.Give.Asked');
+}
+
+/** The button of a row: none, its own quiet one, or the one thing to do next in the walk-through. */
+type RowAction = 'none' | 'quiet' | 'next';
+
 function GrantRow({
   grant,
+  action,
   onFailed,
 }: {
   readonly grant: Grant;
+  readonly action: RowAction;
   readonly onFailed: (failed: boolean) => void;
 }): ReactNode {
   const commands = useCommands();
   const name = t(`ScreenGrants.Name.${grant.name}`);
+  const how = howToGive(grant);
   return (
-    <li className={styles.grant} id={`screen-grant-${grant.name}`} data-state={grant.state}>
+    <li
+      className={styles.grant}
+      id={`screen-grant-${grant.name}`}
+      data-state={grant.state}
+      aria-current={action === 'next' ? 'step' : undefined}
+    >
       <div className={styles.grantText}>
         <Text className={styles.grantName}>{name}</Text>
         <Text tone="muted" className={styles.detail}>
           {t(`ScreenGrants.Reads.${grant.name}`)}
         </Text>
+        {how === null ? null : (
+          <Text id={`screen-grant-${grant.name}-how`} className={styles.detail}>
+            {how}
+          </Text>
+        )}
       </div>
       {/* The word says the state; the badge colour only backs it up. */}
       <Badge
@@ -67,24 +102,26 @@ function GrantRow({
       >
         {t(`ScreenGrants.State.${grant.state}`)}
       </Badge>
-      <Button
-        id={`screen-grant-${grant.name}-open`}
-        variant="outline"
-        size="sm"
-        aria-label={t('ScreenGrants.OpenFor', { name })}
-        onClick={() => {
-          commands.openPane(grant.name).then(
-            (opened) => {
-              onFailed(!opened);
-            },
-            () => {
-              onFailed(true);
-            },
-          );
-        }}
-      >
-        {t('ScreenGrants.Open')}
-      </Button>
+      {action === 'none' ? null : (
+        <Button
+          id={`screen-grant-${grant.name}-open`}
+          variant={action === 'next' ? 'default' : 'outline'}
+          size="sm"
+          aria-label={t('ScreenGrants.OpenFor', { name })}
+          onClick={() => {
+            commands.openPane(grant.name).then(
+              (opened) => {
+                onFailed(!opened);
+              },
+              () => {
+                onFailed(true);
+              },
+            );
+          }}
+        >
+          {t('ScreenGrants.Open')}
+        </Button>
+      )}
       <BrowserStates grant={grant} />
     </li>
   );
@@ -94,11 +131,28 @@ function GrantRow({
  * The permissions the apps and websites collection needs, each with its state. The state is read
  * from the status the app already polls, so it changes by itself when the person gives or takes a
  * grant in System Settings. An empty list reads as not known: the agent sends none when it could
- * not look.
+ * not look. In Settings every row has its button.
+ *
+ * `oneAtATime` is the walk-through: the rows are numbered in the order they are given, and only the
+ * next one to give has a button.
  */
-export function ScreenGrants({ status }: { readonly status: AgentStatus | null }): ReactNode {
+export function ScreenGrants({
+  status,
+  oneAtATime = false,
+}: {
+  readonly status: AgentStatus | null;
+  readonly oneAtATime?: boolean;
+}): ReactNode {
   const [openFailed, setOpenFailed] = useState(false);
   const grants = status?.state === 'running' ? status.grants : undefined;
+  const next = nextGrant(grants);
+  const List = oneAtATime ? 'ol' : 'ul';
+  const action = (grant: Grant): RowAction => {
+    if (oneAtATime) {
+      return grant === next ? 'next' : 'none';
+    }
+    return 'quiet';
+  };
 
   return (
     <div className={styles.grantList}>
@@ -109,11 +163,20 @@ export function ScreenGrants({ status }: { readonly status: AgentStatus | null }
           </Text>
         )
       ) : (
-        <ul className={styles.grants} aria-label={t('ScreenGrants.Title')} id="screen-grants">
+        <List
+          className={oneAtATime ? `${styles.grants} ${styles.grantSteps}` : styles.grants}
+          aria-label={t('ScreenGrants.Title')}
+          id="screen-grants"
+        >
           {grants.map((grant) => (
-            <GrantRow key={grant.name} grant={grant} onFailed={setOpenFailed} />
+            <GrantRow
+              key={grant.name}
+              grant={grant}
+              action={action(grant)}
+              onFailed={setOpenFailed}
+            />
           ))}
-        </ul>
+        </List>
       )}
       {openFailed && (
         <Text id="screen-grants-open-failed" role="status" tone="muted" className={styles.detail}>
