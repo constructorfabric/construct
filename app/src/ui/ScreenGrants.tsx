@@ -3,7 +3,7 @@ import { Badge, Button, Text } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
-import { agentInSettings, hasPane, nextGrant } from '../screen-grants';
+import { agentInSettings, agentPath, nextGrant } from '../screen-grants';
 import type { Grant, GrantState } from '../screen-grants';
 import { t } from '../translation';
 import styles from './app.module.css';
@@ -54,7 +54,7 @@ function howToGive(grant: Grant): string | null {
     return null;
   }
   if (grant.name !== 'automation') {
-    return t('ScreenGrants.Give.TurnOn', { program: agentInSettings });
+    return t('ScreenGrants.Give.TurnOn', { program: agentInSettings, path: agentPath });
   }
   return grant.state === 'denied'
     ? t('ScreenGrants.Give.Browser', { program: agentInSettings })
@@ -131,7 +131,7 @@ function GrantRow({
  * The permissions the apps and websites collection needs, each with its state. The state is read
  * from the status the app already polls, so it changes by itself when the person gives or takes a
  * grant in System Settings. An empty list reads as not known: the agent sends none when it could
- * not look. A row has no button while its pane in System Settings has nothing to turn on.
+ * not look. In Settings every row has its button.
  *
  * `oneAtATime` is the walk-through: the rows are numbered in the order they are given, and only the
  * next one to give has a button.
@@ -151,7 +151,7 @@ export function ScreenGrants({
     if (oneAtATime) {
       return grant === next ? 'next' : 'none';
     }
-    return hasPane(grant) ? 'quiet' : 'none';
+    return 'quiet';
   };
 
   return (

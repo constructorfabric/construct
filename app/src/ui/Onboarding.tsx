@@ -344,10 +344,13 @@ function ToolRow({
   source,
   on,
   status,
+  withoutGrants,
 }: {
   readonly source: string;
   readonly on: boolean;
   readonly status: AgentStatus | null;
+  /** The person chose to go on without the permissions, so they are not shown again here. */
+  readonly withoutGrants: boolean;
 }): ReactNode {
   const name = source.replaceAll('_', '-');
   const label = isKnown(source) ? sourceLabel(source) : connectorName(name);
@@ -406,6 +409,9 @@ function ToolRow({
         </ItemContent>
         <ItemActions>{badge}</ItemActions>
       </Item>
+      {source === 'screen' && running?.screen?.state === 'needs_permission' && !withoutGrants ? (
+        <ScreenGrants status={status} />
+      ) : null}
       {reason === undefined ? null : (
         <Text tone="muted" className={styles.detail}>
           {reason}
@@ -436,6 +442,7 @@ function Connect({
                 source={source}
                 on={isSwitchedOn(settings, source)}
                 status={status}
+                withoutGrants={onboarding.grantsAnswer === 'without'}
               />
             ))}
           </ItemGroup>

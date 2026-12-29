@@ -302,9 +302,7 @@ test('the browsers of the automation grant are listed in its row, under its stat
   });
 });
 
-test('a grant that was not asked yet says so, and has no button while its pane is empty', async ({
-  session,
-}) => {
+test('a grant that was not asked yet says so, and keeps its button', async ({ session }) => {
   const grants = [
     { name: 'accessibility', state: 'not_asked' as const },
     {
@@ -325,12 +323,12 @@ test('a grant that was not asked yet says so, and has no button while its pane i
     await expect(
       page.getByRole('button', { name: 'Open System Settings: Accessibility' }),
     ).toBeVisible();
-    // macOS lists the agent under Automation only once it asked for a browser.
+    // Not asked may be a refusal the agent has not seen since it started, so the button stays.
     await expect(grantState(page, 'automation')).toHaveText('Not asked yet');
     await expect(page.locator('#screen-grant-automation')).toContainText(
       'macOS asks when Chrome or Safari is next in front, once Accessibility is allowed. Choose Allow.',
     );
-    await expect(page.locator('#screen-grant-automation-open')).toHaveCount(0);
+    await expect(page.locator('#screen-grant-automation-open')).toBeVisible();
     await expect(page.locator('#screen-grant-automation-browsers li')).toHaveText([
       'ChromeNot asked yet',
       'SafariNot asked yet',

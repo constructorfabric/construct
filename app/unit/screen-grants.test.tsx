@@ -7,6 +7,7 @@ import { agentName } from '../src/agent-service';
 import type { AgentStatus } from '../src/agent-status';
 import {
   agentInSettings,
+  agentPath,
   grantsToGive,
   missingGrants,
   nextGrant,
@@ -125,7 +126,8 @@ describe('what the person can do about a permission', () => {
   it.each([
     { told: 'every one given', grants: mac('granted', 'granted'), stops: false },
     { told: 'a closed browser', grants: mac('granted', 'browser_not_running'), stops: false },
-    { told: 'the browsers not asked', grants: mac('granted', 'not_asked'), stops: true },
+    // All the agent can tell of the browsers before the answer, also when they are allowed.
+    { told: 'the browsers not asked', grants: mac('granted', 'not_asked'), stops: false },
     { told: 'the window refused', grants: mac('denied', 'browser_not_running'), stops: true },
     // Not known is shown as such in the step, so the person is not left without it.
     { told: 'none', grants: [], stops: true },
@@ -134,7 +136,7 @@ describe('what the person can do about a permission', () => {
     expect(grantsToGive(grants)).toBe(stops);
   });
 
-  it('says not asked in its own words, with when macOS asks and no button to an empty pane', () => {
+  it('says not asked in its own words, with when macOS asks, and keeps its button in Settings', () => {
     const page = drawn(mac('denied', 'not_asked'));
     expect(page.querySelector('#screen-grants')?.tagName).toBe('UL');
     expect(page.querySelector('#screen-grant-automation-state')?.textContent).toBe('Not asked yet');
@@ -144,8 +146,13 @@ describe('what the person can do about a permission', () => {
     expect(page.querySelector('#screen-grant-accessibility-how')?.textContent).toContain(
       `turn on "${agentInSettings}"`,
     );
+    expect(page.querySelector('#screen-grant-accessibility-how')?.textContent).toContain(
+      `click +, press Command-Shift-G, enter ${agentPath}`,
+    );
+    // Not asked may be a refusal the agent has not seen since it started.
     expect([...page.querySelectorAll('button')].map((button) => button.id)).toEqual([
       'screen-grant-accessibility-open',
+      'screen-grant-automation-open',
     ]);
   });
 
@@ -157,7 +164,7 @@ describe('what the person can do about a permission', () => {
     expect(paint('not_asked')).not.toBe(paint('denied'));
   });
 
-  it('keeps a button on every row of Settings whose pane has a switch', () => {
+  it('keeps a button on every row of Settings', () => {
     const page = drawn(mac('granted', 'denied'));
     expect(page.querySelector('#screen-grant-automation-how')?.textContent).toContain(
       `turn on your browser under "${agentInSettings}"`,

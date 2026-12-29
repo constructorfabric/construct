@@ -921,10 +921,28 @@ test('the person can go on without the permissions, and is told what that leaves
   });
 });
 
+test('permissions that were not known in their step are shown with the tools when one is missing', async ({
+  session,
+}) => {
+  const agent = standIn({ grants: [] });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'screen');
+    await page.locator('#consent-allow').click();
+    await expect(grantsStep(page).locator('#screen-grants-unknown')).toBeVisible();
+    await page.locator('#onboarding-grants-continue').click();
+    agent.grants = macGrants('denied', 'not_asked');
+    agent.screen = 'needs_permission';
+    await expect(page.locator('#onboarding-connect #screen-grant-accessibility-open')).toBeVisible({
+      timeout: waitMs,
+    });
+  });
+});
+
 test('with every permission given already, apps and websites goes straight to the tools', async ({
   session,
 }) => {
-  const agent = standIn({ grants: macGrants('granted', 'granted'), screen: 'collecting' });
+  // Before the answer the agent has read no browser, so it cannot tell that they are allowed.
+  const agent = standIn({ grants: macGrants('granted', 'not_asked'), screen: 'collecting' });
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'screen');
     await page.locator('#consent-allow').click();
