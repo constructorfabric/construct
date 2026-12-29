@@ -1350,6 +1350,23 @@
   color: var(--muted-foreground);
 }
 
+/* What a setup takes. In a card of the chat it is the first thing, so it brings no space of its own. */
+.setupEstimate > :first-child {
+  margin-top: 0;
+}
+
+.setupEstimateWaiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.setupText + .setupEstimate,
+.outcome + .setupEstimate {
+  margin-top: var(--space-3);
+}
+
 /* The finished run: one framed box, so the line, the heading and the report read as one result. */
 .resultBody {
   display: flex;

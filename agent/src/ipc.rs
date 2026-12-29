@@ -62,8 +62,9 @@
 //! `dashboard_details`).
 //! `dashboard-setup-start [JSON object]` (`{"days": <period>}`, or nothing) starts the setup of the
 //! dashboard as a background job of the agent, `dashboard-setup-status` answers where the run is
-//! and how much it has read and sent, and `dashboard-setup-cancel` stops it (see
-//! `dashboard_setup`).
+//! and how much it has read, sent and used, and `dashboard-setup-cancel` stops it.
+//! `dashboard-setup-estimate`, with the same object, answers what such a run would take, and starts
+//! nothing (see `dashboard_setup`).
 //! `phone-pairing-open` answers the QR payload and the short code of a new pairing,
 //! `phone-pairing-status` checks if the offer is usable, and `phone-pairing-close` closes it.
 //! `phone-list` answers the paired phones and `phone-unpair` removes one (see `phone::service`).
@@ -556,8 +557,8 @@ mod unix {
             self
         }
 
-        /// Serve `dashboard-setup-start`, `dashboard-setup-status` and `dashboard-setup-cancel`
-        /// from this job. Without it they answer an error.
+        /// Serve `dashboard-setup-start`, `dashboard-setup-estimate`, `dashboard-setup-status` and
+        /// `dashboard-setup-cancel` from this job. Without it they answer an error.
         #[must_use]
         pub fn with_setup(mut self, setup: SetupJob) -> Self {
             self.setup = Some(setup);
@@ -1096,6 +1097,10 @@ mod unix {
             ("dashboard-setup-start", _) => shared.setup.map_or_else(
                 || error_response("the dashboard setup is not available"),
                 |setup| setup.start(argument),
+            ),
+            ("dashboard-setup-estimate", _) => shared.setup.map_or_else(
+                || error_response("the dashboard setup is not available"),
+                |setup| setup.estimate(argument),
             ),
             ("dashboard-setup-status", _) if argument.is_empty() => shared.setup.map_or_else(
                 || error_response("the dashboard setup is not available"),

@@ -484,6 +484,17 @@ impl ClaudeSession {
         turn: &SessionTurn<'_>,
         step: Steps<'_>,
     ) -> Attempt {
+        self.attempt_counted(ready, turn, step).await.0
+    }
+
+    /// As [`Self::attempt`], with what the turn used when Claude Code gave its result. Since its
+    /// version 2.1.277 the dollars of a resumed session hold what the session cost before.
+    pub(crate) async fn attempt_counted(
+        &self,
+        ready: &Ready,
+        turn: &SessionTurn<'_>,
+        step: Steps<'_>,
+    ) -> (Attempt, Option<crate::spend::Used>) {
         let Ready {
             program,
             search,
@@ -510,7 +521,8 @@ impl ClaudeSession {
             command.env("MCP_TIMEOUT", MCP_WAIT_MS);
         }
         let Ok(mut child) = command.spawn() else {
-            return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
+            let failed = Outcome::Failed("Claude Code does not start".into());
+            return (Attempt::Ended(failed), None);
         };
         let mut group = Group(child.id());
         let stderr = child.stderr.take().map(drain_stderr);
@@ -536,11 +548,12 @@ impl ClaudeSession {
             } else {
                 said.contains("already in use")
             };
-        match driven {
+        let attempt = match driven {
             Driven::Ended(_) | Driven::Closed if wrong_session && !stopped => Attempt::WrongSession,
             Driven::Ended(outcome) => Attempt::Ended(outcome),
             Driven::Closed => Attempt::Ended(Outcome::Failed(closed_reason(&said))),
-        }
+        };
+        (attempt, reader.used())
     }
 
     /// Send the message and read the turn until it ends, is stopped, goes quiet or closes.

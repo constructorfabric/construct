@@ -133,12 +133,11 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
       await expect(page.locator('#onboarding-connect')).toBeVisible();
       await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
       await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
-      // The person has agreed: the first read follows with no button to press.
+      // The person agreed to the collecting. The first read, which a model does, waits for a press.
       await expect(page.locator('#onboarding-read')).toBeVisible();
-      await expect(page.locator('#onboarding-to-read')).toHaveCount(0);
-      await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
-      await expect(page.locator('#onboarding-read-card')).toBeVisible();
-      expect(agent.starts).toHaveLength(1);
+      await expect(page.locator('#onboarding-start-read')).toBeEnabled();
+      await expect(page.locator('#onboarding-read-card')).toHaveCount(0);
+      expect(agent.starts).toHaveLength(0);
       await page.locator('#onboarding-skip-read').click();
       await expect(memory(page)).toBeVisible();
       expect(agent.sets.at(-1)).toMatchObject({
@@ -324,6 +323,8 @@ interface StandIn {
   readonly starts: string[];
   /** The status of the setup run after a start, beside the counts. */
   run: Readonly<Record<string, unknown>>;
+  /** What it answers when it is asked what a setup takes. */
+  estimate: Readonly<Record<string, unknown>>;
   /** The `connectors` of its status, when it tells them. */
   connectors: Readonly<Record<string, unknown>> | undefined;
   /** The `facts` of its status, when it tells them. */
@@ -336,6 +337,19 @@ interface StandIn {
   looks: number;
 }
 
+/** The estimate of a setup of 59 sessions on a Claude Team plan. */
+const estimated = {
+  state: 'ready',
+  sessions: 59,
+  text_bytes: 6_000_000,
+  calls: 120,
+  minutes: { low: 22, high: 55 },
+  tokens: { low: 2_766_666, high: 10_200_000 },
+  usd: { low: 25, high: 74 },
+  pays: 'plan',
+  plan: 'Team',
+};
+
 function standIn(overrides: Partial<StandIn> = {}): StandIn {
   return {
     sources: [...agentSources(true), 'new_tool'],
@@ -347,6 +361,7 @@ function standIn(overrides: Partial<StandIn> = {}): StandIn {
     sets: [],
     starts: [],
     run: { state: 'reading_and_building' },
+    estimate: estimated,
     connectors: undefined,
     facts: undefined,
     settings: undefined,
@@ -388,6 +403,9 @@ function standInReply(agent: StandIn, line: string): string {
   if (line.startsWith('dashboard-setup-start')) {
     agent.starts.push(line);
     return JSON.stringify({ sessions: 0, text_bytes: 0, sent: 0, received: 0, ...agent.run });
+  }
+  if (line === 'dashboard-setup-estimate {"days":30}') {
+    return JSON.stringify(agent.estimate);
   }
   if (line === 'dashboard-setup-status') {
     const run = agent.starts.length === 0 ? { state: 'idle' } : agent.run;
@@ -432,18 +450,100 @@ async function withQuestion(
   );
 }
 
-test('while the sessions load the first read says so, and goes on when they are loaded', async ({
+/** Starts the first read, once the window has said what it takes. */
+async function startRead(page: Page): Promise<void> {
+  await page.locator('#onboarding-start-read').click();
+}
+
+const estimate = (page: Page) => page.locator('#onboarding-estimate');
+
+test('the first read says how long it takes and who pays, and starts only when Start is pressed', async ({
+  session,
+}) => {
+  const used = { calls: 40, in: 1_000_000, out: 80_000, usd: 16.2, pays: 'plan', plan: 'Team' };
+  const agent = standIn({
+    run: {
+      state: 'reading_and_building',
+      sessions: 59,
+      progress: { read: 20, total: 59 },
+      used: { ...used, seconds: 725 },
+    },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText(
+      'I will read 59 sessions from the last 30 days. This takes about 20 to 55 minutes.',
+    );
+    await expect(estimate(page)).toContainText('It uses the limits of your Claude Team plan');
+    await expect(page.locator('#onboarding-read')).not.toContainText('a few minutes');
+    await expect(page.locator('#onboarding-skip-read')).toBeVisible();
+    await screenshotBothThemes(page, 'onboarding-estimate');
+    // It waits for the person, however long they look at it.
+    const before = agent.looks;
+    await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 1);
+    expect(agent.starts).toHaveLength(0);
+
+    await startRead(page);
+    const now = page.locator('#onboarding-used');
+    await expect(now).toHaveText(
+      'So far: 12 minutes and 1.1M tokens from the limits of your Claude Team plan.',
+    );
+    expect(agent.starts).toHaveLength(1);
+    await expect(estimate(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
+    await screenshotBothThemes(page, 'onboarding-used-so-far');
+
+    agent.run = {
+      state: 'done',
+      sessions: 59,
+      used: { ...used, calls: 118, in: 3_000_000, out: 120_000, seconds: 2460 },
+    };
+    await expect(now).toHaveText(
+      'Used: 41 minutes and 3.1M tokens from the limits of your Claude Team plan.',
+      { timeout: waitMs },
+    );
+    await screenshotBothThemes(page, 'onboarding-used-in-all');
+  });
+});
+
+test('with an API key the first read says the dollars before it starts', async ({ session }) => {
+  const agent = standIn({ estimate: { ...estimated, pays: 'key', plan: undefined } });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText('This is real money: about $25 to $74');
+    await expect(estimate(page)).not.toContainText('limits');
+    await screenshotBothThemes(page, 'onboarding-estimate-key');
+  });
+});
+
+test('a read that cannot be estimated says so and can be started', async ({ session }) => {
+  // As an agent of before the estimate answers.
+  const agent = standIn({ estimate: { error: 'unknown command' } });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText('I could not work out how long this takes.');
+    await startRead(page);
+    await expect(page.locator('#onboarding-read-card')).toBeVisible();
+    expect(agent.starts).toHaveLength(1);
+  });
+});
+
+test('while the sessions load the first read says so, and can be started when they are loaded', async ({
   session,
 }) => {
   const agent = standIn({
-    run: { state: 'writing_files', loading: true },
+    estimate: { state: 'loading' },
     connectors: { 'claude-code': { turns: 0, skipped: 0, scanning: true } },
   });
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
     const running = page.locator('#onboarding-read-running');
-    await expect(running).toHaveText('Loading your sessions…');
+    await expect(estimate(page)).toContainText('Loading your sessions');
+    await expect(page.locator('#onboarding-start-read')).toBeDisabled();
     const tool = page.locator('#onboarding-tool-claude-code');
     await expect(tool).toContainText('Loading sessions…');
     await expect(tool).not.toContainText('Connected');
@@ -451,7 +551,12 @@ test('while the sessions load the first read says so, and goes on when they are 
     await screenshotBothThemes(page, 'onboarding-loading-sessions');
 
     agent.connectors = { 'claude-code': { turns: 40, skipped: 0, scanning: false } };
-    agent.run = { state: 'reading_and_building', sessions: 40 };
+    agent.estimate = { state: 'counting' };
+    await expect(estimate(page)).toContainText('Working out how long', { timeout: waitMs });
+    await expect(page.locator('#onboarding-start-read')).toBeDisabled();
+    agent.estimate = estimated;
+    await expect(estimate(page)).toContainText('59 sessions', { timeout: waitMs });
+    await startRead(page);
     await expect(running).toHaveText('Reading and building your projects…', { timeout: waitMs });
     await expect(tool).toContainText('Connected', { timeout: waitMs });
     expect(agent.starts).toHaveLength(1);
@@ -513,6 +618,7 @@ test('the first read says nothing of what another read would cost', async ({ ses
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
+    await startRead(page);
     await expect(page.locator('#onboarding-read-card')).toBeVisible();
     const before = agent.looks;
     await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 2);
@@ -583,6 +689,11 @@ test('beside a page the chat shows what each step of the first read adds', async
     await expect(page.locator('#onboarding-model')).toBeInViewport({ ratio: 1 });
 
     agent.model = 'example-model';
+    // What it takes and the button that starts it are both in view, with nothing to scroll to.
+    await expect(estimate(page)).toBeInViewport({ ratio: 1, timeout: waitMs });
+    await expect(page.locator('#onboarding-start-read')).toBeInViewport({ ratio: 1 });
+    await screenshotBothThemes(page, 'onboarding-side-chat-estimate');
+    await startRead(page);
     const card = page.locator('#onboarding-read-card');
     await expect(card).toBeInViewport({ ratio: 1, timeout: waitMs });
     await expect(page.locator('#onboarding-skip-read')).toBeInViewport({ ratio: 1 });
@@ -591,6 +702,8 @@ test('beside a page the chat shows what each step of the first read adds', async
     agent.run = { state: 'failed', error: 'the model refused to read the sessions' };
     const failed = page.locator('#onboarding-read-failed');
     await expect(failed).toBeInViewport({ ratio: 1, timeout: waitMs });
+    // What is left to read is told before it is started again.
+    await expect(estimate(page)).toContainText('This takes about');
     await screenshotBothThemes(page, 'onboarding-side-chat-failed');
 
     agent.run = { state: 'done', sessions: 40 };
@@ -606,6 +719,7 @@ test('a person who scrolled up in the onboarding is left there when it goes on',
   const agent = standIn({ run: { state: 'writing_files', loading: true } });
   await readInSideChat(session, agent, async (page) => {
     agent.model = 'example-model';
+    await startRead(page);
     await expect(page.locator('#onboarding-read-card')).toBeVisible({ timeout: waitMs });
     await page.locator('#chat-thread').hover();
     await page.mouse.wheel(0, -5000);
@@ -651,6 +765,7 @@ test('the icons of the pages the first read filled are as large as the ones of o
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
+    await startRead(page);
     await expect(page.locator('#onboarding-ready')).toBeVisible();
     for (const id of ['onboarding-open-tracker', 'onboarding-open-memory']) {
       const icon = await page.locator(`#${id} svg`).boundingBox();

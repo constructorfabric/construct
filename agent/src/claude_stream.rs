@@ -37,9 +37,16 @@ pub struct Reader {
     finished: bool,
     /// The text of the `result`, lower case. Kept in memory to tell a failure, never logged.
     said: String,
+    /// What the turn used, as the `result` says.
+    used: Option<crate::spend::Used>,
 }
 
 impl Reader {
+    #[must_use]
+    pub fn used(&self) -> Option<crate::spend::Used> {
+        self.used
+    }
+
     #[must_use]
     pub fn produced(&self) -> bool {
         self.produced
@@ -188,6 +195,7 @@ impl Reader {
     }
 
     fn result(&mut self, v: &Value) -> Outcome {
+        self.used = Some(crate::claude_model::Spent::of(v).used());
         self.said = v["result"]
             .as_str()
             .unwrap_or_default()

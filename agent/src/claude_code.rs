@@ -115,6 +115,17 @@ pub fn find_program(search: &Search, name: &str) -> Option<Found> {
         .map(|(place, path)| Found { path, place })
 }
 
+/// How what Claude Code uses is paid for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Billing {
+    /// A subscription, whose name is what the person is signed in with.
+    Plan,
+    /// Each call: an API key, or another provider.
+    PerCall,
+    /// `claude` does not say.
+    Unknown,
+}
+
 /// What a check of Claude Code came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Health {
@@ -123,6 +134,7 @@ pub enum Health {
         found: Found,
         version: String,
         with: String,
+        billing: Billing,
     },
     NotInstalled,
     NotSignedIn {
@@ -340,6 +352,21 @@ fn signed_in_with(v: &Value) -> String {
     }
 }
 
+/// How the calls are paid for, by the same answer.
+fn billing_of(v: &Value) -> Billing {
+    let text = |key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let key = text("authMethod").is_some_and(|m| m.to_ascii_lowercase().contains("api"));
+    let other = text("apiProvider").is_some_and(|p| p != "firstParty");
+    // A key or another provider is what is charged, whatever plan the person has besides.
+    if key || other {
+        Billing::PerCall
+    } else if text("subscriptionType").is_some() {
+        Billing::Plan
+    } else {
+        Billing::Unknown
+    }
+}
+
 /// Check Claude Code: find it, ask its version, ask its sign-in.
 #[must_use]
 pub fn check(search: &Search, limit: Duration) -> Health {
@@ -374,6 +401,7 @@ pub fn check(search: &Search, limit: Duration) -> Health {
                 found,
                 version,
                 with: signed_in_with(&j),
+                billing: billing_of(&j),
             }
         }
         Some(j) if j.get("loggedIn").and_then(Value::as_bool) == Some(false) => {
@@ -496,6 +524,7 @@ esac"#;
             version,
             with,
             found,
+            ..
         } = &h
         else {
             panic!("{h:?}");
