@@ -22,8 +22,9 @@
 //! that its version is too old. A phone with a token-authenticated session that sets
 //! `watch_revocation` also gets a final `{"revoked": true}` line when it is unpaired while
 //! connected; a phone that does not set it is closed without one. A phone that was not connected
-//! then learns it the next time it comes: the token of a removed phone, with `watch_revocation`,
-//! gets `ok`, and its first command gets `{"revoked": true}` and nothing else.
+//! then learns it the next time it comes, for [`paired::UNPAIRED_KEEP`] after the removal: the
+//! token of a removed phone, with `watch_revocation`, gets `ok`, and its first command gets
+//! `{"revoked": true}` and nothing else.
 //!
 //! **Limits of a pairing.** One budget of [`pairing::MAX_FAILURES`] failed attempts covers the
 //! whole pairing and every peer on the network: a wrong QR proof, and a typed challenge that

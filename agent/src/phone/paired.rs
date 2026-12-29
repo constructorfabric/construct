@@ -14,8 +14,8 @@
 //! **The unpaired phones.** `unpaired-phones.json`, next to it, keeps the token hashes of the
 //! phones that were removed, so that one that was away at that moment is still told when it comes
 //! back (see the module above). It is a file of its own, which an older agent does not read. It
-//! holds the newest [`MAX_UNPAIRED`] hashes; one that cannot be read counts as empty, since it
-//! must not stop the phones that are paired.
+//! holds the newest [`MAX_UNPAIRED`] hashes, each for [`UNPAIRED_KEEP`] from its removal; one
+//! that cannot be read counts as empty, since it must not stop the phones that are paired.
 //!
 //! The phones live in this file, next to the certificate, and not in `settings.json`: the settings
 //! file is read and rewritten by the app's settings commands and holds the model key, while this
@@ -25,7 +25,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,9 +38,12 @@ use crate::host::write_private;
 pub const FILE_NAME: &str = "phones.json";
 const VERSION: u32 = 1;
 /// File of the removed phones, inside the config directory.
-const UNPAIRED_FILE_NAME: &str = "unpaired-phones.json";
+pub const UNPAIRED_FILE_NAME: &str = "unpaired-phones.json";
+const UNPAIRED_VERSION: u32 = 2;
 /// How many removed phones are remembered.
 const MAX_UNPAIRED: usize = 64;
+/// How long a removed phone is still told that it was unpaired, from its removal.
+pub const UNPAIRED_KEEP: Duration = Duration::from_hours(30 * 24);
 /// The longest phone name that is kept, in characters.
 const MAX_NAME: usize = 64;
 
@@ -72,9 +75,29 @@ impl Default for Content {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Removed {
+    token_hash: String,
+    removed_at: u64,
+}
+
+impl Removed {
+    fn until(&self) -> u64 {
+        self.removed_at.saturating_add(UNPAIRED_KEEP.as_secs())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Unpaired {
+    version: u32,
+    phones: Vec<Removed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnpairedHashes {
     version: u32,
     token_hashes: Vec<String>,
 }
@@ -112,22 +135,47 @@ pub struct Paired {
 struct Kept {
     phones: Vec<Phone>,
     reset: Option<String>,
-    /// The token hashes of the removed phones, oldest first.
-    unpaired: Vec<String>,
+    /// The removed phones, oldest first.
+    unpaired: Vec<Removed>,
 }
 
-fn read_unpaired(path: &Path) -> Vec<String> {
-    fs::read(path)
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn read_unpaired(path: &Path) -> Vec<Removed> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    if let Ok(content) = serde_json::from_slice::<Unpaired>(&bytes) {
+        return if content.version == UNPAIRED_VERSION {
+            content.phones
+        } else {
+            Vec::new()
+        };
+    }
+    serde_json::from_slice::<UnpairedHashes>(&bytes)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Unpaired>(&bytes).ok())
         .filter(|content| content.version == VERSION)
-        .map_or_else(Vec::new, |content| content.token_hashes)
+        .map_or_else(Vec::new, |content| {
+            let removed_at = now_secs();
+            content
+                .token_hashes
+                .into_iter()
+                .map(|token_hash| Removed {
+                    token_hash,
+                    removed_at,
+                })
+                .collect()
+        })
 }
 
-fn write_unpaired(path: &Path, token_hashes: &[String]) -> Result<(), Error> {
+fn write_unpaired(path: &Path, phones: &[Removed]) -> Result<(), Error> {
     let content = Unpaired {
-        version: VERSION,
-        token_hashes: token_hashes.to_vec(),
+        version: UNPAIRED_VERSION,
+        phones: phones.to_vec(),
     };
     let data = serde_json::to_vec(&content).map_err(|_| Error::Storage)?;
     write_private(path, &data).map_err(|_| Error::Storage)
@@ -193,7 +241,9 @@ impl Paired {
             Err(_) => return Err(Error::Storage),
         };
         let unpaired_path = dir.join(UNPAIRED_FILE_NAME);
+        let now = now_secs();
         kept.unpaired = read_unpaired(&unpaired_path);
+        kept.unpaired.retain(|removed| removed.until() > now);
         if kept.phones.is_empty() {
             kept.reset = None;
         } else if kept.reset.is_none() {
@@ -224,9 +274,7 @@ impl Paired {
             id: new_id()?,
             name: clean_name(name),
             token_hash: hash_token(&token),
-            paired_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
+            paired_at: now_secs(),
         };
         let mut kept = self.lock();
         let mut next = kept.clone();
@@ -278,16 +326,34 @@ impl Paired {
         self.lock().phones.iter().any(|p| p.id == id)
     }
 
-    /// Whether `token` is the one of a phone that was removed.
+    /// Whether `token` is the one of a phone that was removed and is still told so.
     #[must_use]
     pub fn was_unpaired(&self, token: &str) -> bool {
-        self.lock().unpaired.contains(&hash_token(token))
+        let hash = hash_token(token);
+        let now = now_secs();
+        self.lock()
+            .unpaired
+            .iter()
+            .any(|removed| removed.token_hash == hash && removed.until() > now)
     }
 
     /// Whether any removed phone may still have to be told.
     #[must_use]
     pub fn has_unpaired(&self) -> bool {
-        !self.lock().unpaired.is_empty()
+        self.unpaired_until().is_some()
+    }
+
+    /// When the last removed phone stops being told; `None` when none is told any more.
+    #[must_use]
+    pub fn unpaired_until(&self) -> Option<SystemTime> {
+        let now = now_secs();
+        self.lock()
+            .unpaired
+            .iter()
+            .map(Removed::until)
+            .filter(|until| *until > now)
+            .max()
+            .map(|until| UNIX_EPOCH + Duration::from_secs(until))
     }
 
     /// Hear the id of every phone that is unpaired from now on.
@@ -310,7 +376,12 @@ impl Paired {
         if next.phones.is_empty() {
             next.reset = None;
         }
-        next.unpaired.push(phone.token_hash);
+        let now = now_secs();
+        next.unpaired.retain(|removed| removed.until() > now);
+        next.unpaired.push(Removed {
+            token_hash: phone.token_hash,
+            removed_at: now,
+        });
         let excess = next.unpaired.len().saturating_sub(MAX_UNPAIRED);
         next.unpaired.drain(..excess);
         // Remembered first: a phone that is removed and not remembered would never learn of it.
