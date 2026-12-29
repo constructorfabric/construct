@@ -67,6 +67,7 @@ final class SuggestionSyncTests: ComputerTestCase {
         // The whole width of a button takes the tap, not only its word: Dismiss has no fill and no edge.
         let dismiss = app.buttons["suggestion-dismiss"]
         XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        for _ in 0..<3 where !dismiss.isHittable { app.swipeUp() }
         dismiss.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["suggestion-card"].waitForNonExistence(timeout: 20))
         XCTAssertFalse(row("Tidy the old folder").exists)

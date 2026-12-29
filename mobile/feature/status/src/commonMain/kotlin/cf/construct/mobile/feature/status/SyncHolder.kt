@@ -96,6 +96,9 @@ class SyncHolder(
     private var hiding: Job? = null
     private var userWaits = false
 
+    /** Whether the person did something during the running sync, which may have sent what waited before that. */
+    private var again = false
+
     init {
         scope.launch { read() }
     }
@@ -127,6 +130,15 @@ class SyncHolder(
 
     /** "Sync now" and "Try again": a sync the person waits for. */
     fun syncNow() = request(waits = true)
+
+    /**
+     * The person did something the computer is to get now (a press on a suggestion): a sync they wait for. During a
+     * sync, which reads what waits at its start, another one follows it; one that misses the computer is not followed.
+     */
+    fun syncChange() {
+        again = running?.isActive == true
+        syncNow()
+    }
 
     /**
      * A check like the one every [interval], now. The app asks for it after the phone is unpaired: the check finds
@@ -168,7 +180,10 @@ class SyncHolder(
             return
         }
         userWaits = waits
-        running = scope.launch { run() }
+        running =
+            scope.launch {
+                do run() while (again)
+            }
     }
 
     private suspend fun run() {
@@ -184,9 +199,16 @@ class SyncHolder(
             }
         }
         val firstCopy = mutable.value.firstCopy != null
-        val result = syncer.sync { progress -> mutable.update { it.copy(firstCopy = it.firstCopy?.with(progress)) } }
+        var result = syncOnce()
+        while (again && result == SyncResult.Done) result = syncOnce()
+        again = false
         // A sync that was cancelled never gets here: the cancel moves on.
         finish(result, firstCopy)
+    }
+
+    private suspend fun syncOnce(): SyncResult {
+        again = false
+        return syncer.sync { progress -> mutable.update { it.copy(firstCopy = it.firstCopy?.with(progress)) } }
     }
 
     /** The first copy has its own screen, so it is not followed by "Synced just now". */

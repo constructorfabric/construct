@@ -51,7 +51,7 @@ struct RootView: View {
                 }
             }
             .onAppear {
-                suggestions.onActed { [sync] in sync.holder.syncNow() }
+                suggestions.onActed { [sync] in sync.holder.syncChange() }
                 setForeground(scenePhase == .active)
             }
             .onChange(of: scenePhase) { phase in setForeground(phase == .active) }

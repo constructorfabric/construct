@@ -70,5 +70,9 @@ struct SuggestionButtons: View {
             // The buttons alone: VoiceOver would read the note about what waits as dimmed too.
             .disabled(!layout.enabled)
         }
+        // The sync says that it is up to date, which would sound as if the press had been done.
+        .onChange(of: layout.refused) { refused in
+            if let refused { UIAccessibility.post(notification: .announcement, argument: refused) }
+        }
     }
 }

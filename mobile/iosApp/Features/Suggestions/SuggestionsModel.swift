@@ -15,9 +15,9 @@ struct SuggestionsActions {
 }
 
 /// Owns the holder of the Suggestions page and the scope its reads run in, and closes the scope with the page. The
-/// page reads only the copy on the phone, so it works with the computer off and changes nothing on the computer; a
-/// sync that changes the copy shows by itself, and `refresh()` starts the watch again, which words the times again
-/// for the time now.
+/// page reads only the copy on the phone, so it works with the computer off, and a press is written into that copy for
+/// the next sync to take. A sync that changes the copy shows by itself, and `refresh()` starts the watch again, which
+/// words the times again for the time now.
 @MainActor
 final class SuggestionsModel: ObservableObject {
     let state: FlowState<SuggestionsState>
