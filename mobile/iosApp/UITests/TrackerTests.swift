@@ -121,7 +121,7 @@ extension TrackerTests {
         expectLabel(app.staticTexts["tracker-total"], time(int("today.minutes")), "the Time tracker of today")
         XCTAssertTrue(element("tracker-updated").label.hasPrefix("Updated "), "the time of the update")
         XCTAssertEqual(elements(startingWith: "tracker-spent-").count, 2, "a row for each project of today")
-        XCTAssertEqual(elements(startingWith: "tracker-task-").count, 2, "a task for each session of today")
+        XCTAssertEqual(elements(startingWith: "tracker-task-open-").count, 2, "a task for each session of today")
         XCTAssertFalse(element("tracker-not-sent").exists)
         XCTAssertFalse(element("tracker-next").isEnabled, "the page can go into the future")
         shot("tracker-day")
