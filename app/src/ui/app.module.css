@@ -2953,6 +2953,12 @@
   gap: var(--space-2);
 }
 
+.onboardingPages {
+  display: flex;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
 /* The panel of an open group keeps what overflows it out of view, and a focused field never
    scrolls it sideways. */
 .groupsBody [role='region'] {
