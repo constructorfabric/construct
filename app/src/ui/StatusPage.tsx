@@ -454,7 +454,9 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
                 </dl>
                 {status.state !== 'running' && (
                   <Text id="agent-detail" tone="muted" className={styles.detail}>
-                    {status.reason}
+                    {status.state === 'unknown'
+                      ? t('StatusPage.Agent.UnknownDetail')
+                      : status.reason}
                   </Text>
                 )}
               </>

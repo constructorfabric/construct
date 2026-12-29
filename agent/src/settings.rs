@@ -1630,7 +1630,8 @@ mod tests {
                 { "flow": "suggestions", "model": "sonnet", "default": "sonnet" },
                 { "flow": "labeller", "model": labeller, "default": "haiku" },
                 { "flow": "recommendations", "model": "opus", "default": "opus" },
-                { "flow": "session_notes", "model": "opus", "default": "opus" },
+                { "flow": "session_notes", "model": "sonnet", "default": "sonnet" },
+                { "flow": "profile", "model": "opus", "default": "opus" },
                 { "flow": "memory_match", "model": "opus", "default": "opus" },
             ])
         };

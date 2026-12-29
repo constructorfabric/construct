@@ -1,12 +1,13 @@
 package cf.construct.mobile.feature.memory
 
-/** The mark under an item of a page: "Done" for a done one, its due words otherwise, none with no day. */
+/** The mark under an item of a page: when a done one was done, its due words otherwise, none with no day. */
 internal fun commitmentMark(
     item: PageCommitment,
     todayYear: Int,
 ): String? =
     when {
-        item.done -> "Done"
+        item.doneToday -> "Done today"
+        item.done -> listOfNotNull("Done", item.doneOn?.let { shortDay(it, todayYear) }).joinToString(" ")
         item.due == null -> null
         else -> dueMarkText(item.due, item.dueInDays ?: 0, item.tone, todayYear)
     }

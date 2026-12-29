@@ -11,7 +11,7 @@ export function roughCount(n: number): string {
   return n >= 10_000 ? `${Math.round(n / 1000)}k` : exact(n);
 }
 
-const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
+export const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
 
 /** The one line of the first read's cost, like the memory check's "N tokens in, M out". */
 export function firstReadCostText(cost: FirstReadCost): string {

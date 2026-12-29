@@ -23,9 +23,22 @@ class ThingPageTextTest {
     }
 
     @Test
-    fun aDoneItemIsMarkedDoneAndAnItemWithNoDayHasNoMark() {
-        assertEquals("Done", commitmentMark(item("2026-01-02", -8, null, done = true), 2026))
+    fun aDoneItemSaysWhenItWasDoneAndAnItemWithNoDayHasNoMark() {
+        val done = item("2026-01-02", -8, null, done = true)
+        assertEquals("Done", commitmentMark(done, 2026))
+        assertEquals("Done 7 Jan", commitmentMark(done.copy(doneOn = "2026-01-07"), 2026))
+        assertEquals("Done today", commitmentMark(done.copy(doneOn = "2026-01-10", doneToday = true), 2026))
         assertNull(commitmentMark(item(null, null, null), 2026))
+    }
+
+    @Test
+    fun aPromiseSaysWhoMadeItToWhom() {
+        val you = PageName("you", you = true)
+        val omar = PageName("Omar Haddad", "omar")
+        assertEquals("You → Omar Haddad", promiseText(PageDetails(from = you, to = omar)) {}?.text)
+        assertEquals("Omar Haddad → you", promiseText(PageDetails(from = omar, to = you)) {}?.text)
+        assertEquals("Omar Haddad → you", promiseText(PageDetails(from = omar)) {}?.text)
+        assertNull(promiseText(PageDetails()) {})
     }
 
     @Test

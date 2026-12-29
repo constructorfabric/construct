@@ -1094,6 +1094,10 @@ impl Manager {
     /// may erase, before it is asked to; `go` is asked while waiting, and the wait ends when it
     /// answers `false`.
     ///
+    /// A host that holds nothing of the person is not asked to erase: an erasure takes minutes, as
+    /// the host first waits for the writes that may be under way. None is when this agent has sent
+    /// this host nothing, which is how a first read finds it. `begun` is not called then.
+    ///
     /// # Errors
     /// A plain reason; the profile may be half erased then, and the host finishes the erasure.
     pub fn wipe_profile(&self, begun: &dyn Fn(), go: &dyn Fn() -> bool) -> Result<(), String> {
@@ -1104,6 +1108,12 @@ impl Manager {
             .get()
             .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
         let before = person::read(&connection)?;
+        if !before.erasure_in_progress
+            && !self.inner.link.written()
+            && person::has_nothing(&connection)
+        {
+            return Ok(());
+        }
         begun();
         if !before.erasure_in_progress {
             person::request_erasure(&connection)?;
@@ -1160,6 +1170,7 @@ impl Manager {
             .link
             .get()
             .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
+        self.inner.link.writing();
         person::patch_schema(&connection, changes)
     }
 }
@@ -1964,6 +1975,7 @@ impl Inner {
             {
                 break;
             }
+            self.link.writing();
             let reply = match wait {
                 Wait::Background => {
                     // Held for this call only, not for the pause: a request of the person that

@@ -5,12 +5,21 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+x-restricted: &restricted
+  restart: unless-stopped
+  logging: *logging
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
     # The major version feedback-server/docker-compose.yml develops and tests against.
     image: postgres:17
-    restart: unless-stopped
-    logging: *logging
+    <<: *restricted
+    mem_limit: 400m
+    # The image starts as root, prepares its data directory and switches to its own user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    networks: [db]
     environment:
       POSTGRES_DB: feedback
       POSTGRES_USER: feedback
@@ -40,8 +49,9 @@ services:
   app:
     image: ghcr.io/constructorfabric/construct/feedback-server:latest
     platform: linux/amd64
-    restart: unless-stopped
-    logging: *logging
+    <<: *restricted
+    mem_limit: 520m
+    networks: [db, web]
     environment:
       APP__DATABASE__SERVERS__PG__DSN: postgres://feedback:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/feedback
       FEEDBACK_ADMIN_TOKEN: ${FEEDBACK_ADMIN_TOKEN:?set it in .env}
@@ -64,15 +74,19 @@ services:
 
   caddy:
     image: caddy:2-alpine
-    restart: unless-stopped
-    logging: *logging
-    command: ["caddy", "run", "--config", "/deploy/Caddyfile", "--adapter", "caddyfile"]
+    <<: *restricted
+    mem_limit: 192m
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    networks: [web, public]
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      # The whole directory, not single files: a single-file mount goes stale when the file is replaced.
-      - .:/deploy:ro
+      # Directories, not single files: a single-file mount goes stale when the file is replaced.
+      - ./caddy:/etc/caddy:ro
+      - ./state:/state:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -81,8 +95,10 @@ services:
 
   webhook:
     build: ./webhook
-    restart: unless-stopped
-    logging: *logging
+    <<: *restricted
+    mem_limit: 192m
+    cap_add: [DAC_READ_SEARCH]
+    networks: [public]
     environment:
       DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:?set it in .env}
     volumes:
@@ -90,6 +106,14 @@ services:
       - .:/deploy:ro
     expose:
       - "9000"
+
+# The internal networks have no way out to the internet.
+networks:
+  db:
+    internal: true
+  web:
+    internal: true
+  public:
 
 volumes:
   postgres_data:

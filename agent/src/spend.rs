@@ -35,9 +35,9 @@ struct Inner {
     mirror: Option<fn(Change)>,
 }
 
-/// What the planner's calls used, counted the way the memory check counts: the calls, the tokens
+/// What some calls used (the planner's, or a dashboard setup's), counted the way the memory check counts: the calls, the tokens
 /// in (cache reads and writes included), the tokens out, and the price at API rates. Numbers only.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Used {
     pub calls: u64,
     pub prompt: u64,
@@ -77,6 +77,8 @@ impl Used {
 struct State {
     /// Everything the planner's calls used since the agent started.
     planner: Used,
+    /// Everything the calls of the dashboard setup used since the agent started.
+    setup: Used,
     /// The cost of each call with the time it ended, oldest first.
     costs: VecDeque<(SystemTime, f64)>,
     /// The last check found the spend at the cap, and the log said so.
@@ -260,6 +262,30 @@ impl Spend {
     pub fn add_planner(&self, used: Used) {
         let mut state = lock(&self.0.state);
         state.planner = state.planner.plus(used);
+    }
+
+    /// Adds the usage of a call that reads the sessions or writes the profile for the setup, as
+    /// [`Self::add_planner`] does for the planner.
+    pub fn add_setup(&self, used: Used) {
+        let mut state = lock(&self.0.state);
+        state.setup = state.setup.plus(used);
+    }
+
+    /// What the calls of the dashboard setup used since the agent started.
+    #[must_use]
+    pub fn setup(&self) -> Used {
+        lock(&self.0.state).setup
+    }
+
+    /// Adds `used` to the count its flow has, if it has one.
+    pub(crate) fn add_used(&self, flow: crate::model::Flow, used: Used) {
+        match flow {
+            crate::model::Flow::Planner => self.add_planner(used),
+            crate::model::Flow::SessionNotes | crate::model::Flow::Profile => {
+                self.add_setup(used);
+            }
+            _ => {}
+        }
     }
 
     /// What the planner's calls used since the agent started.

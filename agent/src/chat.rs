@@ -40,20 +40,42 @@ use tool::ChatTools;
 
 /// Where the chat finds the Construct host: empty until the host is ready. Clones share it.
 #[derive(Clone, Default)]
-pub struct Link(Arc<Mutex<Option<Connection>>>);
+pub struct Link(Arc<Mutex<Linked>>);
+
+#[derive(Default)]
+struct Linked {
+    connection: Option<Connection>,
+    /// Something for the profile was sent to this host, which may still be writing it.
+    written: bool,
+}
 
 impl Link {
     pub fn set(&self, connection: Connection) {
-        *lock(&self.0) = Some(connection);
+        *lock(&self.0) = Linked {
+            connection: Some(connection),
+            written: false,
+        };
     }
 
     /// Forgets the connection: the host it named is gone.
     pub fn clear(&self) {
-        *lock(&self.0) = None;
+        *lock(&self.0) = Linked::default();
     }
 
     pub(crate) fn get(&self) -> Option<Connection> {
-        lock(&self.0).clone()
+        lock(&self.0).connection.clone()
+    }
+
+    /// Notes that something for the profile is about to be sent to the host. Every sender says so
+    /// before it sends, so that `written` never misses a write that is under way.
+    pub(crate) fn writing(&self) {
+        lock(&self.0).written = true;
+    }
+
+    /// Whether this agent sent anything for the profile to the host since the host started. The
+    /// host runs in the agent, so nothing sent to an earlier one is still being written.
+    pub(crate) fn written(&self) -> bool {
+        lock(&self.0).written
     }
 }
 

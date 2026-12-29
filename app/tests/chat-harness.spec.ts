@@ -40,7 +40,8 @@ const defaults: readonly (readonly [string, ClaudeModelName])[] = [
   ['suggestions', 'sonnet'],
   ['labeller', 'haiku'],
   ['recommendations', 'opus'],
-  ['session_notes', 'opus'],
+  ['session_notes', 'sonnet'],
+  ['profile', 'opus'],
   ['memory_match', 'opus'],
 ];
 
@@ -304,7 +305,7 @@ test('with Claude Code the model of each task is under Advanced, with its defaul
       'Sonnet',
       'Haiku (default)',
     ]);
-    await expect(page.locator('#flow-models-advanced select')).toHaveCount(6);
+    await expect(page.locator('#flow-models-advanced select')).toHaveCount(7);
     const top = async (locator: Locator): Promise<number> =>
       (await locator.boundingBox())?.y ?? Number.NaN;
     const bottom = async (locator: Locator): Promise<number> => {
@@ -314,7 +315,7 @@ test('with Claude Code the model of each task is under Advanced, with its defaul
     const fieldIds = await page
       .locator('#flow-models-advanced label')
       .evaluateAll((labels) => labels.map((label) => label.getAttribute('for') ?? ''));
-    expect(fieldIds).toHaveLength(7);
+    expect(fieldIds).toHaveLength(8);
     for (const [index, id] of fieldIds.entries()) {
       if (index === 0) {
         continue;

@@ -417,7 +417,8 @@ async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from
         (Flow::Suggestions, "sonnet"),
         (Flow::Labeller, "haiku"),
         (Flow::Recommendations, "opus"),
-        (Flow::SessionNotes, "opus"),
+        (Flow::SessionNotes, "sonnet"),
+        (Flow::Profile, "opus"),
         (Flow::MemoryMatch, "opus"),
     ] {
         let rig = Rig::new(&result("a fact"), SECOND).with_flow(flow);
@@ -1034,6 +1035,23 @@ async fn every_flow_adds_its_cost_and_the_calls_a_person_waits_on_go_on_over_the
     assert_eq!(rig.call(plain()).await.status(), StatusCode::OK);
     assert_eq!(rig.runs(), 4);
     assert!((spent(&rig) - 2.4).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn the_calls_of_the_setup_are_counted_apart() {
+    let rig = Rig::new(&costing("notes", 0.6), SECOND);
+    for flow in [Flow::SessionNotes, Flow::Planner, Flow::Profile] {
+        let response = rig
+            .gateway_for(flow)
+            .proxy_request(SecurityContext::anonymous(), request(&plain()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{flow:?}");
+    }
+    let used = rig.state.spend().setup();
+    assert_eq!((used.calls, used.prompt, used.answer), (2, 2, 2));
+    assert!((used.usd - 1.2).abs() < 1e-9);
+    assert_eq!(rig.state.spend().planner().calls, 1);
 }
 
 /// The person's "now" for the suggester: only a turn of the same day is read.

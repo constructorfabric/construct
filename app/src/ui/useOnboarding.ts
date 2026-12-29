@@ -9,7 +9,7 @@ import type { AgentStatus } from '../agent-status';
  * Construct up now; nothing is collected. `later`: the answer was Later, nothing is saved and the
  * question comes back at the next start. `pick`: the question of what may be read, and nothing
  * is collected until it is answered. `read`: the answer was Allow; the tools it names are shown
- * with how they stand and the first read of the recent sessions starts by itself. `declined`: the
+ * with how they stand and the first read of the recent sessions waits for Start. `declined`: the
  * answer was no, and the walk-through ends there.
  */
 export type OnboardingStage = 'start' | 'later' | 'pick' | 'read' | 'declined';
@@ -69,7 +69,7 @@ export function useOnboarding(
     });
     setSaving(false);
     if (result.ok) {
-      refreshSettings(client);
+      refreshSettings(client, result);
       const collecting = allow && Object.values(chosen).some(Boolean);
       setError(null);
       setStage(collecting ? 'read' : 'declined');

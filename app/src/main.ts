@@ -134,9 +134,9 @@ import {
 } from './memory-client-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
 import { createFirstReadCostHandler } from './first-read-cost-calls';
-import { FIRST_READ_COST_CHANNEL } from './first-read-cost-protocol';
 import {
   SETUP_CANCEL_CHANNEL,
+  SETUP_ESTIMATE_CHANNEL,
   SETUP_START_CHANNEL,
   SETUP_STATUS_CHANNEL,
 } from './dashboard-setup-protocol';
@@ -714,11 +714,6 @@ function startApp(): void {
     handleWorkspace(MEMORY_ERASING_CHANNEL, () => memory.erasing());
     handleWorkspace(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
-    const firstReadCost = createFirstReadCostHandler({
-      env: process.env,
-      platform: process.platform,
-    });
-    handleWorkspace(FIRST_READ_COST_CHANNEL, () => firstReadCost());
     const memoryClients = createMemoryClientHandlers({
       env: process.env,
       platform: process.platform,
@@ -769,6 +764,7 @@ function startApp(): void {
     handleWorkspace(SETUP_START_CHANNEL, () => setup.start());
     handleWorkspace(SETUP_STATUS_CHANNEL, () => setup.status());
     handleWorkspace(SETUP_CANCEL_CHANNEL, () => setup.cancel());
+    handleWorkspace(SETUP_ESTIMATE_CHANNEL, () => setup.estimate());
     // The window never opens a page itself: a link of an answer comes here, and only a web address
     // goes on to the system browser.
     const openLink = createLinkHandler((address) => shell.openExternal(address));

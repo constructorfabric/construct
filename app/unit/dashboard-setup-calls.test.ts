@@ -45,10 +45,11 @@ describe('the dashboard setup handlers', () => {
       ['start', 'dashboard-setup-start {"days":30}'],
       ['status', 'dashboard-setup-status'],
       ['cancel', 'dashboard-setup-cancel'],
+      ['estimate', 'dashboard-setup-estimate {"days":30}'],
     ] as const) {
       await withFakeAgent(idle, async (handlers, lines) => {
         const result = await handlers[name]();
-        expect(result.ok).toBe(true);
+        expect(result).toMatchObject(name === 'estimate' ? { state: 'failed' } : { ok: true });
         expect(lines).toEqual([command]);
       });
     }

@@ -32,29 +32,34 @@ import {
   Spinner,
   Text,
 } from '@gears-frontx/ui-kit';
+import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Clock } from 'lucide-react';
-import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import type { LoadedSettings } from '../agent-settings';
 import type { AgentStatus } from '../agent-status';
 import { isRunning, setupPercent } from '../dashboard-setup-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { connectorName } from './connector-name';
 import { OutcomeMessage } from './ModelSettingsForm';
+import { settingsOptions } from './queries/settings';
 import type { OnboardingState } from './useOnboarding';
+import { SetupEstimateText, SetupUsedText } from './SetupCost';
 import { SetupLeft } from './SetupLeft';
-import { firstReadCostText } from '../first-read-cost-text';
 import { useDashboardSetup } from './useDashboardSetup';
-import { useFirstReadCost } from './useFirstReadCost';
+import { canStart, useSetupEstimate } from './useSetupEstimate';
 import { ScreenGrants } from './ScreenGrants';
 
-/** The name and the reading of each source the app knows; another one shows the agent's name. */
+/**
+ * The name, the reading and the switch in the settings of each source the app knows; another one
+ * shows the agent's name.
+ */
 const knownSources = {
-  claude_code: ['CollectionSettingsForm.ClaudeCode', 'Consent.Reads.claude_code'],
-  codex: ['CollectionSettingsForm.Codex', 'Consent.Reads.codex'],
-  chatgpt: ['CollectionSettingsForm.ChatGpt', 'Consent.Reads.chatgpt'],
-  claude_app: ['CollectionSettingsForm.ClaudeApp', 'Consent.Reads.claude_app'],
-  screen: ['CollectionSettingsForm.Screen', 'Consent.Reads.screen'],
+  claude_code: ['CollectionSettingsForm.ClaudeCode', 'Consent.Reads.claude_code', 'claudeCode'],
+  codex: ['CollectionSettingsForm.Codex', 'Consent.Reads.codex', 'codex'],
+  chatgpt: ['CollectionSettingsForm.ChatGpt', 'Consent.Reads.chatgpt', 'chatgpt'],
+  claude_app: ['CollectionSettingsForm.ClaudeApp', 'Consent.Reads.claude_app', 'claudeApp'],
+  screen: ['CollectionSettingsForm.Screen', 'Consent.Reads.screen', 'screen'],
 } as const;
 
 function isKnown(source: string): source is keyof typeof knownSources {
@@ -131,7 +136,7 @@ function Start({ onboarding }: { readonly onboarding: OnboardingState }): ReactN
     }
   };
   return (
-    <div id="onboarding-start" className={styles.onboardingStep}>
+    <div id="onboarding-start" data-question className={styles.onboardingStep}>
       <Card size="sm">
         <CardContent>
           <Questionnaire
@@ -185,7 +190,7 @@ function Pick({
     void onboarding.answer(true);
   };
   return (
-    <div id="onboarding-pick" className={styles.onboardingStep}>
+    <div id="onboarding-pick" data-question className={styles.onboardingStep}>
       <Card size="sm">
         <CardContent>
           <Questionnaire
@@ -274,12 +279,29 @@ function ToolBadge({
   );
 }
 
-/** One tool of the connect step: its tile, its name and how it stands. */
+/** Whether the saved settings have the source on. */
+function isSwitchedOn(settings: LoadedSettings | undefined, source: string): boolean {
+  return (
+    settings !== undefined &&
+    settings.answered &&
+    settings.collection.enabled &&
+    isKnown(source) &&
+    settings.collection[knownSources[source][2]]
+  );
+}
+
+/**
+ * One tool of the connect step: its tile, its name and how it stands. The status tells how the
+ * tool stood when the agent last looked, so right after the answer it still says off: a tool that
+ * the settings have `on` is connecting then.
+ */
 function ToolRow({
   source,
+  on,
   status,
 }: {
   readonly source: string;
+  readonly on: boolean;
   readonly status: AgentStatus | null;
 }): ReactNode {
   const name = source.replaceAll('_', '-');
@@ -289,7 +311,7 @@ function ToolRow({
   let reason: string | undefined;
   if (source === 'screen') {
     const screen = running?.screen;
-    if (screen === undefined) {
+    if (screen === undefined || (on && screen.state === 'off')) {
       badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
     } else {
       reason = screen.state === 'failed' ? screen.reason : undefined;
@@ -307,10 +329,10 @@ function ToolRow({
     }
   } else {
     const connector = running?.connectors?.find((one) => one.name === name);
-    if (connector === undefined) {
-      badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
-    } else if (connector.notInstalled) {
+    if (connector?.notInstalled === true) {
       badge = <ToolBadge state="other" word={t('Onboarding.Connect.NotInstalled')} />;
+    } else if (connector === undefined || (on && connector.state === 'off')) {
+      badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
     } else if (connector.state === 'scanning') {
       badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Loading')} />;
     } else {
@@ -361,6 +383,7 @@ function Connect({
   readonly onboarding: OnboardingState;
   readonly status: AgentStatus | null;
 }): ReactNode {
+  const { data: settings } = useQuery(settingsOptions);
   const kept = onboarding.sources.filter((source) => onboarding.chosen[source]);
   return (
     <div id="onboarding-connect" className={styles.onboardingStep}>
@@ -368,7 +391,12 @@ function Connect({
         <CardContent>
           <ItemGroup role="list" aria-label={t('Onboarding.Connect.List')}>
             {kept.map((source) => (
-              <ToolRow key={source} source={source} status={status} />
+              <ToolRow
+                key={source}
+                source={source}
+                on={isSwitchedOn(settings, source)}
+                status={status}
+              />
             ))}
           </ItemGroup>
         </CardContent>
@@ -378,9 +406,9 @@ function Connect({
 }
 
 /**
- * The first read. The person has agreed by now, so it starts by itself; the agent waits in it until
- * the sessions of the chosen tools are loaded. The card shows how far it is, and the end says it is
- * ready and offers the pages it filled.
+ * The first read. It says what it takes and who pays, counted from the sessions of the chosen tools
+ * once they are loaded, and starts when the person presses Start. The card then shows how far it is
+ * and what it has used, and the end says it is ready and offers the pages it filled.
  */
 function Read({
   onOpenMemory,
@@ -390,17 +418,12 @@ function Read({
   readonly onOpenTracker: () => void;
 }): ReactNode {
   const { view, start } = useDashboardSetup();
-  const cost = useFirstReadCost();
   const state = view.kind === 'ready' ? view.status.state : null;
-  const started = useRef(false);
-  useEffect(() => {
-    if (!started.current && view.kind === 'ready' && view.status.state === 'idle') {
-      started.current = true;
-      start();
-    }
-  }, [view, start]);
+  const estimate = useSetupEstimate(state);
   const running = state !== null && isRunning(state);
   const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
+  // Nothing is read by a model before the person knows what it takes and starts it.
+  const asks = state === 'idle' || state === 'failed' || state === 'cancelled';
   const sessions = view.kind === 'ready' ? view.status.sessions : 0;
   const progress = view.kind === 'ready' ? view.status.progress : undefined;
   const loading = view.kind === 'ready' && view.status.loading === true;
@@ -423,10 +446,12 @@ function Read({
           {t('DashboardSetup.FailedHelp')}
         </Alert>
       ) : null}
-      {cost !== null ? (
-        <p id="onboarding-read-cost" role="status">
-          {firstReadCostText(cost)}
-        </p>
+      {asks ? (
+        <Card size="sm">
+          <CardContent>
+            <SetupEstimateText id="onboarding-estimate" estimate={estimate} />
+          </CardContent>
+        </Card>
       ) : null}
       {shown ? (
         <Card size="sm" id="onboarding-read-card">
@@ -463,6 +488,9 @@ function Read({
                 className={styles.setupText}
               />
             ) : null}
+            {view.kind === 'ready' ? (
+              <SetupUsedText id="onboarding-used" status={view.status} />
+            ) : null}
           </CardContent>
         </Card>
       ) : null}
@@ -470,11 +498,21 @@ function Read({
         <>
           <Say>{t('Onboarding.Ready.Text')}</Say>
           <div className={styles.onboardingActions} id="onboarding-ready">
-            <Button id="onboarding-open-tracker" variant="outline" onClick={onOpenTracker}>
-              <Clock aria-hidden="true" /> {t('App.Dashboard')}
+            <Button
+              id="onboarding-open-tracker"
+              icon={<Clock />}
+              variant="outline"
+              onClick={onOpenTracker}
+            >
+              {t('App.Dashboard')}
             </Button>
-            <Button id="onboarding-open-memory" variant="outline" onClick={onOpenMemory}>
-              <BookOpen aria-hidden="true" /> {t('App.Memory')}
+            <Button
+              id="onboarding-open-memory"
+              icon={<BookOpen />}
+              variant="outline"
+              onClick={onOpenMemory}
+            >
+              {t('App.Memory')}
             </Button>
           </div>
         </>
@@ -483,13 +521,14 @@ function Read({
           <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
             {t('Onboarding.Read.Skip')}
           </Button>
-          {state === 'failed' || state === 'cancelled' ? (
+          {asks && view.kind === 'ready' ? (
             <Button
               id="onboarding-start-read"
-              disabled={view.kind !== 'ready' || running || view.pending === 'start'}
+              disabled={!canStart(estimate) || view.pending === 'start'}
+              aria-describedby="onboarding-estimate"
               onClick={start}
             >
-              {t('DashboardSetup.Retry')}
+              {state === 'idle' ? t('Onboarding.Read.Start') : t('DashboardSetup.Retry')}
             </Button>
           ) : null}
         </div>

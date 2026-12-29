@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { agentSources, settingsReply } from './dashboard-shared';
 import {
   checkInApp,
+  closeChat,
   expect,
   offInAgent,
   openApp,
@@ -132,12 +133,11 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
       await expect(page.locator('#onboarding-connect')).toBeVisible();
       await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
       await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
-      // The person has agreed: the first read follows with no button to press.
+      // The person agreed to the collecting. The first read, which a model does, waits for a press.
       await expect(page.locator('#onboarding-read')).toBeVisible();
-      await expect(page.locator('#onboarding-to-read')).toHaveCount(0);
-      await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
-      await expect(page.locator('#onboarding-read-card')).toBeVisible();
-      expect(agent.starts).toHaveLength(1);
+      await expect(page.locator('#onboarding-start-read')).toBeEnabled();
+      await expect(page.locator('#onboarding-read-card')).toHaveCount(0);
+      expect(agent.starts).toHaveLength(0);
       await page.locator('#onboarding-skip-read').click();
       await expect(memory(page)).toBeVisible();
       expect(agent.sets.at(-1)).toMatchObject({
@@ -252,6 +252,16 @@ test('before the answer Settings shows every source off, and its switch asks the
     const master = page.getByRole('switch', { name: 'Collect from my coding tools' });
     await expect(master).not.toBeChecked();
     await expect(page.locator('#collection-unanswered')).toBeVisible();
+    const looks = (selector: string): Promise<string[]> =>
+      page.locator(selector).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [style.fontSize, style.lineHeight, style.fontWeight, style.color];
+      });
+    expect(await looks('#collection-unanswered')).toEqual(await looks('#collection-enabled-hint'));
+    await page
+      .locator('#collection-unanswered')
+      .evaluate((line) => line.scrollIntoView({ block: 'center' }));
+    await screenshotBothThemes(page, 'collection-unanswered');
     for (const name of ['Claude Code', 'Codex', 'ChatGPT']) {
       await expect(page.getByRole('switch', { name })).not.toBeChecked();
     }
@@ -313,9 +323,32 @@ interface StandIn {
   readonly starts: string[];
   /** The status of the setup run after a start, beside the counts. */
   run: Readonly<Record<string, unknown>>;
+  /** What it answers when it is asked what a setup takes. */
+  estimate: Readonly<Record<string, unknown>>;
   /** The `connectors` of its status, when it tells them. */
   connectors: Readonly<Record<string, unknown>> | undefined;
+  /** The `facts` of its status, when it tells them. */
+  readonly facts: Readonly<Record<string, unknown>> | undefined;
+  /** The settings it holds once a change was saved; before that it was not answered. */
+  settings: string | undefined;
+  /** The model its status names, when it is not the usual one. */
+  model: string | undefined;
+  /** How many times the window asked for its status. */
+  looks: number;
 }
+
+/** The estimate of a setup of 59 sessions on a Claude Team plan. */
+const estimated = {
+  state: 'ready',
+  sessions: 59,
+  text_bytes: 6_000_000,
+  calls: 120,
+  minutes: { low: 22, high: 55 },
+  tokens: { low: 2_766_666, high: 10_200_000 },
+  usd: { low: 25, high: 74 },
+  pays: 'plan',
+  plan: 'Team',
+};
 
 function standIn(overrides: Partial<StandIn> = {}): StandIn {
   return {
@@ -328,7 +361,12 @@ function standIn(overrides: Partial<StandIn> = {}): StandIn {
     sets: [],
     starts: [],
     run: { state: 'reading_and_building' },
+    estimate: estimated,
     connectors: undefined,
+    facts: undefined,
+    settings: undefined,
+    model: undefined,
+    looks: 0,
     ...overrides,
   };
 }
@@ -344,6 +382,9 @@ function standInReply(agent: StandIn, line: string): string {
     delete old.sources;
     return JSON.stringify(old);
   }
+  if (line === 'settings-get' && agent.settings !== undefined) {
+    return agent.settings;
+  }
   if (line === 'settings-get') {
     return settingsReply(agent.switchOn, { supported: true, on: false }, false, {
       answered: false,
@@ -352,20 +393,31 @@ function standInReply(agent: StandIn, line: string): string {
   }
   if (line.startsWith('settings-set ')) {
     agent.sets.push(JSON.parse(line.slice('settings-set '.length)) as Record<string, unknown>);
-    return agent.refuse
-      ? JSON.stringify({ error: 'the settings file cannot be written' })
-      : settingsReply(true, { supported: true, on: true });
+    if (agent.refuse) {
+      return JSON.stringify({ error: 'the settings file cannot be written' });
+    }
+    const change = agent.sets.at(-1)?.collection as { enabled?: boolean } | undefined;
+    agent.settings = settingsReply(change?.enabled !== false, { supported: true, on: true });
+    return agent.settings;
   }
   if (line.startsWith('dashboard-setup-start')) {
     agent.starts.push(line);
     return JSON.stringify({ sessions: 0, text_bytes: 0, sent: 0, received: 0, ...agent.run });
   }
+  if (line === 'dashboard-setup-estimate {"days":30}') {
+    return JSON.stringify(agent.estimate);
+  }
   if (line === 'dashboard-setup-status') {
     const run = agent.starts.length === 0 ? { state: 'idle' } : agent.run;
     return JSON.stringify({ sessions: 0, text_bytes: 0, sent: 0, received: 0, ...run });
   }
+  if (line === 'status') {
+    agent.looks += 1;
+  }
   return runningReply({
     pid: agent.pid,
+    ...(agent.facts === undefined ? {} : { facts: agent.facts }),
+    ...(agent.model === undefined ? {} : { model: agent.model }),
     ...(agent.host === undefined ? {} : { construct: { state: agent.host } }),
     ...(agent.connectors === undefined ? {} : { connectors: agent.connectors }),
     screen: {
@@ -398,18 +450,100 @@ async function withQuestion(
   );
 }
 
-test('while the sessions load the first read says so, and goes on when they are loaded', async ({
+/** Starts the first read, once the window has said what it takes. */
+async function startRead(page: Page): Promise<void> {
+  await page.locator('#onboarding-start-read').click();
+}
+
+const estimate = (page: Page) => page.locator('#onboarding-estimate');
+
+test('the first read says how long it takes and who pays, and starts only when Start is pressed', async ({
+  session,
+}) => {
+  const used = { calls: 40, in: 1_000_000, out: 80_000, usd: 16.2, pays: 'plan', plan: 'Team' };
+  const agent = standIn({
+    run: {
+      state: 'reading_and_building',
+      sessions: 59,
+      progress: { read: 20, total: 59 },
+      used: { ...used, seconds: 725 },
+    },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText(
+      'I will read 59 sessions from the last 30 days. This takes about 20 to 55 minutes.',
+    );
+    await expect(estimate(page)).toContainText('It uses the limits of your Claude Team plan');
+    await expect(page.locator('#onboarding-read')).not.toContainText('a few minutes');
+    await expect(page.locator('#onboarding-skip-read')).toBeVisible();
+    await screenshotBothThemes(page, 'onboarding-estimate');
+    // It waits for the person, however long they look at it.
+    const before = agent.looks;
+    await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 1);
+    expect(agent.starts).toHaveLength(0);
+
+    await startRead(page);
+    const now = page.locator('#onboarding-used');
+    await expect(now).toHaveText(
+      'So far: 12 minutes and 1.1M tokens from the limits of your Claude Team plan.',
+    );
+    expect(agent.starts).toHaveLength(1);
+    await expect(estimate(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
+    await screenshotBothThemes(page, 'onboarding-used-so-far');
+
+    agent.run = {
+      state: 'done',
+      sessions: 59,
+      used: { ...used, calls: 118, in: 3_000_000, out: 120_000, seconds: 2460 },
+    };
+    await expect(now).toHaveText(
+      'Used: 41 minutes and 3.1M tokens from the limits of your Claude Team plan.',
+      { timeout: waitMs },
+    );
+    await screenshotBothThemes(page, 'onboarding-used-in-all');
+  });
+});
+
+test('with an API key the first read says the dollars before it starts', async ({ session }) => {
+  const agent = standIn({ estimate: { ...estimated, pays: 'key', plan: undefined } });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText('This is real money: about $25 to $74');
+    await expect(estimate(page)).not.toContainText('limits');
+    await screenshotBothThemes(page, 'onboarding-estimate-key');
+  });
+});
+
+test('a read that cannot be estimated says so and can be started', async ({ session }) => {
+  // As an agent of before the estimate answers.
+  const agent = standIn({ estimate: { error: 'unknown command' } });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await expect(estimate(page)).toContainText('I could not work out how long this takes.');
+    await startRead(page);
+    await expect(page.locator('#onboarding-read-card')).toBeVisible();
+    expect(agent.starts).toHaveLength(1);
+  });
+});
+
+test('while the sessions load the first read says so, and can be started when they are loaded', async ({
   session,
 }) => {
   const agent = standIn({
-    run: { state: 'writing_files', loading: true },
+    estimate: { state: 'loading' },
     connectors: { 'claude-code': { turns: 0, skipped: 0, scanning: true } },
   });
   await withQuestion(session, agent, async (page) => {
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
     const running = page.locator('#onboarding-read-running');
-    await expect(running).toHaveText('Loading your sessions…');
+    await expect(estimate(page)).toContainText('Loading your sessions');
+    await expect(page.locator('#onboarding-start-read')).toBeDisabled();
     const tool = page.locator('#onboarding-tool-claude-code');
     await expect(tool).toContainText('Loading sessions…');
     await expect(tool).not.toContainText('Connected');
@@ -417,10 +551,227 @@ test('while the sessions load the first read says so, and goes on when they are 
     await screenshotBothThemes(page, 'onboarding-loading-sessions');
 
     agent.connectors = { 'claude-code': { turns: 40, skipped: 0, scanning: false } };
-    agent.run = { state: 'reading_and_building', sessions: 40 };
+    agent.estimate = { state: 'counting' };
+    await expect(estimate(page)).toContainText('Working out how long', { timeout: waitMs });
+    await expect(page.locator('#onboarding-start-read')).toBeDisabled();
+    agent.estimate = estimated;
+    await expect(estimate(page)).toContainText('59 sessions', { timeout: waitMs });
+    await startRead(page);
     await expect(running).toHaveText('Reading and building your projects…', { timeout: waitMs });
     await expect(tool).toContainText('Connected', { timeout: waitMs });
     expect(agent.starts).toHaveLength(1);
+  });
+});
+
+test('a tool that was just chosen is connecting until the agent has looked, and Off only once it is switched off', async ({
+  session,
+}) => {
+  // The agent tells how a tool stood at its last look, which was before the answer.
+  const off = { 'claude-code': { turns: 0, skipped: 0, scanning: false, off: true } };
+  const agent = standIn({
+    run: { state: 'writing_files', loading: true },
+    connectors: off,
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    // Every word the badge shows from the answer on, so that one shown for a moment is seen too.
+    await page.evaluate(() => {
+      const words: string[] = [];
+      Object.assign(window, { badgeWords: words });
+      new MutationObserver(() => {
+        const row = document.querySelector('#onboarding-tool-claude-code')?.textContent ?? '';
+        const word = /Connecting…|Loading sessions…|Connected|Off/.exec(row)?.[0];
+        if (word !== undefined && words.at(-1) !== word) words.push(word);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    const words = () =>
+      page.evaluate(() => (window as unknown as { badgeWords: string[] }).badgeWords);
+    await page.locator('#consent-allow').click();
+    const tool = page.locator('#onboarding-tool-claude-code');
+    await expect(tool).toContainText('Connecting…');
+    const before = agent.looks;
+    await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 1);
+    await expect(tool).toContainText('Connecting…');
+
+    agent.connectors = { 'claude-code': { turns: 40, skipped: 0, scanning: false } };
+    await expect(tool).toContainText('Connected', { timeout: waitMs });
+    expect(await words()).toEqual(['Connecting…', 'Connected']);
+
+    await openSettings(page, 'Connection');
+    await page.getByRole('switch', { name: 'Collect from my coding tools' }).click();
+    agent.connectors = off;
+    await expect.poll(words, { timeout: waitMs }).toEqual(['Connecting…', 'Connected', 'Off']);
+  });
+});
+
+test('the first read says nothing of what another read would cost', async ({ session }) => {
+  const agent = standIn({
+    run: { state: 'writing_files', loading: true },
+    facts: {
+      backfill: {
+        state: 'idle',
+        left: 0,
+        used: { calls: 0, in: 0, out: 0, usd: 0, unpriced_calls: 0 },
+      },
+    },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await startRead(page);
+    await expect(page.locator('#onboarding-read-card')).toBeVisible();
+    const before = agent.looks;
+    await expect.poll(() => agent.looks, { timeout: waitMs }).toBeGreaterThan(before + 2);
+    await expect(page.locator('#onboarding-read')).not.toContainText(/costs nothing|Estimate/);
+  });
+});
+
+/**
+ * Answers the questions with no model set, and chooses the model in Settings, which puts the chat
+ * beside the page: the thread is then narrow and low while the first read starts and goes on.
+ */
+async function readInSideChat(
+  session: Session,
+  agent: StandIn,
+  check: (page: Page) => Promise<void>,
+): Promise<void> {
+  agent.model = 'not set';
+  await withStandIn(
+    session,
+    (line) => standInReply(agent, line),
+    async (page, app) => {
+      await expect(start(page)).toBeVisible({ timeout: waitMs });
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(1000, 560);
+      });
+      await page.waitForFunction(() => window.innerHeight <= 560);
+      await sayYes(page);
+      await tick(page, 'claude_code');
+      await tick(page, 'codex');
+      await page.locator('#consent-allow').click();
+      await expect(page.locator('#onboarding-model')).toBeVisible();
+      await openSettings(page, 'Model');
+      await check(page);
+    },
+  );
+}
+
+/** How far the thread is scrolled, and how much of it is below what is shown. */
+const scrolled = (page: Page) =>
+  page.locator('#chat-thread').evaluate((element) => ({
+    top: element.scrollTop,
+    below: element.scrollHeight - element.scrollTop - element.clientHeight,
+  }));
+
+test('a question that does not fit in the window is shown from its start', async ({ session }) => {
+  const agent = standIn();
+  await withStandIn(
+    session,
+    (line) => standInReply(agent, line),
+    async (page, app) => {
+      await expect(start(page)).toBeVisible({ timeout: waitMs });
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(1000, 560);
+      });
+      await page.waitForFunction(() => window.innerHeight <= 560);
+      await sayYes(page);
+      const title = page.getByText('What should I read?');
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('#onboarding-answer-start')).not.toBeInViewport();
+      await screenshotBothThemes(page, 'onboarding-question-low-window');
+    },
+  );
+});
+
+test('beside a page the chat shows what each step of the first read adds', async ({ session }) => {
+  const agent = standIn({ run: { state: 'writing_files', loading: true } });
+  await readInSideChat(session, agent, async (page) => {
+    await expect(page.locator('#onboarding-model')).toBeInViewport({ ratio: 1 });
+
+    agent.model = 'example-model';
+    // What it takes and the button that starts it are both in view, with nothing to scroll to.
+    await expect(estimate(page)).toBeInViewport({ ratio: 1, timeout: waitMs });
+    await expect(page.locator('#onboarding-start-read')).toBeInViewport({ ratio: 1 });
+    await screenshotBothThemes(page, 'onboarding-side-chat-estimate');
+    await startRead(page);
+    const card = page.locator('#onboarding-read-card');
+    await expect(card).toBeInViewport({ ratio: 1, timeout: waitMs });
+    await expect(page.locator('#onboarding-skip-read')).toBeInViewport({ ratio: 1 });
+    await screenshotBothThemes(page, 'onboarding-side-chat-loading');
+
+    agent.run = { state: 'failed', error: 'the model refused to read the sessions' };
+    const failed = page.locator('#onboarding-read-failed');
+    await expect(failed).toBeInViewport({ ratio: 1, timeout: waitMs });
+    // What is left to read is told before it is started again.
+    await expect(estimate(page)).toContainText('This takes about');
+    await screenshotBothThemes(page, 'onboarding-side-chat-failed');
+
+    agent.run = { state: 'done', sessions: 40 };
+    await page.locator('#onboarding-start-read').click();
+    await expect(page.locator('#onboarding-ready')).toBeInViewport({ ratio: 1, timeout: waitMs });
+    await screenshotBothThemes(page, 'onboarding-side-chat-ready');
+  });
+});
+
+test('a person who scrolled up in the onboarding is left there when it goes on', async ({
+  session,
+}) => {
+  const agent = standIn({ run: { state: 'writing_files', loading: true } });
+  await readInSideChat(session, agent, async (page) => {
+    agent.model = 'example-model';
+    await startRead(page);
+    await expect(page.locator('#onboarding-read-card')).toBeVisible({ timeout: waitMs });
+    await page.locator('#chat-thread').hover();
+    await page.mouse.wheel(0, -5000);
+    await expect.poll(async () => (await scrolled(page)).top).toBe(0);
+
+    agent.run = { state: 'done', sessions: 40 };
+    await expect(page.locator('#onboarding-ready')).toBeVisible({ timeout: waitMs });
+    // Two frames: a scroll to the end would have come by then.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    const { top, below } = await scrolled(page);
+    expect(top).toBe(0);
+    expect(below).toBeGreaterThan(100);
+
+    // A closed chat has no size, which is no sign that the person is at its end.
+    await page.mouse.wheel(0, 120);
+    await expect.poll(async () => (await scrolled(page)).top).toBe(120);
+    await closeChat(page);
+    await page.locator('#ask-bar textarea').click();
+    await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'side');
+    await expect.poll(async () => (await scrolled(page)).top).toBe(120);
+  });
+});
+
+test('a chosen tool that is not installed says so at once', async ({ session }) => {
+  const agent = standIn({
+    connectors: {
+      codex: { turns: 0, skipped: 0, scanning: false, off: true, not_installed: true },
+    },
+  });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'codex');
+    await page.locator('#consent-allow').click();
+    await expect(page.locator('#onboarding-tool-codex')).toContainText('Not installed');
+  });
+});
+
+test('the icons of the pages the first read filled are as large as the ones of other buttons', async ({
+  session,
+}) => {
+  const agent = standIn({ run: { state: 'done', sessions: 40 } });
+  await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
+    await page.locator('#consent-allow').click();
+    await startRead(page);
+    await expect(page.locator('#onboarding-ready')).toBeVisible();
+    for (const id of ['onboarding-open-tracker', 'onboarding-open-memory']) {
+      const icon = await page.locator(`#${id} svg`).boundingBox();
+      expect([icon?.width, icon?.height]).toEqual([16, 16]);
+    }
+    await screenshotBothThemes(page, 'onboarding-ready');
   });
 });
 
@@ -450,8 +801,9 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
 
     await page.locator('#consent-allow').click();
     await expect(pick(page)).toBeHidden();
-    // Apps and websites is no connector: the connect step shows the state of the agent's screen row.
-    await expect(page.locator('#onboarding-tool-screen')).toContainText('Off');
+    // Apps and websites is no connector: the connect step shows the state of the agent's screen row,
+    // which was off when the agent last looked, before the answer switched it on.
+    await expect(page.locator('#onboarding-tool-screen')).toContainText('Connecting…');
   });
   expect(agent.sets).toEqual([
     {

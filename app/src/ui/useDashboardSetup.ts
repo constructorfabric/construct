@@ -38,6 +38,19 @@ export interface DashboardSetup {
   readonly cancel: () => void;
 }
 
+/** Whether two reads of the status hold the same run outcome: the status has no run id of its own. */
+function sameOutcome(a: SetupStatus, b: SetupStatus): boolean {
+  return (
+    a.state === b.state &&
+    a.sessions === b.sessions &&
+    a.textBytes === b.textBytes &&
+    a.sent === b.sent &&
+    a.received === b.received &&
+    a.error === b.error &&
+    a.report === b.report
+  );
+}
+
 /** The days of the period the setup reads, ending today. */
 function periodDays(today: Date): ReturnType<typeof dayBounds>[] {
   return Array.from({ length: setupDays }, (_, index) =>
@@ -55,7 +68,8 @@ export function useDashboardSetup(): DashboardSetup {
   const client = useQueryClient();
   const [pending, setPending] = useState<'start' | 'cancel' | null>(null);
   const busy = useRef(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  /** The refusal, with the status the page had when it was refused. */
+  const [refusal, setRefusal] = useState<{ reason: string; seen?: SetupStatus } | null>(null);
 
   type SetupSnapshot = { status: SetupStatus; unreachable: string | null };
   const { data, error } = useQuery<SetupSnapshot>({
@@ -74,8 +88,14 @@ export function useDashboardSetup(): DashboardSetup {
   });
   const status = data?.status;
   const running = !!status && isRunning(status.state);
-  // A run that started, here or in the chat, answers the refusal before it.
-  if (refused !== null && running) setRefused(null);
+  // A run that started, here or in the chat, answers the refusal before it, and so does one that ended
+  // between two reads.
+  if (
+    refusal !== null &&
+    status &&
+    (running || (refusal.seen !== undefined && !sameOutcome(refusal.seen, status)))
+  )
+    setRefusal(null);
   const { data: sessionCount } = useQuery({
     queryKey: ['dashboard', 'setup-count'],
     gcTime: 0,
@@ -100,7 +120,7 @@ export function useDashboardSetup(): DashboardSetup {
       if (busy.current) return;
       busy.current = true;
       setPending(kind);
-      setRefused(null);
+      setRefusal(null);
       const result = await (kind === 'start'
         ? commands.startDashboardSetup()
         : commands.cancelDashboardSetup());
@@ -110,7 +130,11 @@ export function useDashboardSetup(): DashboardSetup {
         void client.cancelQueries({ queryKey: setupKey });
         client.setQueryData<SetupSnapshot>(setupKey, { status: result.status, unreachable: null });
         if (kind === 'cancel' && isRunning(result.status.state)) return;
-      } else if (kind === 'start') setRefused(result.error);
+      } else if (kind === 'start')
+        setRefusal({
+          reason: result.error,
+          seen: client.getQueryData<SetupSnapshot>(setupKey)?.status,
+        });
       else
         client.setQueryData<SetupSnapshot>(setupKey, (current) =>
           current ? { ...current, unreachable: result.error } : current,
@@ -126,7 +150,7 @@ export function useDashboardSetup(): DashboardSetup {
         kind: 'ready',
         status,
         sessionsInPeriod: sessionCount ?? null,
-        refused,
+        refused: refusal?.reason ?? null,
         // Only a run that goes says it cannot be asked: between runs a missed poll is silent.
         unreachable: (running ? error?.message : undefined) ?? data?.unreachable ?? null,
         pending,

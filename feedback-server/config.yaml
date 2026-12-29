@@ -49,3 +49,11 @@ gears:
   feedback:
     database:
       server: pg
+    config:
+      # How long the feedback is kept, in days; 0 is no limit. A cleanup removes the screenshots and
+      # the names and emails once they are older; feedback_days deletes the whole feedback.
+      screenshot_days: 90
+      contact_days: 365
+      feedback_days: 0
+      # The first cleanup runs when the service starts, the next ones at this interval.
+      cleanup_interval_secs: 3600

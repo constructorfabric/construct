@@ -1,17 +1,20 @@
-import { callAgent, failureText, setupLimits } from './agent-socket';
+import { callAgent, failureText, setupEstimateLimits, setupLimits } from './agent-socket';
 import type { Where } from './agent-socket';
 import {
+  parseEstimateReply,
   parseSetupReply,
   setupCancelLine,
+  setupEstimateLine,
   setupStartLine,
   setupStatusLine,
 } from './dashboard-setup-protocol';
-import type { SetupResult } from './dashboard-setup-protocol';
+import type { SetupEstimate, SetupResult } from './dashboard-setup-protocol';
 
 export interface DashboardSetupHandlers {
   readonly start: () => Promise<SetupResult>;
   readonly status: () => Promise<SetupResult>;
   readonly cancel: () => Promise<SetupResult>;
+  readonly estimate: () => Promise<SetupEstimate>;
 }
 
 /** What the setup channels do: each sends one fixed command, so the window sends no argument. */
@@ -27,5 +30,14 @@ export function createDashboardSetupHandlers(where: Where): DashboardSetupHandle
     start: () => call(setupStartLine),
     status: () => call(setupStatusLine),
     cancel: () => call(setupCancelLine),
+    estimate: async () => {
+      try {
+        return parseEstimateReply(
+          await callAgent(where.env, where.platform, setupEstimateLine, setupEstimateLimits),
+        );
+      } catch {
+        return { state: 'failed' };
+      }
+    },
   };
 }

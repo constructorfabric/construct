@@ -18,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::chat::setup::{Outcome as SetupOutcome, SetupFiles};
 use crate::claude_chat::{Attempt, ClaudeSession, Rules, SessionTurn};
 use crate::claude_code::Search;
+use crate::diagnostics::Event;
+use crate::model::ClaudeModelName;
 
 /// What the setup's Claude Code may do in the workspace folder.
 const SETUP_RULES: Rules = Rules {
@@ -36,6 +38,11 @@ const SETUP_RULES: Rules = Rules {
     keeps_the_persons_setup: false,
     browser: false,
 };
+
+/// The model that builds the dashboard. It is named so that what a setup makes, takes and costs does
+/// not change with the default of the person's account; an account that cannot use it builds on
+/// its default.
+const MODEL: ClaudeModelName = ClaudeModelName::Opus;
 
 /// How many times what the check finds is told to the session.
 pub const FIXES: usize = 2;
@@ -91,15 +98,20 @@ impl ClaudeSetup {
         meter: &Counter,
     ) -> Result<SetupOutcome, String> {
         let ready = self.session.ready()?;
-        let id = uuid::Uuid::new_v4().to_string();
+        let mut id = uuid::Uuid::new_v4().to_string();
+        let mut model = Some(MODEL);
         let mut content = vec![text(instruction), text(start)];
         let mut resume = false;
-        for fix in 0..=FIXES {
+        // What the session has cost so far, in dollars.
+        let mut cost = 0.0;
+        let mut fix = 0;
+        while fix <= FIXES {
             meter.sent(content.iter().map(text_len).sum());
             let turn = SessionTurn {
                 resume,
                 id: &id,
-                content,
+                model,
+                content: content.clone(),
                 browser: None,
                 cancel,
             };
@@ -128,7 +140,31 @@ impl ClaudeSetup {
                 }
                 true
             };
-            let attempt = self.session.attempt(&ready, &turn, &mut count).await;
+            let (attempt, used) = self
+                .session
+                .attempt_counted(&ready, &turn, &mut count)
+                .await;
+            if matches!(attempt, Attempt::ModelUnavailable) && !cancel.is_cancelled() {
+                Event::Setup(
+                    "Claude Code cannot use the model of the dashboard on this account; its default model builds it",
+                )
+                .emit();
+                model = None;
+                if !resume {
+                    // The first id may be held by the session that was refused.
+                    id = uuid::Uuid::new_v4().to_string();
+                }
+                continue;
+            }
+            if let Some(mut used) = used {
+                // The result of a resumed session holds the cost of the turns before it, unless
+                // this Claude Code is an older one.
+                if resume && used.usd >= cost {
+                    used.usd -= cost;
+                }
+                cost += used.usd;
+                files.used(used);
+            }
             // The process of the turn is gone: the files are as it left them.
             for path in &written {
                 if let Some(inside) = ready.inside(path) {
@@ -137,7 +173,10 @@ impl ClaudeSetup {
             }
             match attempt {
                 Attempt::Ended(Outcome::Done) => {}
-                Attempt::Ended(Outcome::Stopped) => return Ok(SetupOutcome::Stopped),
+                // The model is not to be had only when the run was stopped meanwhile (see above).
+                Attempt::Ended(Outcome::Stopped) | Attempt::ModelUnavailable => {
+                    return Ok(SetupOutcome::Stopped);
+                }
                 Attempt::Ended(Outcome::Failed(reason)) => return Err(reason),
                 Attempt::WrongSession => {
                     return Err("Claude Code could not open the session".into());
@@ -160,6 +199,7 @@ impl ClaudeSetup {
             } else {
                 resume = true;
             }
+            fix += 1;
         }
         Ok(SetupOutcome::Done)
     }

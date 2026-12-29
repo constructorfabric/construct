@@ -1,5 +1,7 @@
 package cf.construct.mobile.feature.memory
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,13 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.ButtonTone
-import cf.construct.mobile.core.designsystem.ChipRow
 import cf.construct.mobile.core.designsystem.DesignButton
 import cf.construct.mobile.core.designsystem.DesignChip
-import cf.construct.mobile.core.designsystem.DesignIcons
 import cf.construct.mobile.core.designsystem.DesignSearch
 import cf.construct.mobile.core.designsystem.EmptyState
-import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
@@ -50,7 +50,7 @@ fun MemoryScreen(
         if (page == null) {
             MemoryList(state, onRefresh, onKind, onSearch, onOpen, onOpenSettings)
         } else {
-            ThingPageScreen(page, onOpen, onBack, onAsk = onAsk)
+            ThingPageScreen(page, onOpen, onBack, onAsk = onAsk, onOpenSettings = onOpenSettings)
         }
     }
 }
@@ -107,39 +107,43 @@ private fun Content(
     onOpen: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val side = Modifier.padding(horizontal = Spacing.L.dp)
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(Spacing.L.dp),
+        contentPadding = PaddingValues(top = Spacing.M.dp, bottom = Spacing.XL.dp),
     ) {
-        item { DesignSearch(state.search, onSearch, searchHint(state.total)) }
-        item { Kinds(state, onKind, Modifier.padding(top = Spacing.L.dp)) }
+        item { DesignSearch(state.search, onSearch, searchHint(state.total), side, ThingIcons.search) }
+        item { Kinds(state, onKind, Modifier.padding(top = CHIPS_ABOVE.dp)) }
         if (state.sections.isEmpty()) {
             item {
                 EmptyState(
                     "Nothing found",
                     nothingFoundText(state.search),
                     Modifier.padding(top = Spacing.L.dp),
-                    icon = DesignIcons.search,
+                    icon = ThingIcons.search,
                 )
             }
         }
-        state.sections.forEach { section ->
+        state.sections.forEachIndexed { number, section ->
             item(key = "section-${section.kind}") {
-                SectionLabel(
+                // The first label is a little lower: the row of chips has a small space of its own under it.
+                GroupLabel(
                     sectionLabel(section.kind, section.rows.size),
-                    Modifier.padding(top = Spacing.L.dp),
+                    side.padding(top = if (number == 0) FIRST_LABEL_ABOVE.dp else LABEL_ABOVE.dp),
                 )
             }
             itemsIndexed(section.rows, key = { _, row -> row.id }) { index, row ->
-                ThingCard(row, onOpen, Modifier.padding(top = if (index == 0) Spacing.S.dp else CARD_GAP.dp))
+                ThingCard(row, onOpen, side.padding(top = if (index == 0) Spacing.S.dp else MemoryGaps.cards))
             }
         }
-        item { LearnsFromNote(onOpenSettings, Modifier.padding(top = Spacing.L.dp)) }
+        item { LearnsFromNote(onOpenSettings, side.padding(top = Spacing.L.dp)) }
     }
 }
 
-/** The space between two cards of a section. */
-private const val CARD_GAP = 10
+/** The space above the chips, above the first label under them and above every other label. */
+private const val CHIPS_ABOVE = 18
+private const val FIRST_LABEL_ABOVE = 22
+private const val LABEL_ABOVE = 20
 
 /** The chips: All, then one for each kind with how many things it has. The chip of the kind shown alone gives All. */
 @Composable
@@ -148,7 +152,11 @@ private fun Kinds(
     onKind: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ChipRow(modifier) {
+    // The row scrolls to the edges of the screen, past the sides of the page.
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.L.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
+    ) {
         DesignChip(label = "All", selected = state.kind == null, onClick = { onKind(null) })
         state.tabs.forEach { tab ->
             DesignChip(

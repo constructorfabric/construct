@@ -10,25 +10,18 @@ struct MemoryCard: View {
 
     private var abandoned: Bool { row.status == MemoryCardText.abandoned }
 
-    /// The tone of a status badge: running things green, new ones blue, the rest, abandoned ones too, grey.
-    static func tone(_ status: String) -> DesignTone {
-        switch status {
-        case "Active", "Live", "Beta": .success
-        case "In development", "Pilot": .info
-        default: .neutral
-        }
-    }
-
     var body: some View {
         Button { open(row.id) } label: { card.contentShape(Rectangle()) }
             .buttonStyle(.plain)
+            // Faded as one picture, so that the shadow does not show through the card.
+            .compositingGroup()
             .opacity(abandoned ? MemoryCardText.abandonedOpacity : 1)
             .accessibilityIdentifier("memory-card")
     }
 
     private var card: some View {
-        DesignCard {
-            VStack(alignment: .leading, spacing: ConstructTheme.Card.gap) {
+        MemorySurface {
+            VStack(alignment: .leading, spacing: MemorySize.parts) {
                 header
                 badges
                 if let lastWorked = row.lastWorked { LastWorkedBox(text: lastWorked) }
@@ -37,36 +30,28 @@ struct MemoryCard: View {
                 foot
             }
             .padding(.horizontal, ConstructTheme.Space.large)
-            .padding(.vertical, ConstructTheme.Card.padding)
+            .padding(.vertical, MemorySize.card)
         }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.small) {
             Text(row.name)
-                .font(.system(size: ConstructTheme.TextSize.body, weight: .medium))
-                .foregroundColor(ConstructTheme.color(abandoned ? .mutedForeground : .foreground))
+                .memoryText(.name, abandoned ? .quiet : .ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let changed = row.changed {
-                Text(MemoryText.ago(changed))
-                    .font(.system(size: ConstructTheme.TextSize.age))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                Text(MemoryText.ago(changed)).memoryText(.age, .quiet).fixedSize()
             }
         }
     }
 
     @ViewBuilder private var badges: some View {
         if !row.status.isEmpty || row.trackerOnly {
-            HStack(spacing: ConstructTheme.Space.small) {
-                if !row.status.isEmpty {
-                    let tone = Self.tone(row.status)
-                    DesignBadge(text: row.status, tone: tone, dot: tone != .neutral, compact: true)
-                }
-                if row.trackerOnly {
-                    DesignBadge(text: TrackedText.badge, tone: .outline, compact: true)
-                }
+            FlowLayout {
+                if !row.status.isEmpty { StatusBadge(status: row.status) }
+                if row.trackerOnly { MemoryBadge(text: TrackedText.badge, tone: .outline) }
             }
         }
     }
@@ -83,21 +68,16 @@ struct MemoryCard: View {
     }
 
     /// Up to two lines of a thing's profile: the name of each on the left, its text on the right.
-    private var keyFacts: some View {
-        ForEach(Array(row.keyFacts.enumerated()), id: \.offset) { index, fact in
-            if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
-            HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.large) {
-                Text(fact.label)
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-                Text(fact.value)
-                    .fontWeight(.medium)
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+    @ViewBuilder private var keyFacts: some View {
+        if !row.keyFacts.isEmpty {
+            VStack(spacing: ConstructTheme.Space.none) {
+                ForEach(Array(row.keyFacts.enumerated()), id: \.offset) { index, fact in
+                    if index > 0 { Hairline(inset: ConstructTheme.Space.none) }
+                    DetailLine(row: fact, name: .meta, value: .fact, lines: 2)
+                        .padding(.vertical, ConstructTheme.Space.extraSmall)
+                }
             }
-            .font(.system(size: ConstructTheme.TextSize.secondary))
-            .padding(.vertical, ConstructTheme.Space.extraSmall)
+            .padding(.vertical, MemorySize.details)
         }
     }
 
@@ -132,25 +112,17 @@ private struct LastWorkedBox: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap / 2) {
-            Text(MemoryCardText.lastWorkedOn)
-                .font(.system(size: ConstructTheme.TextSize.micro, weight: .medium))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-            Text(text)
-                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                .multilineTextAlignment(.leading)
+        let shape = RoundedRectangle(cornerRadius: MemorySize.boxRadius)
+        VStack(alignment: .leading, spacing: MemorySize.boxGap) {
+            Text(MemoryCardText.lastWorkedOn).memoryText(.micro, .quiet)
+            Text(text).memoryText(.step).multilineTextAlignment(.leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, ConstructTheme.Space.medium)
-        .padding(.vertical, ConstructTheme.Space.small - ConstructTheme.ControlSize.rowGap / 2)
-        .background(
-            scheme == .dark ? ConstructTheme.design(.surface2) : ConstructTheme.color(.background),
-            in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.small)
-        )
+        .padding(.horizontal, MemorySize.boxSide)
+        .padding(.vertical, MemorySize.boxTop)
+        .background(scheme == .dark ? ConstructTheme.design(.surface2) : ConstructTheme.color(.background), in: shape)
         .overlay(
-            RoundedRectangle(cornerRadius: ConstructTheme.Radius.small)
-                .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
+            shape.strokeBorder(ConstructTheme.design(.line), lineWidth: ConstructTheme.ControlSize.stroke)
         )
     }
 }
@@ -167,16 +139,14 @@ private struct MemoryPeopleRow: View {
 
     var body: some View {
         if !people.isEmpty {
-            HStack(spacing: ConstructTheme.Space.small) {
+            HStack(spacing: MemorySize.parts - ConstructTheme.ControlSize.personRing) {
                 HStack(spacing: step) {
                     ForEach(Array(people.enumerated()), id: \.offset) { _, person in
                         PersonMark(person: person)
                     }
                 }
                 if more > 0 {
-                    Text("+\(more)")
-                        .font(.system(size: ConstructTheme.TextSize.caption))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    Text("+\(more)").memoryText(.more, .quiet)
                 }
             }
             // The ring of the first mark sits outside the edge of the content, as in the design.
@@ -198,7 +168,7 @@ private struct PersonMark: View {
             .frame(width: ConstructTheme.ControlSize.person, height: ConstructTheme.ControlSize.person)
             .background(ConstructTheme.slice(Int(person.shade)), in: Circle())
             .padding(ConstructTheme.ControlSize.personRing)
-            .background(ConstructTheme.color(.card), in: Circle())
+            .background(ConstructTheme.design(.surface), in: Circle())
     }
 }
 
@@ -209,12 +179,9 @@ private struct MemoryLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
-            Text(label)
-                .font(.system(size: ConstructTheme.TextSize.micro))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
+            Text(label).memoryText(.micro, .quiet)
             Text(value)
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .foregroundColor(ConstructTheme.color(.foreground))
+                .memoryText(.meta)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

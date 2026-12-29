@@ -50,6 +50,7 @@ export type TrayAction =
   | 'open'
   | 'open-status'
   | 'open-settings'
+  | 'open-model'
   | 'open-tracker'
   | 'allow-accessibility'
   | 'allow-automation'
@@ -156,7 +157,7 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
     problems.push({
       kind: 'chat',
       text: t('Tray.Problem.Chat'),
-      action: 'open-settings',
+      action: 'open-model',
       actionLabel: t('Tray.Fix.Settings'),
     });
   }
@@ -306,7 +307,11 @@ export function trayView(input: TrayInput): TrayView {
             ),
           ]
         : []),
-      ...(reading && firstReadCost !== null ? [text(firstReadCostText(firstReadCost))] : []),
+      // What it counts before it has used anything is the earlier prompts, which this read does not
+      // send: their estimate, or that there are none, says nothing of what the read will cost.
+      ...(reading && firstReadCost?.kind === 'used'
+        ? [text(firstReadCostText(firstReadCost))]
+        : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]
         : []),

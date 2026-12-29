@@ -78,10 +78,14 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(ThingPageText.learnedCount(3), "3 times")
     }
 
-    func testEachKindHasItsSymbol() {
-        XCTAssertEqual(ThingPageText.kindSymbol("partner"), "person.2")
-        XCTAssertEqual(ThingPageText.kindSymbol("project"), "folder")
-        XCTAssertEqual(ThingPageText.kindSymbol("identity"), "circle.grid.2x2")
+    func testEachKindHasItsIconAndTheAppHoldsIt() {
+        XCTAssertEqual(ThingPageText.kindIcon("partner"), "MemoryHandshake")
+        XCTAssertEqual(ThingPageText.kindIcon("project"), "MemoryFolder")
+        XCTAssertEqual(ThingPageText.kindIcon("identity"), "MemoryLayers")
+        let kinds = ["project", "product", "activity", "team", "competitor", "person", "customer", "partner", "other"]
+        for kind in kinds {
+            XCTAssertNotNil(UIImage(named: ThingPageText.kindIcon(kind)), "no icon for \(kind)")
+        }
     }
 
     func testAToolIsMarkedByItsFirstLetter() {
@@ -92,10 +96,11 @@ final class MemoryTextTests: XCTestCase {
     }
 
     func testAStatusBadgeIsGreenForRunningThingsAndPlainForAbandonedOnes() {
-        XCTAssertEqual(MemoryCard.tone("Active"), .success)
-        XCTAssertEqual(MemoryCard.tone("Beta"), .success)
-        XCTAssertEqual(MemoryCard.tone("Pilot"), .info)
-        XCTAssertEqual(MemoryCard.tone("Abandoned"), .neutral)
-        XCTAssertEqual(MemoryCard.tone("Planning"), .neutral)
+        XCTAssertEqual(StatusBadge.tone("Active"), .success)
+        XCTAssertEqual(StatusBadge.tone("Beta"), .success)
+        XCTAssertEqual(StatusBadge.tone("Pilot"), .info)
+        XCTAssertEqual(StatusBadge.tone("Paused"), .warning)
+        XCTAssertEqual(StatusBadge.tone("Abandoned"), .neutral)
+        XCTAssertEqual(StatusBadge.tone("Planning"), .neutral)
     }
 }

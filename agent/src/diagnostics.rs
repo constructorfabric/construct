@@ -189,8 +189,16 @@ pub(crate) enum Event<'a> {
         failures: u32,
         seconds: u64,
     },
-    /// How a setup run ended, or that it is paused.
+    /// That a setup run is paused.
     Setup(&'static str),
+    /// How a setup run ended, what it read and what that took.
+    SetupEnded {
+        step: &'static str,
+        sessions: u64,
+        text_bytes: u64,
+        seconds: u64,
+        used: crate::spend::Used,
+    },
     /// A panic: where in the source it is, and never what it says, which may quote the person.
     Panicked(&'a str, u32),
     SignedOut,
@@ -279,6 +287,16 @@ impl Event<'_> {
                 "memory match: {reason} from the model ({failures} in a row), asked again in {seconds}s"
             ),
             Self::Setup(step) => format!("setup run: {step}"),
+            Self::SetupEnded {
+                step,
+                sessions,
+                text_bytes,
+                seconds,
+                used,
+            } => format!(
+                "setup run: {step} sessions={sessions} text={text_bytes} seconds={seconds} calls={} in={} out={} cost={:.4} unpriced={}",
+                used.calls, used.prompt, used.answer, used.usd, used.unpriced
+            ),
             Self::Panicked(file, line) => format!("panic at {}:{line}", source_name(file)),
             Self::SignedOut => "model: Claude Code is not signed in".into(),
             Self::NoFolder => {

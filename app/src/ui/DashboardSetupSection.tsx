@@ -9,8 +9,10 @@ import styles from './app.module.css';
 import { ButtonRow } from './components/ButtonRow';
 import { Markdown } from './markdown';
 import { formatSize } from './setup-text';
+import { SetupEstimateText, SetupUsedText } from './SetupCost';
 import { SetupLeft } from './SetupLeft';
 import type { DashboardSetup, SetupView } from './useDashboardSetup';
+import { canStart, useSetupEstimate } from './useSetupEstimate';
 
 type ReadyView = Extract<SetupView, { kind: 'ready' }>;
 
@@ -107,6 +109,7 @@ function Progress({
         })}
       </p>
       <SetupLeft id="setup-left" progress={status.progress} className={styles.setupText} />
+      <SetupUsedText id="setup-used" status={status} />
       <ButtonRow>
         <Button
           id="setup-cancel"
@@ -180,10 +183,13 @@ function Starter({
   modelSet,
   claudeCode,
   collecting,
+  estimated,
   onStart,
 }: {
   readonly view: ReadyView;
   readonly modelSet: boolean;
+  /** The person was told what the run takes, or that it cannot be told. */
+  readonly estimated: boolean;
   /** Claude Code is the chosen answerer: the dashboard is built on it, and no model is needed. */
   readonly claudeCode: boolean;
   readonly collecting: boolean;
@@ -219,13 +225,13 @@ function Starter({
           icon={<ChartColumn />}
           type="button"
           loading={view.pending === 'start'}
-          disabled={stopped !== null || view.pending !== null}
+          disabled={stopped !== null || !estimated || view.pending !== null}
           aria-describedby={
             stopped === 'no-model'
               ? 'setup-no-model'
               : stopped === 'collection-off'
                 ? 'setup-collection-off'
-                : undefined
+                : 'setup-estimate'
           }
           onClick={onStart}
         >
@@ -298,6 +304,7 @@ function ReadyBody({
   readonly onOpenDashboard: () => void;
 }): ReactNode {
   const { status } = view;
+  const estimate = useSetupEstimate(status.state);
   if (isRunning(status.state)) {
     return (
       <Progress
@@ -327,9 +334,15 @@ function ReadyBody({
           {t('DashboardSetup.Cancelled')}
         </Alert>
       )}
-      <Hint view={view} />
+      <SetupUsedText id="setup-used" status={status} />
+      {estimate?.state !== 'ready' && <Hint view={view} />}
+      {/* What stops the run is said by the button; there is nothing to tell the cost of. */}
+      {blocker(modelSet, claudeCode, collecting) === null && (
+        <SetupEstimateText id="setup-estimate" estimate={estimate} />
+      )}
       <Starter
         view={view}
+        estimated={canStart(estimate)}
         modelSet={modelSet}
         claudeCode={claudeCode}
         collecting={collecting}

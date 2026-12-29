@@ -52,8 +52,6 @@ enum ConstructTheme {
         static let caption: CGFloat = 12
         /// The smallest text: the badge on a card and the label of a box in it.
         static let micro: CGFloat = 11
-        /// When a thing of a list last changed.
-        static let age: CGFloat = 12.5
         /// The initials in the round mark of a person.
         static let mark: CGFloat = 10
         /// The title of an empty list.
@@ -115,23 +113,15 @@ enum ConstructTheme {
         static let toolLead: CGFloat = 32
         /// The letter of a tool's mark, as a part of the mark.
         static let toolLetter: CGFloat = 0.56
-        /// The lead of a thing's page, the small one of a row that names a thing, and the icon of a card's head.
+        /// The lead of a thing's page, and the small one of a row that names a thing.
         static let thingLead: CGFloat = 36
         static let thingLeadSmall: CGFloat = 28
-        static let cardIcon: CGFloat = 18
         /// A segment of a segmented control.
         static let segment: CGFloat = 34
         /// The width of the small Day and Week switch beside a period.
         static let spanSwitch: CGFloat = 112
         /// The width of a step arrow beside a period; its height stays a touch target.
         static let step: CGFloat = 32
-    }
-
-    /// The cards of a list: the space inside one, between its parts and between two.
-    enum Card {
-        static let padding: CGFloat = 14
-        static let gap: CGFloat = 6
-        static let stack: CGFloat = 10
     }
 
     /// The bars of the Dashboard page.

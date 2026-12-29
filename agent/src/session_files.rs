@@ -125,51 +125,34 @@ impl<'a> SessionFiles<'a> {
             bytes: 0,
             removed: false,
         };
-        let cutoff = cutoff(now, days.map_or(DEFAULT_DAYS, NonZeroU32::get))?;
-        let mut cleaner = Cleaner::default();
         let mut folders = BTreeSet::new();
-        for source in sources {
-            let listed = sink.list_sessions(source).map_err(Error::from)?;
-            for info in listed.into_iter().rev() {
-                if compare_times(&info.last_time, &cutoff).is_lt() {
-                    continue;
-                }
-                if !go(run.files.len(), run.bytes) {
-                    return Ok(None);
-                }
-                let records = sink
-                    .read_session(source, &info.session)
-                    .map_err(Error::from)?;
-                // What a script ran alone is not the person's history.
-                if nobody_typed(&records) {
-                    continue;
-                }
-                let Some(text) = render(source, &info.session, &records, &mut cleaner) else {
-                    continue;
-                };
+        let whole = each_session(
+            sink,
+            sources,
+            days,
+            now,
+            go,
+            &mut |mut listed, records, text| {
                 folders.extend(
                     records
                         .iter()
                         .filter_map(|r| folder_of(r).map(str::to_owned)),
                 );
-                let name = format!(
+                listed.path = format!(
                     "{DIR}/{:04}-{}-{}.txt",
                     run.files.len() + 1,
-                    plain(source),
-                    plain(&info.session)
+                    plain(&listed.tool),
+                    plain(&listed.session)
                 );
-                workspace.write(&name, &text)?;
-                run.bytes += text.len() as u64;
-                run.listed.push(Listed {
-                    path: name.clone(),
-                    tool: (*source).to_owned(),
-                    session: info.session.clone(),
-                    first: header_value(&text, "first").to_owned(),
-                    last: header_value(&text, "last").to_owned(),
-                    bytes: text.len(),
-                });
-                run.files.push(name);
-            }
+                workspace.write(&listed.path, text)?;
+                run.bytes += listed.bytes as u64;
+                run.files.push(listed.path.clone());
+                run.listed.push(listed);
+                Ok(())
+            },
+        )?;
+        if !whole {
+            return Ok(None);
         }
         run.folders = folders.iter().cloned().collect();
         let list = Folders {
@@ -414,6 +397,84 @@ fn defang(text: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+/// What is done with a session, its records and the text of its file.
+type Take<'a> = &'a mut dyn FnMut(Listed, &[Record], &str) -> Result<(), Error>;
+
+/// Gives `take` each session of `sources` a run reads, oldest first, with its records and the text
+/// of its file; the path of the file is left empty. `go` is asked as [`SessionFiles::write`] says.
+/// Answers `false` when `go` ended it.
+fn each_session(
+    sink: &FileSink,
+    sources: &[&str],
+    days: Option<NonZeroU32>,
+    now: OffsetDateTime,
+    go: &mut dyn FnMut(usize, u64) -> bool,
+    take: Take<'_>,
+) -> Result<bool, Error> {
+    let cutoff = cutoff(now, days.map_or(DEFAULT_DAYS, NonZeroU32::get))?;
+    let mut cleaner = Cleaner::default();
+    let (mut taken, mut bytes) = (0, 0);
+    for source in sources {
+        let sessions = sink.list_sessions(source).map_err(Error::from)?;
+        for info in sessions.into_iter().rev() {
+            if compare_times(&info.last_time, &cutoff).is_lt() {
+                continue;
+            }
+            if !go(taken, bytes) {
+                return Ok(false);
+            }
+            let records = sink
+                .read_session(source, &info.session)
+                .map_err(Error::from)?;
+            // What a script ran alone is not the person's history.
+            if nobody_typed(&records) {
+                continue;
+            }
+            let Some(text) = render(source, &info.session, &records, &mut cleaner) else {
+                continue;
+            };
+            let listed = Listed {
+                path: String::new(),
+                tool: (*source).to_owned(),
+                session: info.session.clone(),
+                first: header_value(&text, "first").to_owned(),
+                last: header_value(&text, "last").to_owned(),
+                bytes: text.len(),
+            };
+            take(listed, &records, &text)?;
+            taken += 1;
+            bytes += text.len() as u64;
+        }
+    }
+    Ok(true)
+}
+
+/// The sessions [`SessionFiles::write`] would write now, with no file written: their paths are
+/// empty.
+///
+/// # Errors
+/// The store cannot be read.
+pub fn measure(
+    sink: &FileSink,
+    sources: &[&str],
+    days: Option<NonZeroU32>,
+    now: OffsetDateTime,
+) -> Result<Vec<Listed>, Error> {
+    let mut found = Vec::new();
+    each_session(
+        sink,
+        sources,
+        days,
+        now,
+        &mut |_, _| true,
+        &mut |listed, _, _| {
+            found.push(listed);
+            Ok(())
+        },
+    )?;
+    Ok(found)
 }
 
 /// The text of one session; `None` when the store has nothing for it.
@@ -2095,6 +2156,36 @@ mod tests {
         let text = stand.read(&run.files()[0]);
 
         assert!(text.contains("payload one") && text.contains("a longer payload two"));
+    }
+
+    #[test]
+    fn measuring_finds_what_a_run_writes_and_writes_nothing() {
+        let mut stand = Stand::new();
+        for (session, time) in [("a", "2026-11-10T09:00:00Z"), ("b", "2026-11-11T09:00:00Z")] {
+            stand.add(&turn(session, time, Role::User, "/gone", "a question"));
+        }
+        // Out of the period.
+        stand.add(&turn(
+            "old",
+            "2026-01-01T09:00:00Z",
+            Role::User,
+            "/gone",
+            "x",
+        ));
+        let measured = measure(&stand.sink, &["claude-code"], None, now()).unwrap();
+        assert!(!stand.data.join("workspace/history").exists());
+
+        let run = stand.run(30);
+        let written: Vec<Listed> = run
+            .listed()
+            .iter()
+            .map(|session| Listed {
+                path: String::new(),
+                ..session.clone()
+            })
+            .collect();
+        assert_eq!(measured.len(), 2);
+        assert_eq!(measured, written);
     }
 
     #[test]

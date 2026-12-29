@@ -23,13 +23,15 @@ use construct_agent::claude_setup::{ClaudeSetup, FIXES};
 use construct_agent::dashboard::{ACTIVITY_FILE, default_activity, default_activity_with_screen};
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::Edit;
-use construct_agent::dashboard_setup::{STATE_FILE, Step};
+use construct_agent::dashboard_setup::{STATE_FILE, SetupJob, Step};
 use construct_agent::erase::OwnStore;
 use construct_agent::follow::{Follower, Gate, Stats};
 use construct_agent::host::Connection;
 use construct_agent::ipc::{Server, request};
+use construct_agent::model::ModelState;
 use construct_agent::records::FileSink;
 use construct_agent::settings::Update;
+use construct_agent::spend::Used;
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
 
@@ -366,6 +368,65 @@ fn run_on_claude_code(model_kept: bool) {
     assert_eq!(after(&args, "--setting-sources"), "");
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
     assert!(args.iter().any(|a| a == "--session-id"), "{args:?}");
+    // The same model for everyone, whatever the default of their account is.
+    assert_eq!(after(&args, "--model"), "opus");
+}
+
+#[test]
+fn an_account_that_cannot_use_the_model_builds_the_dashboard_on_its_default() {
+    // What Claude Code says then: a text of its own, and a result that is an error.
+    let text = "There's an issue with the selected model (opus). It may not exist or you may not \
+                have access to it.";
+    let refused = echo(&[
+        json!({"type":"assistant","message":{"model":"<synthetic>","role":"assistant",
+            "content":[{"type":"text","text":text}]}})
+        .to_string(),
+        json!({"type":"result","subtype":"success","is_error":true,"api_error_status":404,
+            "api_error_type":"not_found_error","result":text,"total_cost_usd":0,
+            "usage":{"input_tokens":0,"output_tokens":0}})
+        .to_string(),
+    ]);
+    let mut files = run_files(&dashboard(&["lab"], &json!({})));
+    files.push(("bad.json", "{".to_owned()));
+    // The default model writes a file wrong, and is told so.
+    let mut wrong = ALL_FILES;
+    wrong[0].0 = "bad.json";
+    let claude = FakeClaude {
+        files,
+        ..FakeClaude::running(vec![refused, writes(&wrong), writes(&ALL_FILES)])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+
+    assert_eq!(stand.claude_runs().len(), 3);
+    let [asked, default, fixed] = [1, 2, 3].map(|run| stand.claude_args(run));
+    assert_eq!(after(&asked, "--model"), "opus");
+    for args in [&default, &fixed] {
+        assert!(!args.iter().any(|a| a == "--model"), "{args:?}");
+    }
+    // The setup is told again, to a session of its own, which the fix goes on with.
+    assert_eq!(stand.bin("message2.txt"), stand.bin("message1.txt"));
+    let id = after(&default, "--session-id");
+    assert_ne!(id, after(&asked, "--session-id"));
+    assert_eq!(after(&fixed, "--resume"), id);
+}
+
+#[test]
+fn a_run_the_default_model_fails_too_says_so_and_does_not_start_again() {
+    let refused = echo(
+        &[json!({"type":"result","subtype":"success","is_error":true,
+        "api_error_type":"not_found_error","result":"no such model"})
+        .to_string()],
+    );
+    let stand = Stand::on_claude(&FakeClaude::running(vec![refused]), Vec::new());
+    stand.ask("dashboard-setup-start");
+    let failed = stand.wait_for_state("failed");
+    assert!(
+        failed["error"].as_str().unwrap().contains("Claude Code"),
+        "{failed}"
+    );
+    assert_eq!(stand.claude_runs().len(), 2);
 }
 
 #[test]
@@ -2279,4 +2340,408 @@ fn an_erase_keeps_files_kept_aside_that_cannot_be_put_back_and_says_it_could_not
     stand.rig.job.erase().unwrap();
     assert!(!aside.exists());
     assert_eq!(stand.read(ACTIVITY_FILE).as_deref(), Some(before.as_str()));
+}
+
+/// A model state whose Claude Code says it is signed in as `auth`, the answer of
+/// `claude auth status`.
+fn signed_in(stand: &Stand, auth: &str) -> ModelState {
+    let bin = stand.base.join("signed-in");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("claude");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ncase \"$1\" in --version) echo 2.1.0;; auth) echo '{auth}';; esac\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ModelState::with_claude_search(Search {
+        path: Some(bin.into()),
+        home: None,
+        system: false,
+        env: Vec::new(),
+    })
+}
+
+const TEAM: &str = r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"team"}"#;
+
+/// Asks for the estimate until it is no longer being counted.
+fn estimate(job: &SetupJob) -> Value {
+    let mut last = Value::Null;
+    wait_for("the estimate", || {
+        last = serde_json::from_str(&job.estimate(r#"{"days":30}"#)).unwrap();
+        last["state"] != "counting"
+    });
+    last
+}
+
+/// The two ends of a range, which must be a range.
+fn range(value: &Value) -> (f64, f64) {
+    let (low, high) = (
+        value["low"].as_f64().unwrap(),
+        value["high"].as_f64().unwrap(),
+    );
+    assert!(low < high, "{value}");
+    (low, high)
+}
+
+/// An answerer whose calls cost what a call of Claude Code would report.
+struct Paid {
+    state: ModelState,
+    notes: Notes,
+}
+
+impl Paid {
+    fn new(state: &ModelState) -> Arc<Self> {
+        Arc::new(Self {
+            state: state.clone(),
+            notes: Notes {
+                asked: std::sync::Mutex::new(Vec::new()),
+                unavailable: false,
+            },
+        })
+    }
+}
+
+const CALL: Used = Used {
+    calls: 1,
+    prompt: 1000,
+    answer: 100,
+    usd: 0.5,
+    unpriced: 0,
+};
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Paid {
+    async fn ask(&self, system: &str, user: &str) -> construct_agent::activity::label::Answer {
+        self.state.spend().add_setup(CALL);
+        self.notes.ask(system, user).await
+    }
+}
+
+#[test]
+fn the_estimate_says_what_a_setup_takes_before_anything_is_asked_or_written() {
+    let claude = FakeClaude::running(Vec::new());
+    let stand = Stand::on_claude(&claude, Vec::new());
+    let state = signed_in(&stand, TEAM);
+    let asked = Paid::new(&state);
+    let job = stand
+        .rig
+        .job_with_notes(asked.clone())
+        .with_model_state(state);
+
+    let ready = estimate(&job);
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(ready["sessions"], 3, "{ready}");
+    assert!(ready["text_bytes"].as_u64().unwrap() > 0, "{ready}");
+    // The three small sessions share one reading, which is a call for the notes and one for the
+    // guesses.
+    assert_eq!(ready["calls"], 2, "{ready}");
+    assert!(range(&ready["minutes"]).0 >= 1.0);
+    assert!(range(&ready["usd"]).0 > 0.0);
+    range(&ready["tokens"]);
+    assert_eq!(ready["pays"], "plan", "{ready}");
+    assert_eq!(ready["plan"], "Team", "{ready}");
+    assert_no_session_text(&ready);
+
+    // It started nothing: no call, no file, no run.
+    assert!(asked.notes.asked.lock().unwrap().is_empty());
+    assert!(stand.claude_runs().is_empty());
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert_eq!(job.status()["state"], "idle");
+}
+
+#[test]
+fn the_socket_answers_the_estimate_and_refuses_one_that_makes_no_sense() {
+    let stand = Stand::new(Vec::new());
+    let mut last = Value::Null;
+    wait_for("the estimate", || {
+        last = stand.ask(r#"dashboard-setup-estimate {"days":30}"#);
+        last["state"] == "ready"
+    });
+    assert_eq!(last["sessions"], 3);
+    for bad in [r#"{"days":0}"#, r#"{"weeks":1}"#, "soon"] {
+        let refused = stand.ask(&format!("dashboard-setup-estimate {bad}"));
+        assert!(refused["error"].is_string(), "{refused}");
+    }
+}
+
+#[test]
+fn the_estimate_says_who_pays() {
+    let claude = FakeClaude::running(Vec::new());
+    for (auth, pays) in [
+        (
+            r#"{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty"}"#,
+            "key",
+        ),
+        (
+            r#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
+            "key",
+        ),
+        // Both are named: the key is what is charged, and a price must not be passed over.
+        (
+            r#"{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","subscriptionType":"max"}"#,
+            "key",
+        ),
+        // Signed in, and Claude Code does not say with which plan.
+        (
+            r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}"#,
+            "account",
+        ),
+        (r#"{"loggedIn":false}"#, "account"),
+    ] {
+        let stand = Stand::on_claude(&claude, Vec::new());
+        let job = stand
+            .rig
+            .open_job(None)
+            .with_model_state(signed_in(&stand, auth));
+        let ready = estimate(&job);
+        assert_eq!(ready["pays"], pays, "{auth}: {ready}");
+        assert!(ready.get("plan").is_none(), "{ready}");
+        range(&ready["usd"]);
+    }
+
+    // The person's own model: its address gives tokens and no price, so no dollars are made up.
+    let stand = Stand::new(Vec::new());
+    let ready = estimate(
+        &stand
+            .rig
+            .open_job(None)
+            .with_model_state(signed_in(&stand, TEAM)),
+    );
+    assert_eq!(ready["pays"], "model", "{ready}");
+    assert!(ready["usd"].is_null(), "{ready}");
+    range(&ready["tokens"]);
+}
+
+#[test]
+fn the_estimate_says_at_once_that_someone_else_pays_now() {
+    let claude = FakeClaude::running(Vec::new());
+    let stand = Stand::on_claude_with_model(&claude, Vec::new());
+    let job = stand
+        .rig
+        .open_job(None)
+        .with_model_state(signed_in(&stand, TEAM));
+    let plan = estimate(&job);
+    assert_eq!(plan["pays"], "plan", "{plan}");
+
+    // The sessions are not counted again for it, and the old payer is not said meanwhile.
+    stand.apply(r#"{"chat":{"harness":"model"}}"#);
+    let own: Value = serde_json::from_str(&job.estimate(r#"{"days":30}"#)).unwrap();
+    assert_eq!(own["state"], "ready", "{own}");
+    assert_eq!(own["pays"], "model", "{own}");
+    assert!(own.get("plan").is_none(), "{own}");
+    assert!(own["usd"].is_null(), "{own}");
+    assert_eq!(own["sessions"], plan["sessions"]);
+}
+
+#[test]
+fn the_estimate_waits_for_the_sessions_and_says_when_there_are_none() {
+    let stand = without_sessions(Vec::new());
+    let stats = Stats::default();
+    let job = stand.rig.open_job(None).with_scan(stats.clone());
+    assert_eq!(estimate(&job)["state"], "loading");
+    for tool in COLLECTED {
+        stats.not_started(tool, "not started: made up");
+    }
+    assert_eq!(estimate(&job)["state"], "empty");
+}
+
+#[test]
+fn the_estimate_is_of_what_is_left_to_read() {
+    // The first run reads the sessions and its dashboard fails; the second one is done.
+    let mut turns = vec![Turn::Error];
+    turns.extend(run_of(&dashboard(&["lab"], &json!({}))));
+    let stand = Stand::new(turns);
+    let state = signed_in(&stand, TEAM);
+    let job = stand
+        .rig
+        .job_with_notes(Paid::new(&state))
+        .with_model_state(state);
+    let whole = estimate(&job);
+    assert_eq!(whole["calls"], 2, "{whole}");
+
+    let _ = job.start("");
+    wait_for_job(&job, "failed");
+    let rest = estimate(&job);
+    // Its notes are kept, so only the dashboard is left to build.
+    assert_eq!(rest["calls"], 0, "{rest}");
+    assert!(range(&rest["minutes"]).1 < range(&whole["minutes"]).1);
+
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+    let again = estimate(&job);
+    assert_eq!(again["state"], "ready", "{again}");
+    assert_eq!(again["sessions"], 0, "no session is new: {again}");
+}
+
+#[test]
+fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
+    let document = dashboard(&["lab"], &json!({}));
+    // The check finds the first files wrong, so the session has a second turn. The result of a
+    // resumed session holds what the session cost before it.
+    let costs = |usd: f64, tokens: u64| {
+        json!({"type":"result","subtype":"success","is_error":false,"result":"ok",
+            "total_cost_usd": usd,
+            "usage": {"input_tokens": tokens, "output_tokens": 10}})
+        .to_string()
+    };
+    let mut files = run_files(&document);
+    files.push(("bad.json", "{".to_owned()));
+    let mut first = copies(&ALL_FILES);
+    first.push_str(&copies(&[("bad.json", ACTIVITY_FILE)]));
+    first.push_str(&echo(&[costs(2.0, 500)]));
+    let mut second = copies(&ALL_FILES);
+    second.push_str(&echo(&[costs(2.25, 50)]));
+    let claude = FakeClaude {
+        files,
+        ..FakeClaude::running(vec![first, second])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    let state = signed_in(&stand, TEAM);
+    // What the setup's calls used before this run is not this run's.
+    state.spend().add_setup(CALL);
+    let job = stand
+        .rig
+        .job_with_notes(Paid::new(&state))
+        .with_model_state(state);
+    stand.hold().at(Step::ReadingAndBuilding);
+    let _ = job.start("");
+    wait_for_job(&job, "reading_and_building");
+    let going = job.status();
+    assert_eq!(going["used"]["calls"], 0, "{going}");
+    assert!(going["used"]["seconds"].is_u64(), "{going}");
+    stand.hold().release();
+
+    let done = wait_for_job(&job, "done");
+    let used = &done["used"];
+    // The notes, the guesses and the profile; then the two turns of the session.
+    assert_eq!(used["calls"], 3 + 2, "{done}");
+    assert_eq!(used["in"], 3 * 1000 + 550, "{done}");
+    assert_eq!(used["out"], 3 * 100 + 20, "{done}");
+    assert!(
+        (used["usd"].as_f64().unwrap() - (3.0 * 0.5 + 2.25)).abs() < 1e-9,
+        "{done}"
+    );
+    assert_eq!(used["pays"], "plan", "{done}");
+    assert_eq!(used["plan"], "Team", "{done}");
+    // It is kept with the state of the run, whose file is written after the status says it.
+    wait_for("the state to be kept", || saved(&stand)["step"] == "done");
+    assert_eq!(stand.rig.open_job(None).status()["used"], *used);
+}
+
+#[test]
+fn what_writing_the_facts_used_is_counted_with_the_run() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let state = signed_in(&stand, TEAM);
+    // The planner of the host is called for each message; the first waits to be looked at.
+    let (planned, seen) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let spend = state.spend().clone();
+    *stand.rig.host.on_call.lock().unwrap() = Some(Box::new(move |_| {
+        spend.add_planner(CALL);
+        let _ = planned.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(10));
+    }));
+    // What the planner used for the person's own prompts is not the run's: before it, or while it
+    // reads.
+    state.spend().add_planner(CALL);
+    let job = stand
+        .rig
+        .job_with_notes(Paid::new(&state))
+        .with_model_state(state.clone());
+    stand.hold().at(Step::ReadingAndBuilding);
+    let _ = job.start("");
+    wait_for_job(&job, "reading_and_building");
+    state.spend().add_planner(CALL);
+    stand.hold().release();
+
+    seen.recv_timeout(Duration::from_secs(20)).unwrap();
+    let writing = job.status();
+    assert_eq!(writing["state"], "reading_and_building", "{writing}");
+    let before = writing["used"]["calls"].as_u64().unwrap() - 1;
+    drop(go_on);
+    let done = wait_for_job(&job, "done");
+    let messages = stand.rig.host.count() as u64;
+    assert!(messages > 0, "{done}");
+    assert_eq!(done["used"]["calls"], before + messages, "{done}");
+    // The notes, the guesses and the profile; the session on the own model counts as one call.
+    assert_eq!(before, 3 + 1, "{done}");
+    // What the planner does for the person after the run is not the run's either.
+    state.spend().add_planner(CALL);
+    assert_eq!(job.status()["used"], done["used"]);
+}
+
+#[test]
+fn what_a_run_used_stands_still_from_the_moment_it_has_ended() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let state = signed_in(&stand, TEAM);
+    let job = stand
+        .rig
+        .job_with_notes(Paid::new(&state))
+        .with_model_state(state.clone());
+    let _ = job.start("");
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Something goes on being counted while the run ends.
+        scope.spawn(|| {
+            while !over.load(Ordering::SeqCst) {
+                state.spend().add_setup(CALL);
+                std::thread::sleep(Duration::from_micros(20));
+            }
+        });
+        let mut first = job.status();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while first["state"] != "done" && std::time::Instant::now() < deadline {
+            first = job.status();
+        }
+        let ended = job.wait_ended(Duration::from_secs(5));
+        let last = job.status();
+        over.store(true, Ordering::SeqCst);
+        assert_eq!(first["state"], "done", "{first}");
+        assert!(ended);
+        assert_eq!(first["used"], last["used"]);
+    });
+}
+
+#[test]
+fn a_run_on_the_persons_own_model_says_its_tokens_and_no_price() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let state = signed_in(&stand, TEAM);
+    let job = stand.rig.open_job(None).with_model_state(state);
+    let _ = job.start("");
+    let done = wait_for_job(&job, "done");
+    let used = &done["used"];
+    assert!(used["usd"].is_null(), "{done}");
+    assert!(used["in"].as_u64().unwrap() > 0, "{done}");
+    assert_eq!(used["pays"], "model", "{done}");
+}
+
+#[test]
+fn a_run_that_pauses_goes_on_counting_from_what_it_had_used() {
+    let stand = Stand::new(Vec::new());
+    let state = signed_in(&stand, TEAM);
+    let silent = Arc::new(Silent::default());
+    let job = stand
+        .rig
+        .job_with_notes(silent.clone())
+        .with_model_state(state.clone());
+    let _ = job.start("");
+    wait_for("a call", || silent.asked.load(Ordering::SeqCst));
+    state.spend().add_setup(CALL);
+    assert_eq!(job.status()["used"]["calls"], 1);
+    job.interrupt();
+    assert!(job.wait_ended(Duration::from_secs(2)));
+
+    // The next worker has a record of its own, which starts from nothing.
+    let next = signed_in(&stand, TEAM);
+    let job = stand
+        .rig
+        .job_with_notes(silent)
+        .with_model_state(next.clone());
+    assert!(job.resume());
+    next.spend().add_setup(CALL);
+    assert_eq!(job.status()["used"]["calls"], 2);
+    let _ = job.cancel();
+    let ended = wait_for_job(&job, "cancelled");
+    assert_eq!(ended["used"]["calls"], 2, "{ended}");
 }

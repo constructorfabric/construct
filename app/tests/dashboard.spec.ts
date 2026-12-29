@@ -657,8 +657,16 @@ test('the page says when collection is off, and links to Settings', async ({ ses
   await withAgent(session, newAgent({ empty: true, collecting: false }), async (page) => {
     await expect(page.locator('#dashboard-off')).toContainText('Collection is off');
     await screenshotBothThemes(page, 'dashboard-collection-off');
+    // Settings was left on another tab.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
     await page.locator('#dashboard-open-settings').click();
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Connection', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
 

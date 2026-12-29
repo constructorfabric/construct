@@ -247,6 +247,7 @@ final class DesignShotsTests: XCTestCase {
         let page = app.descendants(matching: .any)["thing-page"].firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         shot(theme, "4-thing-\(kind)-0")
+        menuShot(theme, kind)
         for step in 1...4 {
             app.swipeUp()
             shot(theme, "4-thing-\(kind)-\(step)")
@@ -281,5 +282,14 @@ final class DesignShotsTests: XCTestCase {
         app.buttons["Plan"].firstMatch.tap()
         shot(theme, "3-plan")
         app.buttons["My tracker"].firstMatch.tap()
+    }
+}
+
+private extension DesignShotsTests {
+    /// The menu of a thing's page. A touch above it closes it.
+    func menuShot(_ theme: String, _ kind: String) {
+        app.buttons["thing-more"].tap()
+        shot(theme, "4-thing-\(kind)-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
     }
 }
