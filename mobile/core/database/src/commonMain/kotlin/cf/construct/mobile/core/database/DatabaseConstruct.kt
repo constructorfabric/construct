@@ -70,6 +70,8 @@ class DatabaseConstruct(
 
     override val wordsTaken: Flow<Boolean> = computerFormat.map { it >= FORMAT_WORDS }.distinctUntilChanged()
 
+    override val itemsTaken: Flow<Boolean> = computerFormat.map { it >= FORMAT_ITEMS }.distinctUntilChanged()
+
     override val stepsTold: Flow<Boolean> = computerFormat.map { it >= FORMAT_STEPS }.distinctUntilChanged()
 
     override suspend fun actOnSuggestion(

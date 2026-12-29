@@ -626,11 +626,11 @@ counts rise. A release build has neither. The test asks the script for each step
 over a port on the loopback address, so no pairing secret is passed as a launch argument.
 
 `--suggestions` runs the iPhone test of the buttons and the field of a suggestion (`UITests/SuggestionSyncTests`) the
-same way. The program's file holds four suggestions, and the program takes a press by the rules of the agent but runs
-none: the script adds steps to a run and ends it when the test asks. The app checks the computer by itself only every
+same way. The program's file holds five suggestions, and the program takes a press by the rules of the agent but runs
+none: the script adds steps to a run and ends it, or the adding of an item, when the test asks. The app checks the computer by itself only every
 ten minutes in this run, so the test shows that a press is sent at once; that the steps of the run show on the open card
 as they come, and its final message when it ends; that a reply to it goes on with the run; that a refusal is told in
-words; and that a press, and the person's own words, wait while the computer is off, also when the app is started again.
+words; that "Add as my item" waits on the card and shows by itself whether Memory kept it; and that a press, and the person's own words, wait while the computer is off, also when the app is started again.
 
 `--chats` runs the iPhone test of the chats (`UITests/ChatSyncTests`) the same way, with a model provider of the test
 itself. The program's file holds one chat. The script looks in the file for what the phone sent, and adds a line to a
@@ -710,6 +710,11 @@ has no field for an older one. Each press has an id that the phone makes once an
 does a press it knows only once, so an answer that was lost starts no second run. A press the computer refuses is
 off the list and the card says why; refused words are back in the field. The answer has the suggestion as it is now,
 which the copy takes at once.
+
+**"Add as my item" takes a while** (from format 9), for the computer plans the item with the person's model. The computer
+answers `adding` when it is not done in two seconds, and the press stays on the phone and is sent again, which starts
+nothing. While the card is on screen the app asks for a sync every three seconds (`StepsHolder`), so the end shows by
+itself: the suggestion is under Done, or the card says that Memory did not keep it, and the person may press again.
 
 **The kinds of the sync are types** from format 8 (`SyncTypes`, and `objects.rs` of the agent). An object is a GTS type
 with a version, an id and a body. The check has a token for each type the computer can give, `sync-objects` gives the

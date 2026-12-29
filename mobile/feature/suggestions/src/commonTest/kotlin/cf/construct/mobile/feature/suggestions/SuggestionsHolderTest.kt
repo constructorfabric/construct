@@ -45,6 +45,10 @@ class SuggestionsHolderTest {
 
         override val wordsTaken: Flow<Boolean> = takesWords
 
+        val takesItems = MutableStateFlow(true)
+
+        override val itemsTaken: Flow<Boolean> = takesItems
+
         val acts = MutableStateFlow<List<WaitingAct>>(emptyList())
         val pressed = mutableListOf<Pair<String, SuggestionAct>>()
 
@@ -124,7 +128,7 @@ class SuggestionsHolderTest {
             assertEquals("Seen in Slack, 2 h ago", card.where)
             assertEquals(SuggestionSample.newOne.quote, card.quote)
             assertEquals(listOf(SuggestionKnown("Project", "Atlas")), card.known)
-            assertEquals(listOf("do_it", "create_task"), card.options.map { it.id })
+            assertEquals(listOf("do_it", "create_task", "add_item"), card.options.map { it.id })
             assertEquals("Do it", card.options.first().label)
             assertEquals("", card.answer)
 
@@ -472,6 +476,37 @@ class SuggestionsHolderTest {
         }
 
     @Test
+    fun aSuggestionIsAddedAsAnItemWhereTheComputerTakesThat() =
+        runTest {
+            val copy = copy()
+            copy.takesItems.value = false
+            val holder = opened(SuggestionSample.newOne, copy)
+
+            fun labels() =
+                holder.state.value.card
+                    ?.options
+                    ?.map { it.label }
+            assertEquals(listOf("Do it", "Create task"), labels())
+            copy.takesItems.value = true
+            runCurrent()
+            assertEquals(listOf("Do it", "Create task", "Add as my item"), labels())
+
+            holder.run("add_item")
+            runCurrent()
+            val card = assertNotNull(holder.state.value.card)
+            assertEquals("Add as my item", card.waitingFor)
+            assertEquals("The computer adds it to your Memory. This can take up to a minute.", card.waitingNote)
+            assertTrue(card.adding)
+
+            copy.acts.value = copy.acts.value.map { it.copy(refused = "not kept") }
+            runCurrent()
+            val refused = assertNotNull(holder.state.value.card)
+            assertEquals("Construct could not add it to your Memory. Try again.", refused.refused)
+            assertFalse(refused.adding)
+            assertFalse(refused.waiting)
+        }
+
+    @Test
     fun noFieldWhereTheComputerTakesNoWords() =
         runTest {
             val neverBegan = failed.copy(run = failed.run?.copy(sessionBegan = false))
@@ -535,6 +570,8 @@ class SuggestionsHolderTest {
             val card = assertNotNull(holder.state.value.card)
             assertTrue(card.waiting)
             assertEquals("Your message", card.waitingFor)
+            assertEquals("It goes at the next sync, and the computer does it then.", card.waitingNote)
+            assertFalse(card.adding)
             assertEquals("Name the author", card.waitingWords)
             assertEquals("", card.draft)
         }

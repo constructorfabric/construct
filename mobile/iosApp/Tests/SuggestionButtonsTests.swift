@@ -12,6 +12,7 @@ final class SuggestionButtonsTests: XCTestCase {
         canSettle: Bool = false,
         waiting: Bool = false,
         waitingFor: String = "",
+        waitingNote: String = "",
         waitingWords: String = "",
         refused: String = "",
         words: SuggestionWords? = nil,
@@ -21,7 +22,8 @@ final class SuggestionButtonsTests: XCTestCase {
             id: "s1", title: "Reply to Maria", byline: "From Maria Ivanova", group: .theNew, summary: "", where: "",
             quote: "", linked: [], known: [], timeNote: "", timeLines: [], note: .none, problem: "", answer: "",
             skills: [], options: options, cut: false, canSettle: canSettle, waiting: waiting,
-            waitingFor: waitingFor, waitingWords: waitingWords, refused: refused, words: words, draft: draft
+            waitingFor: waitingFor, waitingNote: waitingNote, waitingWords: waitingWords, adding: false,
+            refused: refused, words: words, draft: draft
         )
     }
 
@@ -45,10 +47,11 @@ final class SuggestionButtonsTests: XCTestCase {
 
     func testWhileAPressWaitsTheButtonsAreOffAndTheCardSaysWhatItWaitsFor() {
         let layout = SuggestionButtonsLayout(
-            card(options: [doIt], canSettle: true, waiting: true, waitingFor: "Do it")
+            card(options: [doIt], canSettle: true, waiting: true, waitingFor: "Do it", waitingNote: "Soon.")
         )
         XCTAssertFalse(layout.enabled)
         XCTAssertEqual(layout.waitingFor, "Do it")
+        XCTAssertEqual(layout.waitingNote, "Soon.")
         XCTAssertNil(layout.refused)
     }
 

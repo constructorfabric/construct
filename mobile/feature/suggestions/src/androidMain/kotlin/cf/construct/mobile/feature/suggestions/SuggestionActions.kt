@@ -54,7 +54,7 @@ internal fun Buttons(
                 Text(card.waitingWords, color = MaterialTheme.colorScheme.onBackground)
             }
             Text(
-                "It goes at the next sync, and the computer does it then.",
+                card.waitingNote,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )

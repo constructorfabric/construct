@@ -59,7 +59,8 @@ private const val LAST_STEPS = 5
 /**
  * Follows the run of the open card: while it goes and the card is on screen, it asks the computer every [interval]
  * what came after the last step it has. The steps are in memory only, and go when the card closes or its run ends.
- * A computer that is out of reach is asked again, and one too old to tell is not asked.
+ * A computer that is out of reach is asked again, and one too old to tell is not asked. While the open card waits to
+ * be added as the person's item, it calls for a sync as often.
  *
  * Make it and call it on the main thread, where [scope] runs, as [SuggestionsHolder], whose state [cards] is.
  */
@@ -83,10 +84,11 @@ class StepsHolder(
     val state: StateFlow<StepsState> = mutableState.asStateFlow()
 
     /**
-     * Called when the computer says that the run has ended and the copy does not have it yet, so that a sync can bring
-     * the final message now. It is called again with every answer until the copy has it.
+     * Called when a sync can bring news of the open card now. The computer says that the run has ended and the copy
+     * does not have it yet: it is called again with every answer until the copy has it. And while the computer adds the
+     * suggestion as the person's item, every [interval], for the phone hears the end only when it asks.
      */
-    var onEnded: () -> Unit = {}
+    var onNews: () -> Unit = {}
 
     init {
         scope.launch {
@@ -96,6 +98,16 @@ class StepsHolder(
                 .collectLatest { card ->
                     mutableState.value = StepsState()
                     if (card != null) follow(card)
+                }
+        }
+        scope.launch {
+            combine(onScreen, cards) { shown, page -> shown && page.card?.adding == true }
+                .distinctUntilChanged()
+                .collectLatest { asks ->
+                    while (asks) {
+                        delay(interval)
+                        onNews()
+                    }
                 }
         }
     }
@@ -115,7 +127,7 @@ class StepsHolder(
                     if (next != null) {
                         held = next
                         mutableState.value = StepsState(card, told = true, lines = next.entries.map(::lineOf))
-                        if (!next.running) onEnded()
+                        if (!next.running) onNews()
                     }
                     delay(interval)
                 }

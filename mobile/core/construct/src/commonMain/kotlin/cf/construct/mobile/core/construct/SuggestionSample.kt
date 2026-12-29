@@ -20,6 +20,7 @@ object SuggestionSample {
     private val doIt =
         SuggestionChoice("do_it", "Do it", "Construct writes the answer and sends nothing until you say so.")
     private val createTask = SuggestionChoice("create_task", "Create task", "Adds the work to your tracker.")
+    private val addItem = SuggestionChoice("add_item", "Add as my item", "Keeps it in Memory as your own item.")
     private val dismiss = SuggestionChoice("dismiss", "Dismiss", "Puts the suggestion away.")
 
     val newOne =
@@ -32,7 +33,7 @@ object SuggestionSample {
             source = "Slack",
             time = "2026-01-03T08:40:00Z",
             quote = "Can you send me the updated pricing deck before Friday? The partner call is on Monday.",
-            choices = listOf(doIt, createTask, dismiss),
+            choices = listOf(doIt, createTask, addItem, dismiss),
             facts = listOf(SuggestionFact("Project", "Atlas")),
         )
 

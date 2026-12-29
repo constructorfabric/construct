@@ -6,8 +6,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 mod suggest_support;
@@ -24,9 +24,10 @@ use construct_agent::phone::suggestions;
 use construct_agent::phone::sync::{Data, Engine, Zone};
 use construct_agent::phone::types::{ACTION_TYPE, CARD_TYPE, SuggestionActionV1, SuggestionCardV1};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::suggest::profile::{Profile, things_of};
 use construct_agent::suggest::progress::Progress;
 use construct_agent::suggest::run::{Agent, Report};
-use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
+use construct_agent::suggest::store::{Link as Thing, RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use gts::GtsSchema;
 use serde_json::{Value, json};
@@ -425,7 +426,7 @@ async fn dismissing_takes_a_suggestion_out_of_every_list() {
     let answer = rig.settle("dismissed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 8, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 9, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -444,7 +445,7 @@ async fn closing_a_suggestion_that_did_nothing_takes_it_out_of_every_list() {
     let answer = rig.settle("closed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 8, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 9, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
 }
@@ -454,7 +455,7 @@ async fn a_run_goes_on_after_the_answer_and_its_end_is_in_the_list() {
     let rig = Rig::new(true).await;
     let answer = rig.run("do_it").await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 8);
+    assert_eq!(answer["format"], 9);
     assert_eq!(answer["id"], rig.id);
     // The answer came while the agent works, with the run going and none of the computer's own
     // bookkeeping of it.
@@ -725,7 +726,7 @@ async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
     rig.run_is(RunStatus::Done).await;
     let answer = rig.ask(reply).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 8);
+    assert_eq!(answer["format"], 9);
     rig.run_is(RunStatus::Done).await;
     let items = rig.listed().await;
     assert_eq!(items[0]["run"]["message"], "again");
@@ -768,7 +769,7 @@ async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_f
     assert!(!rig.gate.started.load(Ordering::SeqCst));
     let answer = rig.ask(instruct(QUOTE)).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 8);
+    assert_eq!(answer["format"], 9);
     assert_eq!(answer["id"], rig.id);
     assert_eq!(answer["suggestion"]["run"]["status"], "running", "{answer}");
     assert_eq!(
@@ -906,7 +907,7 @@ async fn a_phone_reads_the_steps_of_a_run_as_it_goes() {
     let steps = rig.steps(0).await;
     assert_eq!(
         steps,
-        json!({"ok": true, "format": 8, "id": rig.id, "running": true, "session": "gate-1",
+        json!({"ok": true, "format": 9, "id": rig.id, "running": true, "session": "gate-1",
         "last": 2, "more": false, "entries": [
             {"seq": 1, "kind": "text", "text": "Reading the notes."},
             {"seq": 2, "kind": "text", "text": "Writing the export."},
@@ -1201,4 +1202,170 @@ async fn an_action_of_another_shape_is_refused_and_changes_nothing() {
     }
     assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 0);
     assert_eq!(rig.cards().await[0]["body"]["state"], "open");
+}
+
+/// The person's Memory: it keeps a commitment for a statement once it is let.
+struct Memory {
+    /// Whether it answers at once; a statement waits here until it does.
+    answers: Mutex<bool>,
+    let_go: Condvar,
+    /// Whether a statement becomes a commitment.
+    keeps: AtomicBool,
+    asked: AtomicUsize,
+    commitments: Mutex<Vec<Value>>,
+}
+
+impl Memory {
+    /// Lets every statement that waits, and every later one, be answered.
+    fn answer(&self) {
+        *self.answers.lock().unwrap() = true;
+        self.let_go.notify_all();
+    }
+
+    fn times_asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl Profile for Memory {
+    fn things(&self) -> Option<Vec<Thing>> {
+        let facts = self.commitments.lock().unwrap().clone();
+        Some(things_of(&json!({ "categories": [{ "facts": facts }] })))
+    }
+
+    fn remember(&self, _: &[String], _: &dyn Fn() -> bool) -> Result<u64, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let answers = self.answers.lock().unwrap();
+        drop(
+            self.let_go
+                .wait_while(answers, |answers| !*answers)
+                .unwrap(),
+        );
+        if !self.keeps.load(Ordering::SeqCst) {
+            return Err(format!("The model could not plan: {QUOTE}"));
+        }
+        self.commitments.lock().unwrap().push(json!({
+            "fact_id": "n-commitment", "entity_kind": "commitment", "property": "commitment",
+            "value": { "text": "Fix the export, the CSV is empty" },
+        }));
+        Ok(1)
+    }
+}
+
+impl Rig {
+    /// Gives the computer a Memory that answers at once, or not until it is let.
+    fn with_memory(&self, answers: bool) -> Arc<Memory> {
+        let memory = Arc::new(Memory {
+            answers: Mutex::new(answers),
+            let_go: Condvar::new(),
+            keeps: AtomicBool::new(true),
+            asked: AtomicUsize::new(0),
+            commitments: Mutex::default(),
+        });
+        self.suggest
+            .set_profile(Arc::clone(&memory) as Arc<dyn Profile>);
+        memory
+    }
+
+    /// The press `press` of Add as my item.
+    async fn add(&self, press: &str) -> Value {
+        self.put(
+            press,
+            json!({"suggestion": self.id, "act": "run", "option": "add_item"}),
+        )
+        .await
+    }
+
+    /// The answer to the press `press` once the computer is no longer adding the item.
+    async fn added(&self, press: &str) -> Value {
+        for _ in 0..200 {
+            let answer = self.add(press).await;
+            if answer["error"] != "adding" {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the item is still being added");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn add_as_my_item_from_a_phone_keeps_it_in_memory_and_the_card_is_done() {
+    let rig = Rig::new(true).await;
+    let memory = rig.with_memory(true);
+    let answer = rig.add("p1").await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["object"]["state"], "closed", "{answer}");
+    let cards = rig.cards().await;
+    assert_eq!(cards[0]["body"]["state"], "closed");
+    assert_eq!(cards[0]["body"]["links"][0]["id"], "n-commitment");
+    // The phone lost the answer and sends the press again: it is told the same, and nothing is added twice.
+    assert_eq!(rig.add("p1").await, answer);
+    // Another press comes too late.
+    assert_eq!(rig.add("p2").await, json!({"error": "no open suggestion"}));
+    assert_eq!(memory.times_asked(), 1);
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_is_told_that_the_item_is_being_added_and_asks_again_for_the_end() {
+    let rig = Rig::new(true).await;
+    let memory = rig.with_memory(false);
+    let adding = json!({"error": "adding"});
+    assert_eq!(rig.add("p1").await, adding);
+    // The same press again, one of another phone, and the page of the computer start nothing more.
+    assert_eq!(rig.add("p1").await, adding);
+    assert_eq!(rig.add("p2").await, adding);
+    let suggest = rig.suggest.clone();
+    let id = rig.id.clone();
+    let page = tokio::task::spawn_blocking(move || suggest.add_item(&id));
+    assert!(page.await.unwrap().is_err());
+    assert_eq!(memory.times_asked(), 1);
+    assert_eq!(rig.cards().await[0]["body"]["state"], "open");
+
+    memory.answer();
+    for press in ["p1", "p2"] {
+        let answer = rig.added(press).await;
+        assert_eq!(answer["object"]["state"], "closed", "{answer}");
+    }
+    assert_eq!(memory.times_asked(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_memory_did_not_keep_is_refused_for_that_press_and_tried_again_for_a_new_one() {
+    let rig = Rig::new(true).await;
+    let memory = rig.with_memory(false);
+    memory.keeps.store(false, Ordering::SeqCst);
+    for press in ["p1", "p2"] {
+        assert_eq!(rig.add(press).await, json!({"error": "adding"}));
+    }
+    memory.answer();
+    // Each press that waited is told once more when its answer was lost, and the model is not asked again.
+    for press in ["p1", "p2", "p1", "p2"] {
+        assert_eq!(rig.added(press).await, json!({"error": "not kept"}));
+    }
+    assert_eq!(memory.times_asked(), 1);
+    assert_eq!(rig.cards().await[0]["body"]["state"], "open");
+
+    memory.keeps.store(true, Ordering::SeqCst);
+    let answer = rig.added("p3").await;
+    assert_eq!(answer["object"]["state"], "closed", "{answer}");
+    assert_eq!(memory.times_asked(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_without_a_memory_refuses_to_add_an_item() {
+    let rig = Rig::new(true).await;
+    assert_eq!(rig.add("p1").await, json!({"error": "not kept"}));
+    assert_eq!(rig.cards().await[0]["body"]["state"], "open");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_is_not_added_while_the_agent_works_on_the_suggestion() {
+    let rig = Rig::new(true).await;
+    let memory = rig.with_memory(true);
+    rig.run("do_it").await;
+    rig.until_started().await;
+    assert_eq!(rig.add("p1").await, json!({"error": "busy"}));
+    assert_eq!(memory.times_asked(), 0);
 }

@@ -2,7 +2,7 @@
 //! and a cheap check whether any of them changed.
 //!
 //! **Format.** Every answer to a command that lists (every one but the check, the document, and the
-//! commands that write) is `{"ok": true, "format": 8, "token": "...", "items": [...], "next": n}`.
+//! commands that write) is `{"ok": true, "format": 9, "token": "...", "items": [...], "next": n}`.
 //! Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
@@ -28,11 +28,22 @@
 //! of each kind. Every kind is a type or a few (see [`types`](super::types) for the suggestions,
 //! [`chat_types`](super::chat_types), [`memory_types`](super::memory_types) and
 //! [`dashboard_types`](super::dashboard_types)); a phone uses the commands of a kind too when the
-//! check has no type of it. The older commands stay, and give the same.
+//! check has no type of it.
+//! Format 9 lets a phone run the option `add_item` of a suggestion (see [`act`]): a phone that sees
+//! a `format` below 9 does not offer "Add as my item".
+//!
+//! **The older commands.** `sync-check`, `sync-objects`, `sync-put` and `sync-suggestion-steps` are
+//! all that a phone of format 8 or later needs. The commands of each kind (`sync-facts`,
+//! `sync-chats`, `sync-chat`, `sync-push-chat`, `sync-delete-chat`, `sync-suggestions`,
+//! `sync-suggestion-settle`, `-run`, `-instruct` and `-reply`, `sync-document`, `sync-dashboard`)
+//! stay for the phones from before it, and give the same. They may go 90 days after the first
+//! release of the phone app that has every kind as types: a `TestFlight` build ends after 90 days,
+//! so no iPhone has an older one then. An Android build does not end, so a phone with an older one
+//! syncs again only once the person updates it.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 8, "tokens": {"facts", "chats", "dashboard",
+//! * `sync-check` answers `{"ok": true, "format": 9, "tokens": {"facts", "chats", "dashboard",
 //!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the
 //!   same text until everything about the person is erased on the computer, and then it is
 //!   another. A phone that sees a `reset` other than the one it saw last empties itself and keeps
@@ -161,7 +172,7 @@ use crate::dashboard_numbers::Data as Activity;
 pub use super::dashboard::{PAGE_TIME, TASK_PARTS};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 8;
+pub const FORMAT: u64 = 9;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.

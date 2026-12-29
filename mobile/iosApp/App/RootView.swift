@@ -55,7 +55,7 @@ struct RootView: View {
             .onAppear {
                 suggestions.onActed { [sync] in sync.holder.syncChange() }
                 // The run of the open card has ended: a sync nobody waits for brings its final message now.
-                suggestions.onEnded { [sync] in sync.holder.checkNow() }
+                suggestions.onNews { [sync] in sync.holder.checkNow() }
                 suggestions.setOnScreen(suggestionsShown)
                 setForeground(scenePhase == .active)
             }

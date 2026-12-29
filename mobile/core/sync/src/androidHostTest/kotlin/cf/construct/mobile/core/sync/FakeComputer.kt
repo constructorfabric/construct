@@ -70,6 +70,9 @@ class FakeComputer(
     /** The reason the computer gives for every press on a suggestion; none: it does what it is asked. */
     var actError: String? = null
 
+    /** The suggestions the computer is adding as the person's items: it says so to a press of it. */
+    val adding = mutableSetOf<String>()
+
     /** What the run of a suggestion has done, by the id of the suggestion; the agent tells it from format 7. */
     val steps = mutableMapOf<String, FakeSteps>()
 
@@ -614,6 +617,7 @@ class FakeComputer(
         if (format < 4) return failure("unknown command")
         actError?.let { return failure(it) }
         val id = request["id"]!!.jsonPrimitive.content
+        if (id in adding && request["option"]?.jsonPrimitive?.content == "add_item") return failure("adding")
         val list = suggestions.orEmpty()
         val item =
             list.firstOrNull {

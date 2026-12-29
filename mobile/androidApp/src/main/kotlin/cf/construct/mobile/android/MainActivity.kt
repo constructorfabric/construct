@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         // A press on a suggestion is written down in the copy; a sync sends it now when the computer is there.
         suggestions.holder.onActed = { sync.holder.syncChange() }
         // The run of the open card has ended: a sync nobody waits for brings its final message now.
-        suggestions.steps.onEnded = { sync.holder.checkNow() }
+        suggestions.steps.onNews = { sync.holder.checkNow() }
         val appearance = Appearance(this)
         setContent {
             var theme by remember { mutableStateOf(appearance.load()) }

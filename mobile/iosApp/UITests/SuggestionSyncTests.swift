@@ -1,9 +1,9 @@
 import Network
 import XCTest
 
-/// The buttons and the field of a suggestion's card against the computer's test program, which has four suggestions. It
-/// runs the first and the third, refuses to run the second, and has no action for the last, which takes the person's
-/// words. The app checks the computer by itself only every ten minutes in this
+/// The buttons and the field of a suggestion's card against the computer's test program, which has five suggestions. It
+/// runs the first and the third, refuses to run the second, has no action for the fourth, which takes the person's
+/// words, and adds the last as the person's item. The app checks the computer by itself only every ten minutes in this
 /// run, so what a press changes within seconds was sent because of the press.
 final class SuggestionSyncTests: ComputerTestCase {
     private let working = "Construct is working on it."
@@ -28,6 +28,7 @@ final class SuggestionSyncTests: ComputerTestCase {
         try verifyAReplyGoesOnWithTheRun(fixture)
         try verifyTheFinalMessageAndClose(fixture)
         verifyARefusalAndDismiss()
+        try verifyAnItemIsAddedToMemory(fixture)
         try verifyAPressWaitsForTheComputer(fixture)
     }
 
@@ -109,6 +110,42 @@ final class SuggestionSyncTests: ComputerTestCase {
         dismiss.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["suggestion-card"].waitForNonExistence(timeout: 20))
         XCTAssertFalse(row("Tidy the old folder").exists)
+    }
+
+    /// The computer takes a while to add an item: the card waits and shows by itself how it ended, first that Memory
+    /// did not keep it, and after another press that it is done.
+    private func verifyAnItemIsAddedToMemory(_ fixture: NWEndpoint.Port) throws {
+        openCard("Book the review room", in: "New", onThePage: true)
+        XCTAssertEqual(runButton.label, "Add as my item")
+        shot("suggestion-add")
+        press(runButton)
+        verifyTheItemIsBeingAdded()
+        shot("suggestion-adding")
+        _ = try exchange("lose", with: fixture)
+        let refusal = app.staticTexts["Construct could not add it to your Memory. Try again."]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 20), "the refusal did not come by itself")
+        XCTAssertFalse(waiting.exists)
+        XCTAssertTrue(runButton.isEnabled)
+        shot("suggestion-not-kept")
+
+        press(runButton)
+        verifyTheItemIsBeingAdded()
+        XCTAssertFalse(refusal.exists)
+        _ = try exchange("keep", with: fixture)
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 20), "the end did not come by itself")
+        XCTAssertFalse(refusal.exists)
+        XCTAssertFalse(runButton.exists)
+        shot("suggestion-added")
+        back()
+        let done = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Done'")).firstMatch
+        done.tap()
+        XCTAssertTrue(row("Book the review room").waitForExistence(timeout: 10))
+    }
+
+    private func verifyTheItemIsBeingAdded() {
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["The computer adds it to your Memory. This can take up to a minute."].exists)
+        XCTAssertFalse(runButton.isEnabled)
     }
 
     /// A press while the computer is off waits on the card, also over a new start of the app, and goes when it is back.

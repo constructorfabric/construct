@@ -376,8 +376,8 @@ pub struct Suggestion {
     /// The runs before the last one, oldest first. Their sessions are the agent's own too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Run>,
-    /// The ids of the last presses of a phone that started or went on with a run here: a press
-    /// that comes again, as its answer was lost, is not done again.
+    /// The ids of the last presses of a phone that started or went on with a run here, or added
+    /// it as the person's item: a press that comes again, as its answer was lost, is not done again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presses: Vec<String>,
 }
@@ -835,8 +835,8 @@ impl Suggestions {
     }
 
     /// Closes the open suggestion `id` as kept in the profile, with `links` (the things as the
-    /// profile has them, and the commitment) as its links. Returns the suggestion after the change, `None` when no open
-    /// one has this id.
+    /// profile has them, and the commitment) as its links. `presses` are the phones' presses that
+    /// asked for it. Returns the suggestion after the change, `None` when no open one has this id.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -845,10 +845,14 @@ impl Suggestions {
         epoch: u64,
         id: &str,
         links: &[Link],
+        presses: &[String],
     ) -> io::Result<Option<Suggestion>> {
         self.change(epoch, id, |s| {
             if s.state != State::Open {
                 return false;
+            }
+            for press in presses {
+                s.take_press(Some(press));
             }
             // Kept in Memory by Construct: it stays listed as done, with its commitment.
             s.state = State::Closed;

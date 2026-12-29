@@ -42,9 +42,10 @@ final class SuggestionsModel: ObservableObject {
         holder.onActed = action
     }
 
-    /// What to do when the run of the open card has ended and the phone's copy does not have its final message yet.
-    func onEnded(_ action: @escaping () -> Void) {
-        follower.onEnded = action
+    /// What to do when a sync can bring news of the open card: its run has ended and the phone's copy does not have the
+    /// final message yet, or the computer is adding it as the person's item.
+    func onNews(_ action: @escaping () -> Void) {
+        follower.onNews = action
     }
 
     /// Whether the page is what the person sees: the run of a card is followed only then.
