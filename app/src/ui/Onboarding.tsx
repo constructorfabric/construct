@@ -497,7 +497,7 @@ function Read({
       {state === 'done' ? (
         <>
           <Say>{t('Onboarding.Ready.Text')}</Say>
-          <div className={styles.onboardingActions} id="onboarding-ready">
+          <div className={styles.onboardingPages} id="onboarding-ready">
             <Button
               id="onboarding-open-tracker"
               icon={<Clock />}

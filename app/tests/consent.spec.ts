@@ -758,7 +758,7 @@ test('a chosen tool that is not installed says so at once', async ({ session }) 
   });
 });
 
-test('the icons of the pages the first read filled are as large as the ones of other buttons', async ({
+test('the buttons of the pages the first read filled sit under the message on the left, with the icons as large as the ones of other buttons and on the line of the text', async ({
   session,
 }) => {
   const agent = standIn({ run: { state: 'done', sessions: 40 } });
@@ -767,9 +767,18 @@ test('the icons of the pages the first read filled are as large as the ones of o
     await page.locator('#consent-allow').click();
     await startRead(page);
     await expect(page.locator('#onboarding-ready')).toBeVisible();
+    const messageLeft = await page
+      .locator('#onboarding-ready')
+      .evaluate((row) => row.previousElementSibling?.getBoundingClientRect().left ?? Number.NaN);
+    const first = await page.locator('#onboarding-open-tracker').boundingBox();
+    expect(Math.abs((first?.x ?? Number.NaN) - messageLeft)).toBeLessThanOrEqual(1);
     for (const id of ['onboarding-open-tracker', 'onboarding-open-memory']) {
       const icon = await page.locator(`#${id} svg`).boundingBox();
       expect([icon?.width, icon?.height]).toEqual([16, 16]);
+      const button = await page.locator(`#${id}`).boundingBox();
+      const iconMiddle = (icon?.y ?? 0) + (icon?.height ?? 0) / 2;
+      const buttonMiddle = (button?.y ?? 0) + (button?.height ?? 0) / 2;
+      expect(Math.abs(iconMiddle - buttonMiddle)).toBeLessThanOrEqual(1);
     }
     await screenshotBothThemes(page, 'onboarding-ready');
   });
