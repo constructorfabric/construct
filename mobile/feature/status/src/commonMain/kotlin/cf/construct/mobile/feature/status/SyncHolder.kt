@@ -71,6 +71,7 @@ data class SyncState(
  *
  * Call its functions on the main thread, where [scope] runs.
  */
+@Suppress("TooManyFunctions")
 class SyncHolder(
     private val syncer: Syncer,
     private val scope: CoroutineScope,
@@ -135,9 +136,19 @@ class SyncHolder(
      * The person did something the computer is to get now (a press on a suggestion): a sync they wait for. During a
      * sync, which reads what waits at its start, another one follows it; one that misses the computer is not followed.
      */
-    fun syncChange() {
+    fun syncChange() = change(waits = true)
+
+    /**
+     * Like [syncChange], for what the person does not wait for: a message of a chat goes to the computer now and the
+     * page says nothing about it. While the app is not in the foreground it goes when the app comes back.
+     */
+    fun sendChange() {
+        if (ticker != null) change(waits = false)
+    }
+
+    private fun change(waits: Boolean) {
         again = running?.isActive == true
-        syncNow()
+        request(waits)
     }
 
     /**

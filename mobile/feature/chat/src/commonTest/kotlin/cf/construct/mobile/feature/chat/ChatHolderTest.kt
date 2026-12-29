@@ -177,6 +177,49 @@ class ChatHolderTest {
         }
 
     @Test
+    fun aMessageItsAnswerAndADeletedChatEachAskForASync() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope, deltaDelayMillis = 100))
+            var asked = 0
+            holder.onActed = { asked++ }
+            holder.newChat()
+            holder.send("A new question")
+            assertEquals(0, asked, "nothing is saved yet")
+            runCurrent()
+            assertEquals(1, asked, "the message is saved, the answer still runs")
+            assertTrue(holder.state.value.answering)
+
+            holder.stop()
+            runCurrent()
+            assertFalse(holder.state.value.answering)
+            assertEquals(2, asked, "what there is of the answer is saved")
+
+            holder.delete(
+                holder.state.value.thread.id,
+            )
+            runCurrent()
+            assertEquals(3, asked)
+        }
+
+    @Test
+    fun aMessageThatWasNotSavedAsksForNoSync() =
+        runTest {
+            val fake = FakeConstruct(backgroundScope)
+            val construct =
+                object : Construct by fake {
+                    override suspend fun sendMessage(input: ChatInput): Outcome<Unit> = Outcome.Failed("busy")
+                }
+            val holder = holder(construct)
+            var asked = 0
+            holder.onActed = { asked++ }
+            holder.send("A new question")
+            runCurrent()
+
+            assertEquals(ChatReply.Failed("busy"), holder.state.value.thread.reply)
+            assertEquals(0, asked)
+        }
+
+    @Test
     fun retryReusesThePersistedUnansweredTurnEvenAfterAToolLine() =
         runTest {
             val fake = FakeConstruct(backgroundScope)

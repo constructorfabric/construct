@@ -43,6 +43,9 @@ class ChatHolder(
     private var appendedUserTurn = false
     private var messagesAtSend = emptyList<ChatMessage>()
 
+    /** Called when the copy holds something new for the computer: a message, an answer or a deleted chat. */
+    var onActed: () -> Unit = {}
+
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { construct.chatEvents.collect(::onEvent) }
         // A sync changes the list under a page that is open: the list is read again on each signal. The first
@@ -237,6 +240,7 @@ class ChatHolder(
                     mutable.update { it.copy(thread = ChatThread(keyNote = true), draft = "") }
                     loadList()
                     mutable.update { it.copy(deleting = false) }
+                    onActed()
                 }
 
                 is Outcome.Failed -> {
@@ -284,6 +288,7 @@ class ChatHolder(
                 started = true
                 updateThread { it.copy(id = event.conversation, title = it.title.ifEmpty { retryText }) }
                 refreshList()
+                onActed()
             }
 
             is ChatEvent.Delta -> {
@@ -344,6 +349,7 @@ class ChatHolder(
             )
         }
         refreshList()
+        if (started) onActed()
     }
 
     private fun updateThread(transform: (ChatThread) -> ChatThread) {

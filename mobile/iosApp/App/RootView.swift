@@ -108,6 +108,8 @@ struct RootView: View {
                     settings: composition.modelSettings,
                     settingsChanges: composition.modelSettingsDidCommit.eraseToAnyPublisher(),
                     active: selected == .chat,
+                    // A message, an answer or a deleted chat goes to the computer now, without a word on the page.
+                    onActed: { [sync] in sync.holder.sendChange() },
                     openSettings: { selected = .settings },
                     pageExtraOpen: $suggestionsOpen,
                     barExtra: {
