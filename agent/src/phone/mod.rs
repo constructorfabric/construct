@@ -43,6 +43,8 @@
 
 pub mod act;
 pub mod chat_types;
+mod dashboard;
+pub mod dashboard_types;
 pub mod delete;
 pub mod live;
 mod memory;
