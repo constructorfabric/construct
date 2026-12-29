@@ -37,6 +37,7 @@ const weekTasks: readonly Task[] = [
   },
   {
     name: 'Draft Q1 roadmap',
+    product: 'Q1 Planning',
     project: 'Q1 planning',
     activity: 'Planning',
     ticket: 'PLAN-31',
@@ -351,7 +352,7 @@ test('the Time tracker shows the week: time spent by projects and the tasks', as
     // The tasks, longest first, with their project, activity and ticket.
     const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
     await expect(tasks).toHaveCount(9);
-    // The whole line of a task: with a product it leads the meta line, with none nothing does.
+    // The whole line of a task: with a product it leads the meta line, with none or the project's own name nothing does.
     await expect(tasks.first()).toHaveText(
       /^Fix iOS login bug\s*Atlas · Mobile app · Development · MOB-214\s*6 h 10 min$/,
     );
@@ -363,6 +364,8 @@ test('the Time tracker shows the week: time spent by projects and the tasks', as
     );
 
     await screenshotBothThemes(page, 'time-tracker-week');
+    await tasks.nth(1).scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-task-lines');
     // The window asks for each block by its id, with the seven days of the week.
     expect(agent.requests.some((r) => r.widget === 'time-spent' && r.days.length === 7)).toBe(true);
   });

@@ -15,6 +15,7 @@ import {
   spentRows,
   spentTabs,
   splitAtRecommendations,
+  taskPlaces,
   tasksCsv,
   tasksOf,
   trackerLabel,
@@ -536,5 +537,16 @@ describe('where the recommendations stand among the widgets', () => {
 
   it('has nothing to move for a page with no widgets', () => {
     expect(splitAtRecommendations([])).toEqual({ above: [], below: [] });
+  });
+});
+
+describe('the places a task line names', () => {
+  it.each([
+    [{ product: 'Atlas', project: 'Mobile app' }, ['Atlas', 'Mobile app']],
+    [{ product: '', project: 'Mobile app' }, ['Mobile app']],
+    [{ product: 'Construct', project: 'Construct' }, ['Construct']],
+    [{ product: ' construct ', project: 'Construct' }, ['Construct']],
+  ])('%o names %o', (task, places) => {
+    expect(taskPlaces(task)).toEqual(places);
   });
 });
