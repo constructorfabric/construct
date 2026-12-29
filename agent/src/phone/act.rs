@@ -21,7 +21,7 @@
 //! the suggestion as it is now. Without it the phone cannot tell a run that ended from one that
 //! never began, and the agent would run twice.
 //!
-//! **Answer.** `{"ok": true, "format": 6, "id", "suggestion"}`. `suggestion` is the suggestion as
+//! **Answer.** `{"ok": true, "format": 7, "id", "suggestion"}`. `suggestion` is the suggestion as
 //! the computer keeps it now, as the `suggestion` item `sync-suggestions` gives, so a phone shows
 //! the result at once; it is `null` when the suggestion is in no list any more (it was dismissed,
 //! or closed with nothing done), and the phone drops it. The next `sync-suggestions` has the same

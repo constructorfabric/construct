@@ -2083,6 +2083,31 @@ impl Suggester {
         }
     }
 
+    /// The suggestion with this id, and what its last run has done after the entry numbered `after`.
+    /// A run whose steps are not kept has no entries.
+    #[must_use]
+    pub fn steps(&self, id: &str, after: u64) -> Option<(Suggestion, progress::Page)> {
+        let suggestion = self.inner.store.get(id)?;
+        let session = suggestion
+            .run
+            .as_ref()
+            .map(|r| r.session.clone())
+            .unwrap_or_default();
+        let kept = lock(&self.inner.progress)
+            .get(id)
+            .filter(|p| p.session() == session)
+            .cloned();
+        let page = kept.map_or_else(
+            || progress::Page {
+                session,
+                last: 0,
+                entries: Vec::new(),
+            },
+            |p| p.since(after),
+        );
+        Some((suggestion, page))
+    }
+
     /// The `suggestion-progress` command as one JSON line: what the last run of a suggestion has
     /// done. The argument is the id, or `{"id", "after"}` for the entries that came after the one
     /// numbered `after`. The answer is `{"running", "session", "last", "entries"}`: whether the
@@ -2108,25 +2133,11 @@ impl Suggester {
         if id.is_empty() {
             return error_response("a progress request needs an id");
         }
-        let Some(suggestion) = self.inner.store.get(id) else {
+        let Some((suggestion, page)) = self.steps(id, request.after) else {
             return error_response("no suggestion has this id");
         };
-        let running = suggestion.is_running();
-        let session = suggestion.run.map(|r| r.session).unwrap_or_default();
-        let kept = lock(&self.inner.progress)
-            .get(id)
-            .filter(|p| p.session() == session)
-            .cloned();
-        let page = kept.map_or_else(
-            || progress::Page {
-                session,
-                last: 0,
-                entries: Vec::new(),
-            },
-            |p| p.since(request.after),
-        );
         json!({
-            "running": running,
+            "running": suggestion.is_running(),
             "session": page.session,
             "last": page.last,
             "entries": page.entries,

@@ -36,6 +36,9 @@ data class SyncRecord(
 /** The first format of the computer that takes the person's words on a suggestion with the id of the press. */
 const val FORMAT_WORDS = 6
 
+/** The first format of the computer that tells the steps of a run while it goes. */
+const val FORMAT_STEPS = 7
+
 /**
  * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
  * computer holds, which decides what is still to be fetched. [timed] is false for a chat copied before the lines had

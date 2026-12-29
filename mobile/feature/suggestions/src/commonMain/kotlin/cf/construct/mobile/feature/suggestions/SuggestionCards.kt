@@ -24,7 +24,6 @@ internal fun rowOf(
         title = suggestion.what,
         where = whereText(suggestion, now, zone, onCard = false),
         note = if (working) RowNote.WORKING else loggedNote(suggestion),
-        latest = if (working) suggestion.run?.message.orEmpty() else "",
         waiting = act != null && act.refused == null,
     )
 }
@@ -58,7 +57,6 @@ internal fun cardOf(
         note = if (group == SuggestionGroup.IN_PROGRESS) RowNote.WORKING else note,
         problem = problemText(suggestion),
         answer = if (run?.status == RunStatus.DONE) run.message else "",
-        working = if (group == SuggestionGroup.IN_PROGRESS) run?.message.orEmpty() else "",
         skills = if (run?.status == RunStatus.DONE) run.skills else emptyList(),
         options = optionsOf(suggestion),
         cut = suggestion.cut,

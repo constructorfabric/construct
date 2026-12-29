@@ -77,7 +77,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private val suggestions: SuggestionsViewModel by viewModels {
-        viewModelFactory { initializer { SuggestionsViewModel((application as ConstructApp).construct) } }
+        viewModelFactory {
+            initializer {
+                val app = application as ConstructApp
+                SuggestionsViewModel(app.construct, app.stepsReader)
+            }
+        }
     }
 
     // Made when the person first opens the page; the activity flushes its cookies and takes the page's text off the
@@ -156,6 +161,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // A press on a suggestion is written down in the copy; a sync sends it now when the computer is there.
         suggestions.holder.onActed = { sync.holder.syncChange() }
+        // The run of the open card has ended: a sync nobody waits for brings its final message now.
+        suggestions.steps.onEnded = { sync.holder.checkNow() }
         val appearance = Appearance(this)
         setContent {
             var theme by remember { mutableStateOf(appearance.load()) }

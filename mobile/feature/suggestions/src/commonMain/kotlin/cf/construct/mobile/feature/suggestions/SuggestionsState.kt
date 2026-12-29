@@ -14,8 +14,6 @@ data class SuggestionRow(
     /** "Seen in Claude Code, 2 h ago", or "From your Time tracker, 2 h ago". */
     val where: String,
     val note: RowNote,
-    /** What the run is doing now (its last message), for a row in progress; empty when it has said nothing. */
-    val latest: String,
     /** True while the person's press on it waits for the computer. */
     val waiting: Boolean = false,
 )
@@ -66,8 +64,6 @@ data class SuggestionCard(
     val problem: String,
     /** What the run ended with, for a done card; empty when it said nothing. */
     val answer: String,
-    /** What the run is doing now, for a card in progress; empty when it said nothing. */
-    val working: String,
     /** The skills the finished run used; empty when it used none or the card is not done. */
     val skills: List<String>,
     /** What Construct can do, for a card that is new. */

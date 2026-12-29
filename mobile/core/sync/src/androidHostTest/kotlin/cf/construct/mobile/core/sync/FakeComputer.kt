@@ -69,6 +69,15 @@ class FakeComputer(
     /** The reason the computer gives for every press on a suggestion; none: it does what it is asked. */
     var actError: String? = null
 
+    /** What the run of a suggestion has done, by the id of the suggestion; the agent tells it from format 7. */
+    val steps = mutableMapOf<String, FakeSteps>()
+
+    class FakeSteps(
+        val session: String,
+        val entries: List<JsonObject>,
+        val running: Boolean = true,
+    )
+
     class FakeChat(
         var title: String,
         val started: String,
@@ -155,6 +164,10 @@ class FakeComputer(
 
             "sync-suggestion-settle", "sync-suggestion-run", "sync-suggestion-instruct", "sync-suggestion-reply" -> {
                 act(command, request)
+            }
+
+            "sync-suggestion-steps" -> {
+                stepsAnswer(request)
             }
 
             "sync-document" -> {
@@ -405,6 +418,27 @@ class FakeComputer(
             put("format", format)
             put("id", id)
             put("suggestion", suggestions.orEmpty().firstOrNull { it["id"]?.jsonPrimitive?.content == id } ?: JsonNull)
+        }
+    }
+
+    /** The steps after the one the phone has, [pageSize] to an answer. */
+    private fun stepsAnswer(request: JsonObject): JsonObject {
+        val told = steps[request["id"]!!.jsonPrimitive.content]?.takeIf { format >= 7 }
+        val left = told?.entries.orEmpty().filter { (it.number("seq") ?: 0) > request["after"]!!.jsonPrimitive.int }
+        val page = left.take(pageSize)
+        return if (told == null) {
+            failure("no open suggestion")
+        } else {
+            buildJsonObject {
+                put("ok", true)
+                put("format", format)
+                put("id", request["id"]!!)
+                put("running", told.running)
+                put("session", told.session)
+                put("last", page.lastOrNull()?.number("seq") ?: told.entries.size)
+                put("more", left.size > page.size)
+                put("entries", JsonArray(page))
+            }
         }
     }
 

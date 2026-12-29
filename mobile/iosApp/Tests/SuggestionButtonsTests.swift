@@ -20,7 +20,7 @@ final class SuggestionButtonsTests: XCTestCase {
         SuggestionCard(
             id: "s1", title: "Reply to Maria", byline: "From Maria Ivanova", group: .theNew, summary: "", where: "",
             quote: "", linked: [], known: [], timeNote: "", timeLines: [], note: .none, problem: "", answer: "",
-            working: "", skills: [], options: options, cut: false, canSettle: canSettle, waiting: waiting,
+            skills: [], options: options, cut: false, canSettle: canSettle, waiting: waiting,
             waitingFor: waitingFor, waitingWords: waitingWords, refused: refused, words: words, draft: draft
         )
     }

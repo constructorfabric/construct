@@ -138,6 +138,7 @@ private fun ChatPage(
                         onWords = suggestions.holder::edit,
                         onSend = suggestions.holder::sendWords,
                     ),
+                steps = suggested.steps,
             )
         }
 

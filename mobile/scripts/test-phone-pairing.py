@@ -468,15 +468,31 @@ def sync_suggestions():
                        choices=[{"id": "dismiss", "label": "Dismiss", "does": "Puts the suggestion away."}])]
 
 
-def finish_runs(path):
-    """Ends every run that is going in the data file, as the computer does when its agent has answered."""
+# What a run does each time the test asks for work, more than the card shows at once.
+WORK = (("text", "I will look at the last deck first."), ("tool", "Reading decks/pricing.md"),
+        ("tool", "Searching for March prices"), ("tool", "Reading prices/march.csv"),
+        ("text", "Two prices changed since the last deck."), ("tool", "Writing decks/pricing.md"))
+
+
+def change_runs(path, change):
+    """Changes every suggestion whose run is going in the data file: `work_on` it, or `finish` it."""
     data = json.loads(path.read_text())
     for suggestion in data["suggestions"]:
         if suggestion.get("run", {}).get("status") == "running":
-            suggestion["run"].update(status="done", message="The deck is in your drafts.")
+            change(suggestion)
     part = path.with_suffix(".finish")
     part.write_text(json.dumps(data))
     part.replace(path)
+
+
+def work_on(suggestion):
+    """The run has done more, as the computer tells while its agent works."""
+    suggestion.setdefault("steps", []).extend({"kind": kind, "text": text} for kind, text in WORK)
+
+
+def finish(suggestion):
+    """The run has ended, as on the computer when its agent has answered."""
+    suggestion["run"].update(status="done", message="The deck is in your drafts.")
 
 
 def write_sync_data(path, chats, facts=None, sessions=None, hidden=(), suggestions=None):
@@ -573,7 +589,8 @@ def serve_files(device, process, answer):
 def verify_sync(args, device, dashboard=False, suggestions=False):
     """The sync test: the program serves the data file, and the test asks the script to add a chat, stop and restart.
     With `dashboard` the file holds sessions too, and the test asks what the page must show for them (`expect`). With
-    `suggestions` it holds suggestions, and the test asks the script to end the runs it started (`finish`)."""
+    `suggestions` it holds suggestions, and the test asks the script to go on with the runs it started (`work`) and to end
+    them (`finish`)."""
     protected = set()
     digests = set()
     sessions, expectation = dashboard_sessions() if dashboard else ([], "")
@@ -592,8 +609,8 @@ def verify_sync(args, device, dashboard=False, suggestions=False):
         def answer(command):
             if command == "offer" and device.offer_in_command:
                 return offer["address"] + "\n" + offer["code"]
-            if command == "finish" and suggestions:
-                finish_runs(data)
+            if command in ("work", "finish") and suggestions:
+                change_runs(data, work_on if command == "work" else finish)
                 return "ready"
             if command == "chat":
                 chats.append(sync_chat("c5", "A chat from the computer"))

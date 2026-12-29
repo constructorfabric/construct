@@ -2,7 +2,7 @@
 //! and a cheap check whether any of them changed.
 //!
 //! **Format.** Every answer to a command that lists (every one but the check, the document, and the
-//! commands that write) is `{"ok": true, "format": 6, "token": "...", "items": [...], "next": n}`.
+//! commands that write) is `{"ok": true, "format": 7, "token": "...", "items": [...], "next": n}`.
 //! Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
@@ -21,10 +21,12 @@
 //! Format 6 adds `press`, the id of a press, to what starts the agent (see [`act`]), and
 //! `reply_failed` to the `run` of a `suggestion`: a phone that sees a `format` below 6 does not send
 //! the one, for an older computer takes no key it does not know.
+//! Format 7 adds the command `sync-suggestion-steps` (see [`steps`]): a phone that sees a `format`
+//! below 7 shows no steps of a run.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 6, "tokens": {"facts", "chats", "dashboard",
+//! * `sync-check` answers `{"ok": true, "format": 7, "tokens": {"facts", "chats", "dashboard",
 //!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the
 //!   same text until everything about the person is erased on the computer, and then it is
 //!   another. A phone that sees a `reset` other than the one it saw last empties itself and keeps
@@ -137,6 +139,7 @@ use connectors::{Record, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::steps::{self, Steps};
 use super::{act, delete, push};
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
@@ -145,7 +148,7 @@ use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 6;
+pub const FORMAT: u64 = 7;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.
@@ -247,6 +250,15 @@ pub trait Data: Send + Sync {
     /// # Errors
     /// With a fixed reason when there are none to give now: the suggester is off.
     fn suggestions(&self) -> Result<Vec<Value>, Reason> {
+        Err("suggestions unavailable")
+    }
+
+    /// The steps of the run of a suggestion after the one numbered `after` (see [`steps`]).
+    ///
+    /// # Errors
+    /// With a fixed reason when there are none to give: the suggester is off, or the suggestion is
+    /// in no list.
+    fn suggestion_steps(&self, _id: &str, _after: u64) -> Result<Steps, Reason> {
         Err("suggestions unavailable")
     }
 
@@ -355,6 +367,7 @@ pub fn handles(command: &str) -> bool {
             | "sync-suggestion-run"
             | "sync-suggestion-instruct"
             | "sync-suggestion-reply"
+            | "sync-suggestion-steps"
             | "sync-document"
             | "sync-dashboard"
     )
@@ -1143,6 +1156,9 @@ impl Engine {
                 &|| self.erasure_count(),
                 request,
             );
+        }
+        if command == "sync-suggestion-steps" {
+            return steps::answer(self.data.as_ref(), self.is_erasing(), request);
         }
         let Some(ask) = read_ask(request) else {
             return failure("invalid sync request");
