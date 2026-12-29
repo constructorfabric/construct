@@ -34,11 +34,11 @@ describe('what a setup takes', () => {
       'I will read 59 sessions from the last 30 days. This takes about 20 to 55 minutes.';
     expect(estimateTexts(ready(plan))).toEqual([
       time,
-      'It uses the limits of your Claude Team plan, the same ones as your own work with Claude.',
+      'It uses about 2.8M to 10.2M tokens from the limits of your Claude Team plan, the same ones as your own work with Claude.',
     ]);
     expect(estimateTexts(ready({ kind: 'key' }))).toEqual([
       time,
-      'This is real money: about $25 to $74, paid through the API key or the provider your Claude Code uses.',
+      'This is real money: about $25 to $74 for about 2.8M to 10.2M tokens, paid through the API key or the provider your Claude Code uses.',
     ]);
     expect(estimateTexts(ready({ kind: 'model' }))).toEqual([
       time,
@@ -46,7 +46,7 @@ describe('what a setup takes', () => {
     ]);
     expect(estimateTexts(ready({ kind: 'account' }))).toEqual([
       time,
-      'It runs on your Claude Code. With a subscription it uses the limits of your plan. With an API key you pay about $25 to $74.',
+      'It uses about 2.8M to 10.2M tokens of your Claude Code. With a subscription they come from the limits of your plan. With an API key you pay about $25 to $74.',
     ]);
   });
 
