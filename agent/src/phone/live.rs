@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::act::{Act, Asked};
+use super::steps::{GONE, Steps};
 use super::sync::{ChatRead, Data, FactsRead, ProfileRead, Reason, chat_read};
 use crate::chat::from_phone::{Push, Taken};
 use crate::chat::{Chat, Link};
@@ -257,6 +258,16 @@ impl Data for Live {
             .iter()
             .map(super::suggestions::item)
             .collect())
+    }
+
+    fn suggestion_steps(&self, id: &str, after: u64) -> Result<Steps, Reason> {
+        let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
+        let (suggestion, page) = suggest.steps(id, after).ok_or(GONE)?;
+        if !suggestion.is_listed() {
+            return Err(GONE);
+        }
+        let running = suggestion.is_running();
+        Ok(Steps { running, page })
     }
 
     fn act_on_suggestion(&self, asked: &Asked<'_>) -> Result<Option<Value>, Reason> {

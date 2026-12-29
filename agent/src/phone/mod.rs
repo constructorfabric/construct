@@ -48,6 +48,7 @@ pub mod paired;
 pub mod pairing;
 pub mod push;
 mod service;
+pub mod steps;
 pub mod suggestions;
 pub mod sync;
 mod tls;

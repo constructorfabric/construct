@@ -16,6 +16,7 @@ use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::chat::{Chat, Deadlines, Link};
+use construct_agent::phone::MAX_LINE;
 use construct_agent::phone::live::Live;
 use construct_agent::phone::sync::{Data, Engine, Zone};
 use construct_agent::settings::{Settings, Update};
@@ -90,6 +91,8 @@ struct Gate {
     works: Works,
     /// The prompts of the replies the agent got.
     resumed: std::sync::Mutex<Vec<String>>,
+    /// The transcript of the run that goes, for a test to put steps in.
+    progress: std::sync::Mutex<Option<Progress>>,
     /// Where the store of the suggestions writes before it renames: a folder here stops it.
     tmp: PathBuf,
 }
@@ -108,8 +111,9 @@ impl Agent for Gate {
         _: &Path,
         _: &str,
         stop: &CancellationToken,
-        _: &Progress,
+        progress: &Progress,
     ) -> Result<Report, String> {
+        *self.progress.lock().unwrap() = Some(progress.clone());
         self.started.store(true, Ordering::SeqCst);
         self.starts.fetch_add(1, Ordering::SeqCst);
         match &self.works {
@@ -232,6 +236,7 @@ impl Rig {
             stopped: AtomicBool::new(false),
             works,
             resumed: std::sync::Mutex::default(),
+            progress: std::sync::Mutex::default(),
             tmp: root.join("data").join("suggestions.tmp"),
         });
         if runs {
@@ -303,11 +308,40 @@ impl Rig {
             .await
     }
 
+    /// The steps of the run after the one numbered `after`.
+    async fn steps(&self, after: u64) -> Value {
+        self.ask(json!({"cmd": "sync-suggestion-steps", "id": self.id, "after": after}))
+            .await
+    }
+
+    /// The agent of the run that goes says `text`.
+    fn says(&self, text: &str) {
+        let line = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": text}
+        ]}});
+        let progress = self.gate.progress.lock().unwrap();
+        progress
+            .as_ref()
+            .unwrap()
+            .read(&line.to_string(), Path::new("/w"));
+    }
+
     /// The items of `sync-suggestions`.
     async fn listed(&self) -> Vec<Value> {
         let page = self.ask(json!({"cmd": "sync-suggestions"})).await;
         assert_eq!(page["ok"], true, "{page}");
         page["items"].as_array().unwrap().clone()
+    }
+
+    /// Waits until the agent works.
+    async fn until_started(&self) {
+        for _ in 0..200 {
+            if self.gate.progress.lock().unwrap().is_some() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the agent never started");
     }
 
     /// Waits until the run of the suggestion is `status`.
@@ -385,7 +419,7 @@ async fn dismissing_takes_a_suggestion_out_of_every_list() {
     let answer = rig.settle("dismissed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 6, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 7, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -404,7 +438,7 @@ async fn closing_a_suggestion_that_did_nothing_takes_it_out_of_every_list() {
     let answer = rig.settle("closed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 6, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 7, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
 }
@@ -414,7 +448,7 @@ async fn a_run_goes_on_after_the_answer_and_its_end_is_in_the_list() {
     let rig = Rig::new(true).await;
     let answer = rig.run("do_it").await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 6);
+    assert_eq!(answer["format"], 7);
     assert_eq!(answer["id"], rig.id);
     // The answer came while the agent works, with the run going and none of the computer's own
     // bookkeeping of it.
@@ -685,7 +719,7 @@ async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
     rig.run_is(RunStatus::Done).await;
     let answer = rig.ask(reply).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 6);
+    assert_eq!(answer["format"], 7);
     rig.run_is(RunStatus::Done).await;
     let items = rig.listed().await;
     assert_eq!(items[0]["run"]["message"], "again");
@@ -728,7 +762,7 @@ async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_f
     assert!(!rig.gate.started.load(Ordering::SeqCst));
     let answer = rig.ask(instruct(QUOTE)).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 6);
+    assert_eq!(answer["format"], 7);
     assert_eq!(answer["id"], rig.id);
     assert_eq!(answer["suggestion"]["run"]["status"], "running", "{answer}");
     assert_eq!(
@@ -848,4 +882,99 @@ async fn a_reply_that_fails_leaves_the_message_and_says_why_until_the_next_one()
         "The agent lost the session"
     );
     assert!(!items[0]["run"].to_string().contains(QUOTE));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_reads_the_steps_of_a_run_as_it_goes() {
+    let rig = Rig::new(true).await;
+    // Nothing ran yet: that is no error, for the card is open before the press.
+    let none = rig.steps(0).await;
+    assert_eq!(none["ok"], true, "{none}");
+    assert_eq!(none["running"], false, "{none}");
+    assert_eq!(none["entries"], json!([]), "{none}");
+
+    rig.run("do_it").await;
+    rig.until_started().await;
+    rig.says("Reading the notes.");
+    rig.says("Writing the export.");
+    let steps = rig.steps(0).await;
+    assert_eq!(
+        steps,
+        json!({"ok": true, "format": 7, "id": rig.id, "running": true, "session": "gate-1",
+        "last": 2, "more": false, "entries": [
+            {"seq": 1, "kind": "text", "text": "Reading the notes."},
+            {"seq": 2, "kind": "text", "text": "Writing the export."},
+        ]})
+    );
+    let later = rig.steps(1).await;
+    assert_eq!(later["entries"].as_array().unwrap().len(), 1, "{later}");
+    assert_eq!(later["entries"][0]["seq"], 2, "{later}");
+    let same = rig.steps(2).await;
+    assert_eq!(same["entries"], json!([]), "{same}");
+    assert_eq!(same["last"], 2, "{same}");
+
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    let ended = rig.steps(2).await;
+    assert_eq!(ended["running"], false, "{ended}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn many_steps_come_in_answers_that_each_fit_a_line() {
+    let rig = Rig::new(true).await;
+    rig.run("do_it").await;
+    rig.until_started().await;
+    // Quotes and line ends take two bytes each on the wire, and the letters two in UTF-8.
+    for n in 0..60 {
+        rig.says(&format!("{n} {}", "\"\né".repeat(250)));
+    }
+    let (mut after, mut seen, mut answers) = (0, Vec::new(), 0);
+    loop {
+        let page = rig.steps(after).await;
+        assert!(
+            page.to_string().len() < MAX_LINE,
+            "{}",
+            page.to_string().len()
+        );
+        let entries = page["entries"].as_array().unwrap();
+        assert!(!entries.is_empty());
+        seen.extend(entries.iter().map(|e| e["seq"].as_u64().unwrap()));
+        after = page["last"].as_u64().unwrap();
+        assert_eq!(Some(&after), seen.last());
+        answers += 1;
+        if page["more"] == false {
+            break;
+        }
+    }
+    assert!(answers > 1);
+    // The transcript keeps the latest ones, and they came once and in order.
+    assert_eq!(after, 60);
+    assert!(seen.windows(2).all(|two| two[0] + 1 == two[1]), "{seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn steps_are_not_told_of_what_the_phone_has_no_card_of() {
+    let rig = Rig::new(true).await;
+    for wrong in [
+        json!({"cmd": "sync-suggestion-steps"}),
+        json!({"cmd": "sync-suggestion-steps", "id": rig.id}),
+        json!({"cmd": "sync-suggestion-steps", "id": " ", "after": 0}),
+        json!({"cmd": "sync-suggestion-steps", "id": rig.id, "after": -1}),
+        json!({"cmd": "sync-suggestion-steps", "id": rig.id, "after": "0"}),
+        json!({"cmd": "sync-suggestion-steps", "id": rig.id, "after": 0, "token": "t"}),
+    ] {
+        let answer = rig.ask(wrong.clone()).await;
+        assert_eq!(answer, json!({"error": "invalid sync request"}), "{wrong}");
+    }
+    let unknown = rig
+        .ask(json!({"cmd": "sync-suggestion-steps", "id": "none", "after": 0}))
+        .await;
+    assert_eq!(unknown, json!({"error": "no open suggestion"}));
+
+    rig.erasing.store(true, Ordering::SeqCst);
+    assert_eq!(rig.steps(0).await, json!({"error": "erasing"}));
+    rig.erasing.store(false, Ordering::SeqCst);
+
+    rig.settle("dismissed").await;
+    assert_eq!(rig.steps(0).await, json!({"error": "no open suggestion"}));
 }

@@ -45,7 +45,8 @@
 //! A file with `"suggestions"` (a list of `suggestion` items, see `construct_agent::phone::suggestions`)
 //! also answers `sync-suggestions` and takes a close, a dismiss and a run of one, with the rules of the
 //! agent. No agent runs: a run stays `running` until the test writes its end into the file. A suggestion
-//! with `"no_folder": true` refuses its run as a computer that knows no folder to work in does.
+//! with `"no_folder": true` refuses its run as a computer that knows no folder to work in does. What a run
+//! has done is its `"steps"`, a list of `{"kind", "text"}` the test writes too; a reply adds its own.
 //!
 //! The output is one `name: value` line each, `payload`, `address`, `code`, `fingerprint` and
 //! `dir`, then `ready`, flushed, as the last line before the program waits.
@@ -68,16 +69,20 @@ mod unix {
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::Data as Activity;
     use construct_agent::phone::act::{Act, Asked};
+    use construct_agent::phone::steps::Steps;
     use construct_agent::phone::sync::{
         ChatRead, Data, Engine, FactsRead, Reason, Zone, local_calendar,
     };
     use construct_agent::phone::{Service, lan_address};
+    use construct_agent::suggest::progress::{Entry, Kind, Page};
     use serde_json::{Value, json};
 
     /// The mark of a suggestion in the file whose run is refused; the phone never sees it.
     const NO_FOLDER: &str = "no_folder";
     /// The ids of the presses the computer did on a suggestion, which its items do not have.
     const PRESSES: &str = "presses";
+    /// What the run of a suggestion has done, which `sync-suggestion-steps` gives and its items do not have.
+    const STEPS: &str = "steps";
 
     /// Made-up data, read from the file again at every call.
     struct FileData(PathBuf);
@@ -150,6 +155,7 @@ mod unix {
         if let Some(item) = suggestion.as_object_mut() {
             item.remove(NO_FOLDER);
             item.remove(PRESSES);
+            item.remove(STEPS);
         }
         suggestion
     }
@@ -361,6 +367,39 @@ mod unix {
                 .collect())
         }
 
+        fn suggestion_steps(&self, id: &str, after: u64) -> Result<Steps, Reason> {
+            let file = self.read()?;
+            let suggestion = file["suggestions"]
+                .as_array()
+                .ok_or("suggestions unavailable")?
+                .iter()
+                .find(|s| s["id"] == id)
+                .ok_or("no open suggestion")?;
+            let entries: Vec<Entry> = suggestion[STEPS]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .zip(1..)
+                .map(|(step, seq)| Entry {
+                    seq,
+                    kind: match step["kind"].as_str() {
+                        Some("reply") => Kind::Reply,
+                        Some("text") => Kind::Text,
+                        _ => Kind::Tool,
+                    },
+                    text: step["text"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect();
+            Ok(Steps {
+                running: suggestion["run"]["status"] == "running",
+                page: Page {
+                    session: format!("session-{id}"),
+                    last: entries.last().map_or(0, |e| e.seq),
+                    entries: entries.into_iter().filter(|e| e.seq > after).collect(),
+                },
+            })
+        }
+
         /// Does what the phone asked in the file, with the rules of the agent: a suggestion that is dismissed, or
         /// closed with nothing done, is in no list any more.
         fn act_on_suggestion(&self, asked: &Asked<'_>) -> Result<Option<Value>, Reason> {
@@ -402,7 +441,16 @@ mod unix {
                 Act::Reply(_) if !matches!(status, "done" | "failed") => {
                     return Err("no run to reply to");
                 }
-                Act::Reply(_) => suggestion["run"]["status"] = json!("running"),
+                Act::Reply(_) => {
+                    suggestion["run"]["status"] = json!("running");
+                    if suggestion[STEPS].is_null() {
+                        suggestion[STEPS] = json!([]);
+                    }
+                    let steps = suggestion[STEPS].as_array_mut();
+                    steps
+                        .ok_or("suggestions unavailable")?
+                        .push(json!({ "kind": "reply" }));
+                }
                 Act::Run(_) | Act::Instruct(_) => {
                     let option = match act {
                         Act::Run(option) => option,
