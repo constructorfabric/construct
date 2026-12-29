@@ -13,11 +13,14 @@ import cf.construct.mobile.core.connection.phoneConnectionOver
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.keys.fakePairingSecret
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
+import cf.construct.mobile.core.model.RunStatus
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -483,6 +486,59 @@ class RealAgentSyncTest {
 
         assertEquals(listOf("Look", UNKNOWN_ITEM_LINE), copy.messages("c1")?.map { it.text })
     }
+
+    @Test
+    fun aTypeThatOnlyTheTestKnowsGoesBothWaysWithTheRealComputer() {
+        val data = data("a").apply { notes = noteTexts("n1" to "Buy milk") }.write()
+        val notes = Notes(copy)
+        engine = SyncEngine(counting(phone), copy, types = listOf(notes), sources = listOf(notes))
+        pair(start("a", data))
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(mapOf("n1" to "Buy milk"), notes.held)
+
+        notes.waiting["n2"] = "Call Anna"
+        assertEquals(SyncResult.Done, sync())
+
+        // The computer has what the phone wrote, and the phone reads both back.
+        val written = Json.parseToJsonElement(data.file.readText()).jsonObject["notes"]
+        assertEquals(noteTexts("n1" to "Buy milk", "n2" to "Call Anna"), written)
+        assertEquals(mapOf("n1" to "Buy milk", "n2" to "Call Anna"), notes.held)
+        assertTrue(notes.waiting.isEmpty())
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+    }
+
+    @Test
+    fun aPressGoesToTheRealComputerOnceAndTheCardComesBack() {
+        val card =
+            Json.parseToJsonElement(
+                """{"kind":"suggestion","id":"s1","ask":"request","from":"Anna","what":"Fix the export",""" +
+                    """"state":"open","choices":[{"id":"do_it","label":"Do it","does":"Fixes it."}]}""",
+            )
+        val data = data("a").apply { suggestions = listOf(card.jsonObject) }.write()
+        pair(start("a", data))
+        assertEquals(SyncResult.Done, sync())
+        assertEquals("Fix the export", copy.suggestions().single().what)
+
+        copy.requestSuggestionAct("s1", SuggestionAct(ActKind.RUN, "do_it"), "t1", press = "p1")
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check", "sync-put", "sync-check", "sync-objects"), asked)
+        val run = copy.suggestions().single().run
+        assertEquals(RunStatus.RUNNING, run?.status)
+        assertTrue(copy.suggestionActs().isEmpty())
+
+        copy.requestSuggestionAct("s1", SuggestionAct(ActKind.DISMISS), "t2")
+        assertEquals(SyncResult.Done, sync())
+        assertTrue(copy.suggestions().isEmpty())
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+    }
+
+    private fun noteTexts(vararg notes: Pair<String, String>) =
+        JsonObject(notes.associate { (id, text) -> id to JsonPrimitive(text) })
 
     /** A chat of the computer that has a real chat id, so that the agent takes the phone's turns into it. */
     private fun chatData(name: String) =

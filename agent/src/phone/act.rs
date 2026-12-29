@@ -21,7 +21,7 @@
 //! the suggestion as it is now. Without it the phone cannot tell a run that ended from one that
 //! never began, and the agent would run twice.
 //!
-//! **Answer.** `{"ok": true, "format": 7, "id", "suggestion"}`. `suggestion` is the suggestion as
+//! **Answer.** `{"ok": true, "format": 8, "id", "suggestion"}`. `suggestion` is the suggestion as
 //! the computer keeps it now, as the `suggestion` item `sync-suggestions` gives, so a phone shows
 //! the result at once; it is `null` when the suggestion is in no list any more (it was dismissed,
 //! or closed with nothing done), and the phone drops it. The next `sync-suggestions` has the same
@@ -145,6 +145,43 @@ fn read(request: &Value) -> Option<Asked<'_>> {
         _ => return None,
     };
     Some(Asked { id, press, act })
+}
+
+/// What an action of the type [`ACTION_TYPE`](super::types::ACTION_TYPE) asks; `None` for a body of any other shape. The id of
+/// the action is the id of its press.
+pub(super) fn read_action<'a>(id: &'a str, body: &'a Value) -> Option<Asked<'a>> {
+    let object = body.as_object()?;
+    let act = object.get("act")?.as_str()?;
+    let key = match act {
+        "close" | "dismiss" => None,
+        "run" => Some("option"),
+        "instruct" | "reply" => Some("words"),
+        _ => return None,
+    };
+    if object
+        .keys()
+        .any(|k| !matches!(k.as_str(), "suggestion" | "act") && Some(k.as_str()) != key)
+    {
+        return None;
+    }
+    let value = match key {
+        Some(key) => text(object.get(key)?)?,
+        None => "",
+    };
+    let press = Some(id.trim()).filter(|p| !p.is_empty() && p.chars().count() <= PRESS_MAX)?;
+    let act = match act {
+        "close" => Act::Close,
+        "dismiss" => Act::Dismiss,
+        "run" => Act::Run(value),
+        "instruct" => Act::Instruct(value),
+        _ => Act::Reply(value),
+    };
+    Some(Asked {
+        id: text(object.get("suggestion")?)?,
+        // Closing and dismissing twice is as doing it once.
+        press: key.map(|_| press),
+        act,
+    })
 }
 
 /// A text that has something in it, without the spaces around it.

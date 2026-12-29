@@ -18,12 +18,17 @@ use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::chat::{Chat, Deadlines, Link};
 use construct_agent::phone::MAX_LINE;
 use construct_agent::phone::live::Live;
+use construct_agent::phone::suggestions;
 use construct_agent::phone::sync::{Data, Engine, Zone};
+use construct_agent::phone::types::{
+    ACTION_TYPE, CARD_TYPE, SuggestionActionV1, SuggestionCardV1, SyncedV1,
+};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::progress::Progress;
 use construct_agent::suggest::run::{Agent, Report};
-use construct_agent::suggest::store::{RunStatus, State, Suggestions};
+use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
+use gts::GtsSchema;
 use serde_json::{Value, json};
 use suggest_support::{NAME, name_the_person, show_held};
 use time::OffsetDateTime;
@@ -419,7 +424,7 @@ async fn dismissing_takes_a_suggestion_out_of_every_list() {
     let answer = rig.settle("dismissed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 7, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 8, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -438,7 +443,7 @@ async fn closing_a_suggestion_that_did_nothing_takes_it_out_of_every_list() {
     let answer = rig.settle("closed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 7, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 8, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
 }
@@ -448,7 +453,7 @@ async fn a_run_goes_on_after_the_answer_and_its_end_is_in_the_list() {
     let rig = Rig::new(true).await;
     let answer = rig.run("do_it").await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 7);
+    assert_eq!(answer["format"], 8);
     assert_eq!(answer["id"], rig.id);
     // The answer came while the agent works, with the run going and none of the computer's own
     // bookkeeping of it.
@@ -719,7 +724,7 @@ async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
     rig.run_is(RunStatus::Done).await;
     let answer = rig.ask(reply).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 7);
+    assert_eq!(answer["format"], 8);
     rig.run_is(RunStatus::Done).await;
     let items = rig.listed().await;
     assert_eq!(items[0]["run"]["message"], "again");
@@ -762,7 +767,7 @@ async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_f
     assert!(!rig.gate.started.load(Ordering::SeqCst));
     let answer = rig.ask(instruct(QUOTE)).await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 7);
+    assert_eq!(answer["format"], 8);
     assert_eq!(answer["id"], rig.id);
     assert_eq!(answer["suggestion"]["run"]["status"], "running", "{answer}");
     assert_eq!(
@@ -900,7 +905,7 @@ async fn a_phone_reads_the_steps_of_a_run_as_it_goes() {
     let steps = rig.steps(0).await;
     assert_eq!(
         steps,
-        json!({"ok": true, "format": 7, "id": rig.id, "running": true, "session": "gate-1",
+        json!({"ok": true, "format": 8, "id": rig.id, "running": true, "session": "gate-1",
         "last": 2, "more": false, "entries": [
             {"seq": 1, "kind": "text", "text": "Reading the notes."},
             {"seq": 2, "kind": "text", "text": "Writing the export."},
@@ -977,4 +982,239 @@ async fn steps_are_not_told_of_what_the_phone_has_no_card_of() {
 
     rig.settle("dismissed").await;
     assert_eq!(rig.steps(0).await, json!({"error": "no open suggestion"}));
+}
+
+/// The first thing that is wrong with `object` for its type, whose own schema is `schema`.
+fn wrong_with(schema: &Value, object: &Value) -> Option<String> {
+    let mut own = schema.clone();
+    own["allOf"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|part| part.get("$ref").is_none());
+    for key in ["$id", "$schema"] {
+        own.as_object_mut().unwrap().remove(key);
+    }
+    let base = SyncedV1::<()>::gts_schema_with_refs();
+    let whole = json!({"allOf": [base, own]});
+    let validator = jsonschema::draft7::new(&whole).unwrap();
+    let error = validator.iter_errors(object).next()?;
+    Some(format!("{}: {}", error.instance_path(), error.masked()))
+}
+
+fn card_error(object: &Value) -> Option<String> {
+    wrong_with(&SuggestionCardV1::gts_schema_with_refs(), object)
+}
+
+impl Rig {
+    /// The cards as objects of their type.
+    async fn cards(&self) -> Vec<Value> {
+        let page = self
+            .ask(json!({"cmd": "sync-objects", "type": CARD_TYPE}))
+            .await;
+        assert_eq!(page["ok"], true, "{page}");
+        page["items"].as_array().unwrap().clone()
+    }
+
+    /// Sends the action `id` with this `body`, which must be of its type.
+    async fn put(&self, id: &str, body: Value) -> Value {
+        let object = json!({"type": ACTION_TYPE, "id": id, "body": body});
+        let schema = SuggestionActionV1::gts_schema_with_refs();
+        assert_eq!(wrong_with(&schema, &object), None, "{object}");
+        let mut request = object;
+        request["cmd"] = json!("sync-put");
+        self.ask(request).await
+    }
+}
+
+#[test]
+fn the_types_of_a_suggestion_are_in_the_link_time_inventory() {
+    let schemas = toolkit_gts::all_inventory_type_schemas().unwrap();
+    for id in [CARD_TYPE, ACTION_TYPE] {
+        let id = format!("gts://{id}");
+        assert!(schemas.iter().any(|s| s["$id"] == id.as_str()), "{id}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_is_an_object_of_its_type_and_the_same_as_the_item_of_an_older_phone() {
+    let rig = Rig::new(true).await;
+    let mut bodies = Vec::new();
+    for run in [false, true] {
+        if run {
+            rig.run("do_it").await;
+        }
+        let (items, cards) = (rig.listed().await, rig.cards().await);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(card_error(&cards[0]), None);
+        let mut item = cards[0]["body"].clone();
+        item["kind"] = json!("suggestion");
+        item["id"] = cards[0]["id"].clone();
+        assert_eq!(item, items[0]);
+        bodies.push(item);
+    }
+    assert_ne!(bodies[0], bodies[1]);
+    // The two ways to ask have one token: it stands for the same list.
+    let check = rig.ask(json!({"cmd": "sync-check"})).await;
+    assert_eq!(check["types"][CARD_TYPE], check["tokens"]["suggestions"]);
+    assert!(check["types"].get(ACTION_TYPE).is_none());
+}
+
+/// A card with every field the computer can send.
+fn full_card() -> Suggestion {
+    let run = json!({
+        "option": "log_time", "tool": "claude-code", "session": "r1", "folder": "/w", "status": "done",
+        "message": "Added a part.", "skills": ["review"], "began": true, "reply_failed": "It stopped.",
+    });
+    serde_json::from_value(json!({
+        "id": "s1", "kind": "request", "from": "Anna", "what": "Fix the export", "line": "I would fix it.",
+        "source": "claude-code", "session": "s", "time": "2026-12-05T09:00:00Z", "quote": QUOTE,
+        "choices": [{"id": "log_time", "label": "Log my time", "does": "Adds it."}],
+        "links": [{"id": "n1", "kind": "project", "name": "Export"}],
+        "facts": [{"kind": "repository", "name": "exporter", "link": "https://example.com/exporter"}],
+        "task": {"id": "EXP-1", "link": "https://example.com/EXP-1"},
+        "time_log": {"since": "2026-12-05T00:00:00Z", "outcome": "partly", "unsure": true,
+            "pending": [{"ticket": "EXP-1", "day": "2026-12-05", "minutes": 90}]},
+        "state": "open", "run": run,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_card_with_every_field_and_the_ones_that_were_cut_are_of_the_type() {
+    let full = full_card();
+    let mut long = full.clone();
+    long.quote = "q".repeat(MAX_LINE);
+    let mut bare = full.clone();
+    bare.choices = vec![full.choices[0].clone(); 2000];
+    for (suggestion, fields, cut) in [(&full, 16, false), (&long, 17, true), (&bare, 2, true)] {
+        let mut body = suggestions::item(suggestion);
+        let keys = body.as_object_mut().unwrap();
+        keys.remove("kind");
+        keys.remove("id");
+        // Every field of the type is in the full card, so a new one is not left out here.
+        assert_eq!(keys.len(), fields, "{keys:?}");
+        assert_eq!(keys.contains_key("cut"), cut);
+        let object = json!({"type": CARD_TYPE, "id": "s1", "body": body});
+        assert_eq!(card_error(&object), None);
+    }
+}
+
+#[test]
+fn a_card_of_another_shape_is_not_of_the_type() {
+    let card = |body: Value| json!({"type": CARD_TYPE, "id": "s1", "body": body});
+    // A card that was cut down to its state is still one.
+    assert_eq!(
+        card_error(&card(json!({"state": "open", "cut": true}))),
+        None
+    );
+    for body in [
+        json!({}),
+        json!({"state": "other"}),
+        json!({"state": "open", "what": 5}),
+    ] {
+        assert!(card_error(&card(body.clone())).is_some(), "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_action_does_what_its_command_does_and_answers_the_card() {
+    let rig = Rig::new(true).await;
+    let id = rig.id.clone();
+    let run = rig
+        .put(
+            "p1",
+            json!({"suggestion": id, "act": "run", "option": "do_it"}),
+        )
+        .await;
+    assert_eq!(
+        (&run["ok"], &run["type"]),
+        (&json!(true), &json!(CARD_TYPE)),
+        "{run}"
+    );
+    assert_eq!(run["id"], json!(id));
+    assert_eq!(run["object"]["run"]["status"], "running");
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+
+    // The same action again (its answer was lost) runs nothing, and says how the card is now.
+    let again = rig
+        .put(
+            "p1",
+            json!({"suggestion": id, "act": "run", "option": "do_it"}),
+        )
+        .await;
+    assert_eq!(again["object"]["run"]["status"], "done", "{again}");
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 1);
+
+    let reply = rig
+        .put(
+            "p2",
+            json!({"suggestion": id, "act": "reply", "words": "Yes"}),
+        )
+        .await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    rig.run_is(RunStatus::Done).await;
+    assert_eq!(rig.cards().await[0]["body"]["run"]["message"], "again");
+    assert_eq!(rig.gate.resumed.lock().unwrap().len(), 1);
+
+    let closed = rig
+        .put("p3", json!({"suggestion": id, "act": "close"}))
+        .await;
+    assert_eq!(closed["object"]["state"], "closed", "{closed}");
+    let refused = rig
+        .put("p4", json!({"suggestion": id, "act": "dismiss"}))
+        .await;
+    assert_eq!(refused, json!({"error": "no open suggestion"}));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dismissed_card_is_no_object_any_more() {
+    let rig = Rig::new(true).await;
+    let gone = rig
+        .put("p1", json!({"suggestion": rig.id, "act": "dismiss"}))
+        .await;
+    assert_eq!(gone["ok"], true, "{gone}");
+    assert_eq!(gone["object"], Value::Null);
+    assert!(rig.cards().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_action_of_another_shape_is_refused_and_changes_nothing() {
+    let rig = Rig::new(true).await;
+    let id = &rig.id;
+    for (action, body) in [
+        ("p1", json!({"act": "close"})),
+        ("p1", json!({"suggestion": id})),
+        ("p1", json!({"suggestion": id, "act": "open"})),
+        ("p1", json!({"suggestion": " ", "act": "close"})),
+        ("p1", json!({"suggestion": id, "act": "run"})),
+        (
+            "p1",
+            json!({"suggestion": id, "act": "run", "words": "do_it"}),
+        ),
+        ("p1", json!({"suggestion": id, "act": "run", "option": ""})),
+        (
+            "p1",
+            json!({"suggestion": id, "act": "close", "option": "do_it"}),
+        ),
+        (
+            "p1",
+            json!({"suggestion": id, "act": "reply", "option": "do_it"}),
+        ),
+        ("p1", json!({"suggestion": id, "act": "close", "x": 1})),
+        (
+            &"p".repeat(65),
+            json!({"suggestion": id, "act": "run", "option": "do_it"}),
+        ),
+    ] {
+        let request = json!({"cmd": "sync-put", "type": ACTION_TYPE, "id": action, "body": body});
+        let answer = rig.ask(request.clone()).await;
+        assert_eq!(
+            answer,
+            json!({"error": "invalid sync request"}),
+            "{request}"
+        );
+    }
+    assert_eq!(rig.gate.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.cards().await[0]["body"]["state"], "open");
 }

@@ -1,0 +1,5 @@
+-- The types of the sync: the token the computer gave for the objects of each when they were last copied.
+CREATE TABLE sync_type (
+    type TEXT NOT NULL PRIMARY KEY,
+    token TEXT NOT NULL
+);

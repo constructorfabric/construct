@@ -702,6 +702,14 @@ does a press it knows only once, so an answer that was lost starts no second run
 off the list and the card says why; refused words are back in the field. The answer has the suggestion as it is now,
 which the copy takes at once.
 
+**The kinds of the sync are types** from format 8 (`SyncTypes`, and `objects.rs` of the agent). An object is a GTS type
+with a version, an id and a body. The check has a token for each type the computer can give, `sync-objects` gives the
+objects of one in pages, and `sync-put` gives the computer one. The engine reads each `SyncType` and sends what each
+`SyncSource` has waiting, and knows nothing else of them, so a new type changes nothing in it: it has an entry of its own
+on each side and its tables in the copy (`removeComputerData` empties them, and `CopyRemovalTest` fails for one that
+nothing empties). The suggestions and the presses on them are the first (`SuggestionTypes`). A press from before the
+presses had ids, everything for a computer of an older format, and the other kinds still go by the commands of their own.
+
 **What a run does shows live** (`StepsHolder` in `feature/suggestions`): while the card of a suggestion in progress is on
 screen, the app asks a computer of format 7 every three seconds for the steps after the last one it has
 (`sync-suggestion-steps`, read by `ComputerSteps`), on a channel of its own beside the sync. The card shows the last five

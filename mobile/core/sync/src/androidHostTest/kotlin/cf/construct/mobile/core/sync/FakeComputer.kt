@@ -5,6 +5,7 @@ import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.connection.ComputerLost
 import cf.construct.mobile.core.connection.ComputerReach
+import cf.construct.mobile.core.database.FORMAT_TYPES
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -86,6 +87,12 @@ class FakeComputer(
         var deletedAt: String? = null,
     )
 
+    /** The objects of the types the computer has besides the suggestions, by the type; it has types from format 8. */
+    val objects = mutableMapOf<String, List<SyncedObject>>()
+
+    /** The requests, with a press that came as an object as the older command that asks the same. */
+    val told: List<JsonObject> get() = requests.map(::asCommand)
+
     fun commands(): List<String> = requests.map { it["cmd"]!!.jsonPrimitive.content }
 
     fun dataCommands(): List<String> = commands().filter { it != "sync-check" }
@@ -127,7 +134,7 @@ class FakeComputer(
                     command in failing -> failure("$command $errorText")
                     else -> answer(command, request)
                 }
-            if (dropAnswer(request)) throw ComputerLost()
+            if (dropAnswer(asCommand(request))) throw ComputerLost()
             return reply
         }
     }
@@ -146,24 +153,11 @@ class FakeComputer(
             }
 
             "sync-chats" -> {
-                val listed = chats.filterValues { format >= 3 || it.deletedAt == null }
-                part(request, chatsToken(), listed.map { (id, chat) -> header(id, chat) })
+                part(request, chatsToken(), headers())
             }
 
             "sync-chat" -> {
                 part(request, chatsToken(), chats[request["id"]!!.jsonPrimitive.content]?.items.orEmpty())
-            }
-
-            "sync-push-chat" -> {
-                push(request)
-            }
-
-            "sync-delete-chat" -> {
-                delete(request)
-            }
-
-            "sync-suggestion-settle", "sync-suggestion-run", "sync-suggestion-instruct", "sync-suggestion-reply" -> {
-                act(command, request)
             }
 
             "sync-suggestion-steps" -> {
@@ -182,10 +176,114 @@ class FakeComputer(
                 part(request, suggestionsToken(), suggestions.orEmpty())
             }
 
+            "sync-objects" -> {
+                objectsAnswer(request)
+            }
+
+            else -> {
+                take(command, request)
+            }
+        }
+
+    /** The commands that give the computer something. */
+    private fun take(
+        command: String,
+        request: JsonObject,
+    ): JsonObject =
+        when (command) {
+            "sync-push-chat" -> {
+                push(request)
+            }
+
+            "sync-delete-chat" -> {
+                delete(request)
+            }
+
+            "sync-suggestion-settle", "sync-suggestion-run", "sync-suggestion-instruct", "sync-suggestion-reply" -> {
+                act(command, request)
+            }
+
+            "sync-put" -> {
+                if (request["type"] == JsonPrimitive(ACTION_TYPE)) putAction(request) else putObject(request)
+            }
+
             else -> {
                 failure("unknown command")
             }
         }
+
+    private fun headers(): List<JsonObject> =
+        chats.filterValues { format >= 3 || it.deletedAt == null }.map { (id, chat) -> header(id, chat) }
+
+    private fun objectsAnswer(request: JsonObject): JsonObject {
+        val type = request["type"]!!.jsonPrimitive.content
+        val held = types()[type] ?: return failure("unknown type")
+        return part(request, "$type ${held.hashCode()}", held)
+    }
+
+    /** The objects of every type the phone can read, none before format 8. */
+    private fun types(): Map<String, List<JsonObject>> {
+        if (format < FORMAT_TYPES) return emptyMap()
+        val cards = suggestions?.filter { it.text("kind") == "suggestion" }?.map { it.asObject(CARD_TYPE) }
+        val others = objects.mapValues { (type, held) -> held.map { objectJson(type, it.id, it.body) } }
+        return if (cards == null) others else others + (CARD_TYPE to cards)
+    }
+
+    private fun JsonObject.asObject(type: String) = objectJson(type, text("id"), JsonObject(this - "id" - "kind"))
+
+    private fun objectJson(
+        type: String,
+        id: String?,
+        body: JsonObject,
+    ) = buildJsonObject {
+        put("type", type)
+        id?.let { put("id", it) }
+        put("body", body)
+    }
+
+    private fun putAction(request: JsonObject): JsonObject {
+        val command = asCommand(request)
+        val done = act(command["cmd"]!!.jsonPrimitive.content, command)
+        if ("error" in done) return done
+        val card = (done["suggestion"] as? JsonObject)?.asObject(CARD_TYPE)
+        val now = mapOf("type" to JsonPrimitive(CARD_TYPE), "object" to (card?.get("body") ?: JsonNull))
+        return JsonObject(done - "suggestion" + now)
+    }
+
+    private fun putObject(request: JsonObject): JsonObject {
+        val type = request["type"]!!.jsonPrimitive.content
+        val held = objects[type]
+        if (actError != null || held == null) return failure(actError ?: "unknown type")
+        val id = request["id"]!!.jsonPrimitive.content
+        val body = request.getValue("body") as JsonObject
+        objects[type] = held.filter { it.id != id } + SyncedObject(id, body)
+        return buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("type", type)
+            put("id", id)
+            put("object", body)
+        }
+    }
+
+    /** The older command that asks what an action on a suggestion asks; any other request as it is. */
+    private fun asCommand(request: JsonObject): JsonObject {
+        if (request["type"] != JsonPrimitive(ACTION_TYPE)) return request
+        val body = request.getValue("body") as JsonObject
+        val act = body["act"]!!.jsonPrimitive.content
+        return buildJsonObject {
+            put("cmd", "sync-suggestion-" + if (act == "close" || act == "dismiss") "settle" else act)
+            put("id", body.getValue("suggestion"))
+            when (act) {
+                "close" -> put("state", "closed")
+                "dismiss" -> put("state", "dismissed")
+                "run" -> put("option", body.getValue("option"))
+                "instruct" -> put("instruction", body.getValue("words"))
+                "reply" -> put("reply", body.getValue("words"))
+            }
+            if (act != "close" && act != "dismiss") put("press", request.getValue("id"))
+        }
+    }
 
     private fun failure(text: String): JsonObject = buildJsonObject { put("error", text) }
 
@@ -203,6 +301,10 @@ class FakeComputer(
                 },
             )
             reset?.let { put("reset", it) }
+            if (format >= FORMAT_TYPES) {
+                val tokens = types().mapValues { (type, held) -> JsonPrimitive("$type ${held.hashCode()}") }
+                put("types", JsonObject(tokens))
+            }
         }
 
     private fun header(

@@ -5,7 +5,7 @@
 //! **Request.** `{"cmd": "sync-suggestion-steps", "id": "<suggestion id>", "after": n}`: the entries
 //! numbered above `n`, 0 for all that are kept. Any other key or type is an invalid request.
 //!
-//! **Answer.** `{"ok": true, "format": 7, "id", "running", "session", "last", "more", "entries"}`.
+//! **Answer.** `{"ok": true, "format": 8, "id", "running", "session", "last", "more", "entries"}`.
 //! `running` says whether the run is going now, so the phone knows when to ask for the suggestion
 //! itself. `session` is the one the entries are of: a new run has a new one, and the phone starts
 //! over. Each entry is `{"seq", "kind", "text"}` with the kind `text`, `tool` or `reply` (where the

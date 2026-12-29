@@ -275,4 +275,23 @@ class MigrationTest {
         assertEquals(0, record.computerFormat)
         driver.close()
     }
+
+    @Test
+    fun theEleventhVersionHasNoTokenOfATypeAndKeepsTheOthers() {
+        val file = versionSevenFile()
+        JdbcSqliteDriver("jdbc:sqlite:${file.path}").let { old ->
+            ConstructDatabase.Schema.migrate(old, 7, 10)
+            old.execute(null, "UPDATE sync SET suggestions_token = 'suggestions-ten'", 0)
+            old.execute(null, "PRAGMA user_version = 10", 0)
+            old.close()
+        }
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.path}", Properties(), ConstructDatabase.Schema)
+        val store = CopyStore(driver)
+
+        assertNull(store.typeToken("gts.a.v1~"))
+        assertEquals("suggestions-ten", store.syncRecord().suggestionsToken)
+        store.applySync(CopyUpdate("A", "t", null, types = listOf(TypeUpdate("gts.a.v1~", "one") {}), format = 8))
+        assertEquals("one", store.typeToken("gts.a.v1~"))
+        driver.close()
+    }
 }

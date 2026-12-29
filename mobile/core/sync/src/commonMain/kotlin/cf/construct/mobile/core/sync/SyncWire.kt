@@ -62,6 +62,8 @@ internal class Check(
     val suggestions: String?,
     val reset: String?,
     val format: Int,
+    /** The token of each type the computer can give now, by the id of the type; none before format 8. */
+    val types: Map<String, String> = emptyMap(),
 )
 
 private fun JsonObject.failure() {
@@ -82,24 +84,29 @@ internal fun ComputerChannel.check(): Check {
         suggestions = tokens.text("suggestions"),
         reset = reply.text("reset"),
         format = reply.number("format") ?: 1,
+        types = (reply["types"] as? JsonObject)?.texts().orEmpty(),
     )
 }
+
+private fun JsonObject.texts(): Map<String, String> = keys.mapNotNull { key -> text(key)?.let { key to it } }.toMap()
 
 internal fun ComputerChannel.page(
     command: String,
     after: Int,
     token: String?,
     id: String?,
-): Page {
-    val reply =
-        ask(
-            buildJsonObject {
-                put("cmd", command)
-                if (after > 0) put("after", after)
-                if (token != null) put("token", token)
-                if (id != null) put("id", id)
-            },
-        )
+): Page =
+    page(
+        buildJsonObject {
+            put("cmd", command)
+            if (after > 0) put("after", after)
+            if (token != null) put("token", token)
+            if (id != null) put("id", id)
+        },
+    )
+
+internal fun ComputerChannel.page(request: JsonObject): Page {
+    val reply = ask(request)
     reply.failure()
     val items = (reply["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
     val next = (reply["next"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.intOrNull
@@ -119,13 +126,25 @@ internal fun ComputerChannel.pages(
     token: String? = null,
     counted: (JsonObject) -> Boolean = { true },
     onItems: (Int) -> Unit = {},
+): Pages =
+    allPages(from, token, counted, onItems) { after, pinned ->
+        page(command, after, pinned, id)
+    }
+
+/** Reads every page that [read] gives for a position and the token held to; see [pages]. */
+internal fun allPages(
+    from: Int = 0,
+    token: String? = null,
+    counted: (JsonObject) -> Boolean = { true },
+    onItems: (Int) -> Unit = {},
+    read: (Int, String?) -> Page,
 ): Pages {
     var after = from
     var pinned = token
     val items = mutableListOf<JsonObject>()
     var count = 0
     while (true) {
-        val page = page(command, after, pinned, id)
+        val page = read(after, pinned)
         pinned = page.tokenHeldTo(pinned)
         items += page.items
         count += page.items.count(counted)
