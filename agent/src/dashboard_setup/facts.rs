@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::activity::findings::{list, text};
 use crate::manage::Correction;
 use crate::pattern_calls::State;
-use crate::profile_build::NewKind;
+use crate::profile_build::{NewKind, without_local_paths};
 
 /// The longest piece of a finding that goes into a fact, in characters.
 const MAX_PIECE: usize = 300;
@@ -68,13 +68,13 @@ fn last_part(name: &str) -> String {
     name.strip_suffix(".git").unwrap_or(name).to_lowercase()
 }
 
-/// Whether `project` is only the name of the repository or of a folder it was worked in: that is
-/// where the work was done, not a project.
-fn names_a_place(project: &str, repository: &str, folders: &[String]) -> bool {
+/// Whether `project` is only the name of one of `places`, a repository or a folder: that is where
+/// the work was done, not a project.
+fn names_a_place<'a>(project: &str, places: impl IntoIterator<Item = &'a str>) -> bool {
     let project = last_part(project);
     !project.is_empty()
-        && std::iter::once(repository)
-            .chain(folders.iter().map(String::as_str))
+        && places
+            .into_iter()
             .any(|place| !place.is_empty() && last_part(place) == project)
 }
 
@@ -96,8 +96,11 @@ fn linked(findings: &Value) -> Vec<Linked> {
         }
         let important = mapping.get("important").and_then(Value::as_bool) == Some(true);
         let folders = pieces(mapping, "folders");
-        let project = (!project.is_empty() && !names_a_place(&project, &repository, &folders))
-            .then_some((project, tracker));
+        let place = names_a_place(
+            &project,
+            std::iter::once(repository.as_str()).chain(folders.iter().map(String::as_str)),
+        );
+        let project = (!project.is_empty() && !place).then_some((project, tracker));
         if repository.is_empty() && project.is_none() {
             continue;
         }
@@ -143,10 +146,10 @@ fn project_name((project, tracker): &(String, String)) -> String {
 
 /// What the findings say of the repositories and the projects of the trackers. A repository is
 /// one statement: two that each name another project contradict each other, and the profile keeps
-/// the one it hears last.
-fn mapping_lines(findings: &Value) -> Vec<String> {
+/// the one it hears last. The folders on the computer are not said.
+fn mapping_lines(repositories: &[Linked]) -> Vec<String> {
     let mut lines = Vec::new();
-    for link in linked(findings) {
+    for link in repositories {
         let repository = &link.repository;
         let mut line = match link.projects.first() {
             None => format!(
@@ -160,9 +163,6 @@ fn mapping_lines(findings: &Value) -> Vec<String> {
                 project_name(project)
             ),
         };
-        if !link.folders.is_empty() {
-            let _ = write!(line, " It is in my folders {}.", link.folders.join(", "));
-        }
         if link.important {
             match link.projects.first() {
                 Some((project, _)) => {
@@ -192,8 +192,11 @@ fn mapping_lines(findings: &Value) -> Vec<String> {
     lines
 }
 
-/// What the findings say, as statements of the person, one to a line, for the facts route.
+/// What the findings say, as statements of the person, one to a line, for the facts route. A
+/// project of a grouping that no tracker has and that is only the name of a repository or a folder
+/// is left out of it.
 pub(super) fn lines(findings: &Value) -> Vec<String> {
+    let repositories = linked(findings);
     let mut lines = Vec::new();
     for tracker in findings
         .get("trackers")
@@ -212,22 +215,42 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
             format!("I work with the task tracker {name} ({kind}).")
         });
     }
-    lines.extend(mapping_lines(findings));
+    lines.extend(mapping_lines(&repositories));
+    let tracked: Vec<String> = findings
+        .get("mappings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|mapping| !piece(mapping, "tracker").is_empty())
+        .map(|mapping| piece(mapping, "project"))
+        .collect();
+    let places: Vec<&str> = repositories
+        .iter()
+        .flat_map(|link| {
+            std::iter::once(link.repository.as_str()).chain(link.folders.iter().map(String::as_str))
+        })
+        .collect();
     for grouping in findings
         .get("groupings")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        let (name, projects) = (piece(grouping, "name"), pieces(grouping, "projects"));
-        if !name.is_empty() && !projects.is_empty() {
+        let name = piece(grouping, "name");
+        let grouped: Vec<String> = pieces(grouping, "projects")
+            .into_iter()
+            .filter(|project| {
+                tracked.contains(project) || !names_a_place(project, places.iter().copied())
+            })
+            .collect();
+        if !name.is_empty() && !grouped.is_empty() {
             lines.push(format!(
                 "I group my projects {} together as {name}.",
-                projects.join(", ")
+                grouped.join(", ")
             ));
         }
     }
-    lines
+    lines.iter().map(|line| without_local_paths(line)).collect()
 }
 
 /// What the patterns of a read change in the profile, against the state before the read: the
@@ -248,14 +271,15 @@ pub(super) fn pattern_facts(
                 let kind = kinds
                     .iter()
                     .find(|kind| kind.patterns.contains(&pattern.id));
+                let text = without_local_paths(&pattern.text);
                 lines.push(match kind {
-                    Some(kind) => with_kind(&pattern.text, &kind.name),
-                    None => pattern.text.clone(),
+                    Some(kind) => with_kind(&text, &kind.name),
+                    None => text,
                 });
             }
             Some(held) if held.text != pattern.text => changes.push(Correction::Replace {
                 old: held.text.clone(),
-                new: pattern.text.clone(),
+                new: without_local_paths(&pattern.text),
             }),
             Some(_) => {}
         }
@@ -377,9 +401,8 @@ mod tests {
             false,
         );
         let said = "I work on the repository https://git.example.test/front/site, which is the \
-             project PLAT of the task tracker YouTrack. It is in my folders /w/site, \
-             /w/site/packages/app. The project PLAT is one of the projects that matter most \
-             to me. I also link it to the project LAB of the task tracker YouTrack, which is not \
+             project PLAT of the task tracker YouTrack. The project PLAT is one of the projects \
+             that matter most to me. I also link it to the project LAB of the task tracker YouTrack, which is not \
              its main one.";
         // The important one is the main one, wherever it is in the list.
         for links in [
@@ -434,13 +457,57 @@ mod tests {
                 lines,
                 [format!(
                     "I work on the repository {repository}, which belongs to no tracker project. \
-                     It is in my folders {folder}. It is one of the repositories I work on most."
+                     It is one of the repositories I work on most."
                 )]
             );
         }
         let mut only_folder = link("", "knowledge-twin-pm", "", true);
         only_folder["folders"] = json!([folder]);
         assert!(lines(&json!({ "mappings": [only_folder] })).is_empty());
+    }
+
+    /// As in a real run: the setup grouped the folder as a project under the product's name.
+    #[test]
+    fn a_grouping_never_names_a_folder_or_a_repository_as_a_project() {
+        let mut place = link("", "", "git@github.com:me/knowledge-twin-pm.git", true);
+        place["folders"] = json!(["/Users/me/work/knowledge-twin-pm"]);
+        let blog = link("beta", "BLOG", "git@github.com:me/site.git", false);
+        let said = lines(&json!({
+            "mappings": [place, blog],
+            "groupings": [
+                { "name": "Construct", "projects": ["knowledge-twin-pm"] },
+                { "name": "work", "projects": ["knowledge-twin-pm", "BLOG", "Launch"] },
+            ],
+        }));
+        assert_eq!(
+            said,
+            [
+                "I work on the repository git@github.com:me/knowledge-twin-pm.git, which belongs \
+                 to no tracker project. It is one of the repositories I work on most.",
+                "I work on the repository git@github.com:me/site.git, which is the project BLOG \
+                 of the task tracker beta.",
+                "I group my projects BLOG, Launch together as work.",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_statement_holds_a_path_on_the_computer() {
+        let said = lines(&json!({
+            "trackers": [{ "name": "/Users/me/work/notes/tracker", "kind": "" }],
+            "mappings": [{ "tracker": "", "project": "Launch", "repository": "",
+                "folders": ["/Users/me/work/site"], "important": false }],
+        }));
+        assert_eq!(
+            said,
+            [
+                "I work with the task tracker tracker.",
+                "I work on the project Launch."
+            ]
+        );
+        let after = state(vec![pattern("a", "I keep drafts in ~/work/drafts.")]);
+        let (lines, _) = pattern_facts(&State::default(), &after, &[]);
+        assert_eq!(lines, ["I keep drafts in drafts."]);
     }
 
     #[test]
