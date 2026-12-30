@@ -78,8 +78,10 @@ reason_to_skip() {
 
 errors=0
 for workflow in "$@"; do
+  # Only the newest failed run of each branch: the ones before it are not the newest run either, and
+  # asking about each would use up the requests that GitHub allows a repository in an hour.
   runs=$(get "repos/$GH_REPO/actions/workflows/$workflow/runs" -f status=failure -f created=">=$since" -f per_page=100 \
-    | jq -c '.workflow_runs[]')
+    | jq -c '[.workflow_runs[]] | group_by([.head_branch, .event]) | map(max_by(.id)) | reverse[]')
   while IFS= read -r run; do
     [[ -n "$run" ]] || continue
     name="$workflow run $(jq -r '"\(.id) (\(.head_branch), attempt \(.run_attempt))"' <<<"$run")"

@@ -1,12 +1,16 @@
 name: retry jobs that got no Mac
 
 # GitHub is short of Macs: it cancels a macOS job that waited too long for one, and the run fails. This
-# starts such jobs again (see scripts/retry-unstarted-mac-jobs.sh for which ones). It looks on a schedule
-# and not after each run, because GitHub starts no workflow for what a workflow's own token did, so a
-# second retry could go unnoticed.
+# starts such jobs again (see scripts/retry-unstarted-mac-jobs.sh for which ones). It looks at all the
+# recent runs whenever one of them fails. The schedule is for a retry that fails too: GitHub may start
+# nothing after a run that a workflow's own token started. The schedule alone is not enough, because
+# GitHub can start one hours late.
 #
 # mobile-release.yml is left out: a person starts and watches a release of the phone apps.
 on:
+  workflow_run:
+    workflows: [ci, mobile, Desktop release]
+    types: [completed]
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
@@ -21,7 +25,9 @@ concurrency:
 jobs:
   retry:
     name: retry
-    if: github.repository == 'constructorfabric/construct'
+    if: >-
+      github.repository == 'constructorfabric/construct' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -30,6 +36,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      # This is the script of main, whatever branch the failed run was for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

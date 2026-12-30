@@ -280,21 +280,6 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      postgres:
-        # The same image as Docker Hub's, from AWS's mirror of its official images (see `e2e`).
-        image: public.ecr.aws/docker/library/postgres:17
-        env:
-          POSTGRES_USER: feedback
-          POSTGRES_PASSWORD: feedback
-          POSTGRES_DB: feedback
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U feedback"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,6 +287,25 @@ jobs:
       - *protobuf-packages
       - *protobuf-compiler
       - *rust-cache
+      - name: Start PostgreSQL
+        # Not a `services:` container, because that has one registry to pull from, and every registry
+        # refuses the shared runners now and then. These three serve the same image.
+        run: |
+          for registry in public.ecr.aws/docker mirror.gcr.io docker.io; do
+            image="$registry/library/postgres:17"
+            docker pull --quiet "$image" && break
+            image=
+          done
+          test -n "$image" || { echo '::error::No registry gave the PostgreSQL image'; exit 1; }
+          docker run --detach --name postgres --publish 5432:5432 \
+            --env POSTGRES_USER=feedback --env POSTGRES_PASSWORD=feedback --env POSTGRES_DB=feedback "$image"
+          # Over TCP: while the image sets the database up, its server listens on the socket alone.
+          for _ in {1..60}; do
+            docker exec postgres pg_isready --host 127.0.0.1 --username feedback && exit 0
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
       - name: Start the service against the job's PostgreSQL
         run: cargo test --locked -p feedback-server -- --ignored
 
@@ -361,20 +365,17 @@ jobs:
 
   e2e:
     name: Electron end-to-end tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-22.04
+    # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    # Bundled PostgreSQL needs glibc 2.36, which Bookworm provides. Docker Hub refuses anonymous
-    # pulls from shared runners now and then; AWS's mirror of its official images has the same digests.
-    container: public.ecr.aws/docker/library/node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
+        shard: [1, 2, 3, 4, 5, 6]
     # Skipped with the release agent: when neither the Rust workspace nor the app changed.
     needs: agent-binary
     defaults:
       run:
-        shell: bash
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,11 +385,16 @@ jobs:
         with:
           name: construct-agent
           path: target/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - name: Install Electron system dependencies
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends \
-            libasound2 libgbm1 libgtk-3-0 libnss3 libxss1 xauth xvfb
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libxss1 xauth xvfb
       - name: Install and package the app
         run: |
           chmod +x ../target/release/construct-agent
@@ -396,13 +402,14 @@ jobs:
           node node_modules/electron/install.js
           npm run package
       - name: Install FFmpeg for Playwright recordings
-        run: runuser -u node -- npm exec -- playwright install ffmpeg
+        run: npm exec -- playwright install ffmpeg
       - name: Test the app under a virtual display
         # The Playwright fixtures launch Electron with --no-sandbox.
-        # PostgreSQL needs an unprivileged user, and Playwright recreates test-results.
-        run: |
-          chown node:node .
-          runuser -u node -- xvfb-run -a npm exec -- playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        # Playwright gives whole files to a shard, which leaves one with three times the tests of
+        # another; with --fully-parallel it deals out single tests. One still runs at a time.
+        run: >-
+          xvfb-run -a npm exec -- playwright test
+          --fully-parallel --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
