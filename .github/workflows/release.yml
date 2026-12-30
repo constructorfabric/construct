@@ -81,8 +81,14 @@ jobs:
           # Keep in step with ARG PROTOC_VERSION in feedback-server/Dockerfile.
           version: '25.8'
           repo-token: ${{ github.token }}
+      # One cache for each system: the signed builds compile the same agent as the ad hoc one, and the
+      # `agent-binary` job of ci.yml the same as the Linux build. The key holds the CARGO_* and RUST*
+      # variables of the job, so these jobs have to set the same ones. Only main saves it (see ci.yml).
       - &rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-agent
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - &build-agent
         name: Build the release agent
         run: cargo build --release --locked -p construct-agent --bin construct-agent
@@ -251,7 +257,6 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: '0'
-      RUST_TARGET: aarch64-apple-darwin
     steps:
       - *checkout
       - &check-signing-secrets
@@ -275,6 +280,8 @@ jobs:
           fi
       - &install-signed-macos-dependencies
         name: Install macOS build dependencies
+        env:
+          RUST_TARGET: aarch64-apple-darwin
         run: |
           test "$(rustc --print host-tuple)" = "$RUST_TARGET"
           brew install protobuf
@@ -399,7 +406,6 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: '0'
-      RUST_TARGET: aarch64-apple-darwin
       CONSTRUCT_DEMO_BUILD: '1'
     steps:
       - *checkout

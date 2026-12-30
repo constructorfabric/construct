@@ -25,12 +25,14 @@ else
       docs/* | mobile/* | .cf-studio/* | README.md | AGENTS.md | CLAUDE.md) ;;
       .github/workflows/mobile.yml | .github/workflows/mobile-release.yml) ;;
       .github/workflows/release.yml | .github/workflows/feedback-server-image.yml) ;;
-      .github/workflows/memory-check.yml) ;;
+      .github/workflows/memory-check.yml | .github/workflows/retry-unstarted-mac-jobs.yml) ;;
       app/native/* | app/package.json | app/package-lock.json) app=true passkeys=true ;;
       app/*) app=true ;;
       # Built into the agent (pgvector) and bundled with the agent and the app (the tools).
       scripts/build-pgvector.sh) rust=true ;;
       tools/*) rust=true app=true ;;
+      # Tested by the job that runs this script, on every pull request.
+      scripts/retry-unstarted-mac-jobs.sh | scripts/test-retry-unstarted-mac-jobs.sh) ;;
       scripts/*) scripts=true ;;
       agent/* | chat-bridge/* | chat-core/* | connectors/* | feedback-server/* | phone-pairing/*) rust=true ;;
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml | rustfmt.toml | .cargo/*) rust=true ;;
