@@ -1049,6 +1049,8 @@ test('a thread that ends on a tool line stops shimmering when the answer is stop
 const listDeadlineMs = 10_000;
 /** Long enough for two retries of the list to have fired, were they still going. */
 const twoRetriesMs = 2 * listRetryMs + 500;
+/** Long enough for one retry, and too short for the look for changes a phone made. */
+const oneRetryMs = listRetryMs + 500;
 const atOnceMs = 2000;
 const keptChat = JSON.stringify({
   conversations: [{ conversation: 'c-1', title: 'kept chat', time: '2026-01-01T10:00:00Z' }],
@@ -1107,7 +1109,7 @@ test('a first read of the list that fails shows its reason, and the list shows o
       await expect(page.locator('#chat-notice')).toHaveCount(0);
       const readsWhenListed = reads;
       await page.waitForTimeout(twoRetriesMs);
-      // Nothing reads the list again once a read has worked.
+      // The retries end once a read has worked. The agent does not run here, so nothing else reads.
       expect(reads).toBe(readsWhenListed);
     },
   );
@@ -1139,7 +1141,7 @@ test('the list is read again as soon as the agent says it is running, not at the
       const [firstRead = 0, secondRead = Infinity] = readTimes;
       expect(secondRead - firstRead).toBeLessThan(listRetryMs);
       // The retry that was waiting does not read again, and no notice comes back over the list.
-      await page.waitForTimeout(twoRetriesMs);
+      await page.waitForTimeout(oneRetryMs);
       expect(readTimes).toHaveLength(2);
       await expect(page.locator('#chat-notice')).toHaveCount(0);
     },
