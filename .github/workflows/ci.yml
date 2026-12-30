@@ -112,21 +112,24 @@ jobs:
         name: Test the check of the passkey entitlements that the signed release runs
         if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.scripts == 'true' }}
         run: scripts/test-macos-check-passkey-signing.sh
+      # pnpm, and the Node.js that app/package.json asks for.
       - &passkeys-node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.passkeys == 'true' }}
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+        with: &pnpm-options
+          working-directory: app
+          # The jobs install the packages themselves, with a lockfile that has to be up to date.
+          install: false
+          cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - &passkeys-module
         name: Build the native module of the system's passkeys, load it and ask what this Mac and this build can do
         if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.passkeys == 'true' }}
         working-directory: app
         # An unsigned build has no browser entitlement, so the module has to say so and take no request.
         run: |
-          npm ci
-          npm run build:passkeys
+          pnpm install --frozen-lockfile
+          pnpm run build:passkeys
           node -e "
             const status = JSON.parse(require('./native/build/passkeys.node').status());
             console.log(status);
@@ -322,19 +325,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with: *pnpm-options
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
       - name: Type check
-        run: npm run lint:ts
+        run: pnpm run lint:ts
       - name: Lint
-        run: npm run lint
+        run: pnpm run lint
       - name: Unit tests
-        run: npm run test:unit
+        run: pnpm run test:unit
 
   agent-binary:
     name: Release agent binary
@@ -385,11 +385,8 @@ jobs:
         with:
           name: construct-agent
           path: target/release
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with: *pnpm-options
       - name: Install Electron system dependencies
         run: |
           sudo apt-get update -qq
@@ -398,18 +395,18 @@ jobs:
       - name: Install and package the app
         run: |
           chmod +x ../target/release/construct-agent
-          npm ci
+          pnpm install --frozen-lockfile
           node node_modules/electron/install.js
-          npm run package
+          pnpm run package
       - name: Install FFmpeg for Playwright recordings
-        run: npm exec -- playwright install ffmpeg
+        run: pnpm exec playwright install ffmpeg
       - name: Test the app under a virtual display
         # The Playwright fixtures launch Electron with --no-sandbox.
         # Playwright gives whole files to a shard, which leaves one with three times the tests of
         # another; with --fully-parallel it deals out single tests. Four run at a time, one for
         # each processor of the machine, each with a display of its own (tests/displays.ts).
         run: >-
-          xvfb-run -a npm exec -- playwright test
+          xvfb-run -a pnpm exec playwright test
           --fully-parallel --workers=4
           --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

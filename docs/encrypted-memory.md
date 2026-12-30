@@ -175,7 +175,7 @@ verifies that private output and forged records stay out.
   stops, a lock and unlock must preserve the cached match and rejected-key status. It verifies that the
   cap and its original release time survive both a lock and a worker crash. Run it on an awake,
   unlocked Mac. It uses a test credential provider and a temporary directory under `/private/tmp`.
-- From `app`, run `npm run lint`, `npm run lint:ts` and `npm run test:unit`. After packaging the app,
-  run `npx playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.
+- From `app`, run `pnpm run lint`, `pnpm run lint:ts` and `pnpm run test:unit`. After packaging the app,
+  run `pnpm exec playwright test tests/vault.spec.ts` to verify one unlock, both Memory groups and the lock controls.
 - On a test account, try Touch ID and password fallback. Verify cancellation, screen lock, sleep, inactivity,
   restart and failure to eject a busy volume. Check that switching Memory groups never prompts.

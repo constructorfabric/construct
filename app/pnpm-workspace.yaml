@@ -1,0 +1,16 @@
+# Electron Forge asks for a flat `node_modules`, as npm makes it.
+nodeLinker: hoisted
+
+# `pnpm add` writes the version itself into package.json, with no `^`.
+saveExact: true
+
+# The packages whose install scripts may run. pnpm refuses the script of any other package, and the
+# install fails until it is listed here.
+allowBuilds:
+  # The disk image of macOS is made with these two, which are compiled at the install.
+  fs-xattr: true
+  macos-alias: true
+  # Picks the 7-Zip of the processor for the Windows installer.
+  electron-winstaller: true
+  # It has its program built in the package.
+  fsevents: false

@@ -8,8 +8,8 @@ A build updates only when it is made with an update address:
 
 ```sh
 cd app
-npm version --no-git-tag-version --allow-same-version "1.0.$BUILD_NUMBER"
-CONSTRUCT_UPDATE_URL=https://updates.example/construct npm run make
+pnpm version --no-git-checks --no-git-tag-version --allow-same-version "1.0.$BUILD_NUMBER"
+CONSTRUCT_UPDATE_URL=https://updates.example/construct pnpm run make
 ```
 
 Without `CONSTRUCT_UPDATE_URL` the app does not look for updates, and shows no update item.
@@ -29,7 +29,7 @@ manifest from there over plain HTTP(S), with no sign-in, so the address must be 
 ## Versions
 
 Squirrel.Mac installs the current release when its version differs from the running app's. Each
-build needs a version of its own: set it with `npm version` before `npm run make`, as above. Builds
+build needs a version of its own: set it with `pnpm version` before `pnpm run make`, as above. Builds
 with the same version never update each other.
 
 ## Signing
