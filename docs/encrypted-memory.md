@@ -84,6 +84,13 @@ lock, however often it happens. A run that ends because the worker died is start
 three times. The first setup empties the profile before it reads, so Memory says when a setup has
 not finished filling it again.
 
+With protection off the app keeps the screen on while a setup runs, so that memory does not close under
+it. It lets the screen go when the run ends, when memory closes, and when the agent stays silent. With
+protection off it also opens memory again after an absence: the screen was locked, the Mac slept,
+another user's session was shown, or the screen went off with nobody at the computer. It waits until
+the absence is over and the person touches the computer, and tries once. Memory that closes for
+another reason, or that does not open, waits for the person. With protection on neither happens.
+
 The app reads the lock status every second. A late answer while memory is open does not close it.
 Three late answers in a row do, and so does an agent that is gone.
 

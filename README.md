@@ -104,6 +104,10 @@ removes the icon. The background agent stays running, but chat, profile processi
 MCP memory tools and phone sync require unlocked memory. If a file prevents ejection, close
 that file and retry locking. Wait for the lock to finish before leaving the Mac.
 
+With **Require Touch ID** off, memory that closed while you were away opens again when you are back.
+The screen then also stays on while the first setup reads your sessions, because the setup waits
+while memory is closed. Lock the screen yourself if you leave the Mac during a setup.
+
 Choose sources on first use or in Settings. After an open session the running agent can encrypt new
 Claude Code, Codex and ChatGPT log records from the sources you enabled while Construct is locked.
 It processes them when you next unlock. Restarting the agent pauses collection until the next unlock.
