@@ -86,6 +86,7 @@ internal fun CopyStore.write(
         is ActAnswer.Done -> suggestionActDone(waiting.suggestionId, answer.now)
         ActAnswer.Taken -> suggestionActTaken(waiting.suggestionId)
         is ActAnswer.Refused -> suggestionActRefused(waiting.suggestionId, answer.reason)
+        ActAnswer.Working -> Unit
         ActAnswer.Unavailable -> return false
     }
     return true

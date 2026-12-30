@@ -78,13 +78,14 @@ class SuggestionsHolder(
                     construct.waitingActs,
                     choice,
                     construct.wordsTaken,
-                ) { read, waiting, chosen, taken ->
+                    construct.itemsTaken,
+                ) { read, waiting, chosen, words, items ->
                     // What the copy gave last stays on screen and follows what the person chooses, with the reason
                     // beside it. A failed read of the waiting presses leaves the last ones without a word: they are
                     // only a note on the cards.
                     val list = (read as? Outcome.Ok)?.value ?: held?.suggestions
                     val waits = (waiting as? Outcome.Ok)?.value ?: held?.acts.orEmpty()
-                    Triple(list?.let { Held(it, waits, taken) }, chosen, (read as? Outcome.Failed)?.error)
+                    Triple(list?.let { Held(it, waits, words, items) }, chosen, (read as? Outcome.Failed)?.error)
                 }.collect { (given, chosen, failure) ->
                     held = given
                     // A card whose suggestion has left the copy is not kept open: the list shows again.
@@ -161,11 +162,12 @@ private data class Choice(
     val open: String? = null,
 )
 
-/** What the copy gave: the suggestions, the presses that wait, and whether the computer takes the person's words. */
+/** What the copy gave: the suggestions, the presses that wait, and what the computer takes besides a run. */
 private class Held(
     val suggestions: List<Suggestion>,
     val acts: List<WaitingAct>,
     val wordsTaken: Boolean,
+    val itemsTaken: Boolean,
 )
 
 /** The page for what the copy gave, what the person chose and wrote ([drafts]), and the time. */
@@ -187,6 +189,9 @@ private fun stateOf(
         newCount = suggestions.count { it.group == SuggestionGroup.NEW },
         inProgressCount = suggestions.count { it.group == SuggestionGroup.IN_PROGRESS },
         doneCount = suggestions.count { it.group == SuggestionGroup.DONE },
-        card = opened?.let { cardOf(it, at, where, actOf[it.id], Typed(held.wordsTaken, drafts[it.id])) },
+        card =
+            opened?.let {
+                cardOf(it, at, where, actOf[it.id], CardInput(held.wordsTaken, held.itemsTaken, drafts[it.id]))
+            },
     )
 }

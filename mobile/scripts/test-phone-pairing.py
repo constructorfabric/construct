@@ -454,8 +454,8 @@ def sync_facts(properties):
 
 
 def sync_suggestions():
-    """Four new suggestions: the computer runs the first and the third, refuses to run the second, and has no action
-    for the last, which takes the person's words."""
+    """Five new suggestions: the computer runs the first and the third, refuses to run the second, has no action for the
+    fourth, which takes the person's words, and adds the last as the person's item."""
     def suggestion(name, what, **more):
         return {"kind": "suggestion", "id": name, "ask": "request", "from": "Maria Ivanova", "what": what,
                 "line": "", "source": "Slack", "time": "2026-11-01T10:00:00Z", "quote": "", "state": "open",
@@ -466,7 +466,10 @@ def sync_suggestions():
             suggestion("s3", "Write the release notes"),
             suggestion("s4", "Thank the reviewers",
                        line="Three people reviewed the release and found what the tests had missed. " * 6,
-                       choices=[{"id": "dismiss", "label": "Dismiss", "does": "Puts the suggestion away."}])]
+                       choices=[{"id": "dismiss", "label": "Dismiss", "does": "Puts the suggestion away."}]),
+            suggestion("s5", "Book the review room",
+                       choices=[{"id": "add_item", "label": "Add as my item", "does": "Keeps it in Memory."},
+                                {"id": "dismiss", "label": "Dismiss", "does": "Puts the suggestion away."}])]
 
 
 # What a run does each time the test asks for work, more than the card shows at once.
@@ -475,15 +478,36 @@ WORK = (("text", "I will look at the last deck first."), ("tool", "Reading decks
         ("text", "Two prices changed since the last deck."), ("tool", "Writing decks/pricing.md"))
 
 
-def change_runs(path, change):
-    """Changes every suggestion whose run is going in the data file: `work_on` it, or `finish` it."""
+def change_suggestions(path, command):
+    """Does what the test asks in the data file: a run that is going does more (`work`) or ends (`finish`), and a
+    suggestion that is being added as the person's item is kept in Memory (`keep`) or not (`lose`)."""
+    change = {"work": work_on, "finish": finish, "keep": keep, "lose": lose}[command]
+    going = runs if command in ("work", "finish") else is_added
+    if going is is_added:
+        wait_for_press(path, going)
     data = json.loads(path.read_text())
-    for suggestion in data["suggestions"]:
-        if suggestion.get("run", {}).get("status") == "running":
-            change(suggestion)
+    for suggestion in filter(going, data["suggestions"]):
+        change(suggestion)
     part = path.with_suffix(".finish")
     part.write_text(json.dumps(data))
     part.replace(path)
+
+
+def runs(suggestion):
+    return suggestion.get("run", {}).get("status") == "running"
+
+
+def is_added(suggestion):
+    return bool(suggestion.get("adding"))
+
+
+def wait_for_press(path, going):
+    """The card waits as soon as the person has pressed, and the press comes to the computer with the sync after it."""
+    end = time.monotonic() + CONTROL_TIMEOUT
+    while not any(map(going, json.loads(path.read_text())["suggestions"])):
+        if time.monotonic() > end:
+            raise RuntimeError("The press did not come to the computer.")
+        time.sleep(0.1)
 
 
 def work_on(suggestion):
@@ -494,6 +518,17 @@ def work_on(suggestion):
 def finish(suggestion):
     """The run has ended, as on the computer when its agent has answered."""
     suggestion["run"].update(status="done", message="The deck is in your drafts.")
+
+
+def keep(suggestion):
+    """The person's model has planned the item, and Memory keeps it."""
+    suggestion["presses"] = suggestion.get("presses", []) + suggestion.pop("adding")
+    suggestion.update(state="closed", links=[{"id": "n1", "name": suggestion["what"]}])
+
+
+def lose(suggestion):
+    """The computer tried, and Memory kept nothing."""
+    suggestion["not_kept"] = suggestion.get("not_kept", []) + suggestion.pop("adding")
 
 
 # The chat of the computer in the test of the chats, with an id of the kind the phone goes on in.
@@ -655,7 +690,8 @@ def verify_sync(args, device, dashboard=False, suggestions=False, trip=False):
     """The sync test: the program serves the data file, and the test asks the script to add a chat, stop and restart.
     With `dashboard` the file holds sessions too, and the test asks what the page must show for them (`expect`). With
     `suggestions` it holds suggestions, and the test asks the script to go on with the runs it started (`work`) and to end
-    them (`finish`). With `trip` it holds one chat, and the test goes on in it (see `answer_chats`)."""
+    them (`finish`), and to end the adding of an item (`keep`, `lose`). With `trip` it holds one chat, and the test goes on
+    in it (see `answer_chats`)."""
     protected = set()
     digests = set()
     sessions, expectation = dashboard_sessions() if dashboard else ([], "")
@@ -685,8 +721,8 @@ def verify_sync(args, device, dashboard=False, suggestions=False, trip=False):
                 return offer["address"] + "\n" + offer["code"]
             if trip and (done := answer_chats(data, command, restart)):
                 return done
-            if command in ("work", "finish") and suggestions:
-                change_runs(data, work_on if command == "work" else finish)
+            if command in ("work", "finish", "keep", "lose") and suggestions:
+                change_suggestions(data, command)
                 return "ready"
             if command == "chat":
                 chats.append(sync_chat("c5", "A chat from the computer"))

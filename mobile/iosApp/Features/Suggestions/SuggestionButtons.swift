@@ -26,6 +26,8 @@ struct SuggestionButtonsLayout: Equatable {
     let enabled: Bool
     /// What the person pressed and the computer has not taken yet, in words; nil when nothing waits.
     let waitingFor: String?
+    /// When the computer does it; nil when nothing waits.
+    let waitingNote: String?
     /// The person's words that wait; nil when what waits has none.
     let waitingWords: String?
     /// Why the computer refused the last press, in words; nil when it did not.
@@ -40,6 +42,7 @@ struct SuggestionButtonsLayout: Equatable {
         settle = card.canSettle
         enabled = !card.waiting
         waitingFor = card.waiting ? card.waitingFor : nil
+        waitingNote = card.waiting ? card.waitingNote : nil
         waitingWords = card.waiting && !card.waitingWords.isEmpty ? card.waitingWords : nil
         refused = card.refused.isEmpty ? nil : card.refused
         words = card.waiting ? nil : card.words.map { words in
@@ -68,7 +71,7 @@ struct SuggestionButtons: View {
                 DesignAlert(
                     text: "Waiting for the computer: \(waitingFor)",
                     tone: .info,
-                    detail: "It goes at the next sync, and the computer does it then.",
+                    detail: layout.waitingNote,
                     words: layout.waitingWords
                 )
                 .accessibilityIdentifier("suggestion-waiting")

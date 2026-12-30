@@ -52,6 +52,7 @@
 //! not found in the record is replaced by its start, a task or a fact is kept only in the shape
 //! it must have, and "a later session did it" must name a later turn. No record text goes to a log, an error or the status.
 
+pub mod adding;
 mod pending;
 pub mod person;
 pub mod profile;
@@ -240,6 +241,8 @@ struct Inner {
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     /// The presses of a phone that are being started now: the suggestion and the press.
     starting: std::sync::Mutex<HashSet<(String, String)>>,
+    /// The suggestions that are being added as the person's items, and the presses that failed.
+    adds: std::sync::Mutex<adding::Adds>,
     /// What the last run of a suggestion has done so far, by the suggestion's id. In memory only:
     /// never written to the file, the log or the status, and gone with the suggestion or the data.
     progress: std::sync::Mutex<HashMap<String, progress::Progress>>,
@@ -469,6 +472,7 @@ impl Suggester {
                 own: std::sync::Mutex::new(HashSet::new()),
                 runs: std::sync::Mutex::new(HashMap::new()),
                 starting: std::sync::Mutex::new(HashSet::new()),
+                adds: std::sync::Mutex::default(),
                 progress: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
                 runner: std::sync::OnceLock::new(),
@@ -2274,9 +2278,16 @@ impl Suggester {
     ///
     /// # Errors
     /// One line of why nothing was kept: no open suggestion with this option, no host, the host
-    /// did not take the statement or kept nothing. The suggestion then stays open.
+    /// did not take the statement or kept nothing. The suggestion then stays open. Also that it is
+    /// being added now, from a phone.
     pub fn add_item(&self, id: &str) -> Result<Suggestion, String> {
-        let id = id.trim();
+        let adding = adding::Adding::new(self, id.trim()).ok_or(adding::IS_ADDED_NOW)?;
+        self.keep_as_item(&adding)
+    }
+
+    /// Does what [`Suggester::add_item`] says for the suggestion of `adding`.
+    fn keep_as_item(&self, adding: &adding::Adding) -> Result<Suggestion, String> {
+        let id = adding.id();
         // An erase that starts changes the epoch: nothing more is read, written or kept after it.
         let (settings, store) = (&self.inner.settings, &self.inner.store);
         let epoch = store.epoch();
@@ -2348,7 +2359,11 @@ impl Suggester {
         };
         now.links.retain(|l| l.id != commitment.id);
         now.links.push(commitment);
-        match self.inner.store.keep_item(epoch, id, &now.links) {
+        match self
+            .inner
+            .store
+            .keep_item(epoch, id, &now.links, &adding.presses())
+        {
             Ok(Some(kept)) => Ok(kept),
             Ok(None) => Err("no open suggestion has this id".into()),
             Err(_) => Err("the suggestions file could not be written".into()),

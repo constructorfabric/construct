@@ -18,7 +18,8 @@ use crate::dashboard_document::Dashboard;
 use crate::dashboard_numbers::{Data as Activity, Numbers};
 use crate::host::loopback_agent;
 use crate::suggest::Suggester;
-use crate::suggest::store::State;
+use crate::suggest::adding::{IS_ADDED_NOW, NOT_KEPT};
+use crate::suggest::store::{ADD_ITEM, State};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 100;
@@ -282,12 +283,14 @@ impl Data for Live {
     fn act_on_suggestion(&self, asked: &Asked<'_>) -> Result<Option<Value>, Reason> {
         let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
         let (id, press) = (asked.id, asked.press);
-        let done = match asked.act {
-            Act::Close => suggest.settle(id, State::Closed),
-            Act::Dismiss => suggest.settle(id, State::Dismissed),
-            Act::Run(option) => suggest.begin_option(id, option, press),
-            Act::Instruct(words) => suggest.begin_instruction(id, words, press),
-            Act::Reply(words) => suggest.begin_reply(id, words, press),
+        let done = match (asked.act, press) {
+            (Act::Close, _) => suggest.settle(id, State::Closed),
+            (Act::Dismiss, _) => suggest.settle(id, State::Dismissed),
+            // Without an id of the press, as an older phone sends it, the end could not be asked for.
+            (Act::Run(ADD_ITEM), Some(press)) => suggest.begin_add_item(id, press),
+            (Act::Run(option), _) => suggest.begin_option(id, option, press),
+            (Act::Instruct(words), _) => suggest.begin_instruction(id, words, press),
+            (Act::Reply(words), _) => suggest.begin_reply(id, words, press),
         }
         .map_err(|line| reason_of(&line))?;
         Ok(done.is_listed().then(|| super::suggestions::item(&done)))
@@ -327,6 +330,8 @@ fn reason_of(line: &str) -> Reason {
         words if words.contains(" is of up to ") && words.ends_with(" characters") => {
             "invalid sync request"
         }
+        IS_ADDED_NOW => "adding",
+        NOT_KEPT => "not kept",
         "runs are not available" => "suggestions unavailable",
         "the suggestions file could not be written" => "cannot write",
         _ => "cannot act",
@@ -348,6 +353,8 @@ mod tests {
             ),
             ("this option does not run the agent", "no run"),
             ("no folder to work in", "no folder"),
+            ("this suggestion is being added now", "adding"),
+            ("the item was not kept in Memory", "not kept"),
             ("runs are not available", "suggestions unavailable"),
             ("the suggestions file could not be written", "cannot write"),
             (

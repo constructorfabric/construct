@@ -120,6 +120,17 @@ class CopySuggestionActsTest {
         }
 
     @Test
+    fun itemsAreAddedOnceTheComputerSaysSoAtASync() =
+        runTest {
+            withSuggestions()
+            assertEquals(false, construct.itemsTaken.first())
+            store.applySync(CopyUpdate("A", "2026-12-08T10:05:00Z", null, format = FORMAT_ITEMS))
+            assertEquals(true, construct.itemsTaken.first())
+            store.applySync(CopyUpdate("A", "2026-12-08T10:06:00Z", null, format = FORMAT_ITEMS - 1))
+            assertEquals(false, construct.itemsTaken.first())
+        }
+
+    @Test
     fun theStepsOfARunAreToldOnceTheComputerSaysSoAtASync() =
         runTest {
             withSuggestions()

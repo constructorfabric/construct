@@ -32,11 +32,14 @@ internal sealed interface ActAnswer {
 
     /** The computer cannot take it now (busy, cannot save): the press stays and goes at a later sync. */
     data object Unavailable : ActAnswer
+
+    /** The computer works on it: the press stays, and is sent again to hear the end. The ones after it go on. */
+    data object Working : ActAnswer
 }
 
 // The suggestion is not open or a run goes on it already: what the person wanted is so, or cannot be had any more.
 private val AS_WANTED = setOf("no open suggestion", "busy")
-private val REFUSED_ACT = setOf(INVALID, "suggestions unavailable", "finished", "no run", "no folder")
+private val REFUSED_ACT = setOf(INVALID, "suggestions unavailable", "finished", "no run", "no folder", "not kept")
 
 // The person's words are not in what the computer did, so they are not dropped for either of these.
 private val REFUSED_WORDS = REFUSED_ACT + AS_WANTED + setOf("has option", "no run to reply to", "reply elsewhere")
@@ -101,5 +104,6 @@ internal fun notDone(
         ERASING -> throw Cut()
         in (if (withWords) REFUSED_WORDS else REFUSED_ACT) -> ActAnswer.Refused(reason)
         in AS_WANTED -> ActAnswer.Taken
+        "adding" -> ActAnswer.Working
         else -> ActAnswer.Unavailable
     }

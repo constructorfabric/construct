@@ -30,7 +30,7 @@ internal class SyncPush(
         for (waiting in stored { copy.suggestionActs() }.filter { it.goesAsCommand(format) }) {
             val answer = channel.act(waiting, format)
             if (!stored { copy.write(waiting, answer) }) break
-            if (answer !is ActAnswer.Refused) took = true
+            if (answer !is ActAnswer.Refused && answer != ActAnswer.Working) took = true
         }
         return took
     }

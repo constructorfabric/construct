@@ -4,16 +4,20 @@ import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.construct.StepsReader
 import cf.construct.mobile.core.construct.SuggestionSample
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.RunStatus
 import cf.construct.mobile.core.model.StepKind
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.SuggestionRun
 import cf.construct.mobile.core.model.SuggestionStep
 import cf.construct.mobile.core.model.SuggestionSteps
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -37,6 +41,10 @@ class StepsHolderTest {
 
         override val suggestions: Flow<Outcome<List<Suggestion>>> = list
         override val stepsTold: Flow<Boolean> = tells
+
+        val acts = MutableStateFlow<List<WaitingAct>>(emptyList())
+
+        override val waitingActs: Flow<Outcome<List<WaitingAct>>> = acts.map { Outcome.Ok(it) }
     }
 
     /** The computer: the steps of each run, and what was asked of it. Null is a computer out of reach. */
@@ -74,7 +82,7 @@ class StepsHolderTest {
         var ended = 0
 
         init {
-            steps.onEnded = { ended++ }
+            steps.onNews = { ended++ }
             steps.setOnScreen(true)
         }
 
@@ -134,6 +142,36 @@ class StepsHolderTest {
             page.open(going)
 
             assertTrue(page.shown.starting)
+        }
+
+    @Test
+    fun aCardThatIsBeingAddedAsAnItemAsksForASyncUntilTheComputerHasDoneIt() =
+        runTest {
+            val page = Page(this)
+            val id = SuggestionSample.newOne.id
+            page.open(id)
+            page.copy.acts.value = listOf(WaitingAct(id, SuggestionAct(ActKind.RUN, "do_it")))
+            page.later(2)
+            assertEquals(0, page.ended, "another press goes once")
+
+            page.copy.acts.value = listOf(WaitingAct(id, SuggestionAct(ActKind.RUN, "add_item")))
+            runCurrent()
+            // The press itself starts the first sync.
+            assertEquals(0, page.ended)
+            page.later(2)
+            assertEquals(2, page.ended)
+
+            page.steps.setOnScreen(false)
+            page.later(2)
+            assertEquals(2, page.ended)
+            page.steps.setOnScreen(true)
+            page.later()
+            assertEquals(3, page.ended)
+
+            page.copy.acts.value = emptyList()
+            page.later(2)
+            assertEquals(3, page.ended)
+            assertEquals(emptyList(), page.computer.asked)
         }
 
     @Test

@@ -5,7 +5,6 @@ import cf.construct.mobile.core.model.LOGGED_ALL
 import cf.construct.mobile.core.model.RunStatus
 import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
-import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.SuggestionGroup
 import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.datetime.TimeZone
@@ -34,7 +33,7 @@ internal fun cardOf(
     now: Instant,
     zone: TimeZone,
     act: WaitingAct? = null,
-    typed: Typed = Typed(),
+    with: CardInput = CardInput(),
 ): SuggestionCard {
     val group = suggestion.group
     val run = suggestion.run
@@ -58,27 +57,34 @@ internal fun cardOf(
         problem = problemText(suggestion),
         answer = if (run?.status == RunStatus.DONE) run.message else "",
         skills = if (run?.status == RunStatus.DONE) run.skills else emptyList(),
-        options = optionsOf(suggestion),
+        options = optionsOf(suggestion, with.itemsTaken),
         cut = suggestion.cut,
         canSettle = suggestion.state == STATE_OPEN && group != SuggestionGroup.IN_PROGRESS,
         waiting = waits != null,
         waitingFor = waits?.let { waitingText(it, suggestion) }.orEmpty(),
+        waitingNote = waits?.let(::waitingNote).orEmpty(),
         waitingWords = waits?.words.orEmpty(),
+        adding = waits?.option == ADD_ITEM,
         refused = refused?.refused?.let(::refusalText).orEmpty(),
-        words = if (typed.taken) wordsOf(suggestion) else null,
-        draft = typed.draft ?: refused?.act?.words.orEmpty(),
+        words = if (with.wordsTaken) wordsOf(suggestion) else null,
+        draft = with.draft ?: refused?.act?.words.orEmpty(),
     )
 }
 
 /** What Construct can do on a press here, for a new suggestion; any other has nothing to run. */
-private fun optionsOf(suggestion: Suggestion): List<SuggestionOption> =
+private fun optionsOf(
+    suggestion: Suggestion,
+    itemsTaken: Boolean,
+): List<SuggestionOption> =
     suggestion.choices
         .filter { suggestion.group == SuggestionGroup.NEW && it.id !in NOT_RUN_ON_PHONE }
+        .filter { itemsTaken || it.id != ADD_ITEM }
         .map { SuggestionOption(it.id, it.label, it.does) }
 
-/** What the card says about the person's words: whether the computer takes any, and what is written and not sent. */
-internal class Typed(
-    val taken: Boolean = false,
+/** What a card shows besides its suggestion: what the computer takes, and the words that are written and not sent. */
+internal class CardInput(
+    val wordsTaken: Boolean = false,
+    val itemsTaken: Boolean = false,
     val draft: String? = null,
 )
 
@@ -133,34 +139,7 @@ private fun wordsOf(suggestion: Suggestion): SuggestionWords? =
     }
 
 /** The options the phone does not run: the others are run by the computer as its own page runs them. */
-private val NOT_RUN_ON_PHONE = setOf("add_item", "dismiss", "instruct")
-
-/** What the person's press waits for, in words. */
-internal fun waitingText(
-    act: SuggestionAct,
-    suggestion: Suggestion,
-): String =
-    when (act.kind) {
-        ActKind.CLOSE -> "Close"
-        ActKind.DISMISS -> "Dismiss"
-        ActKind.INSTRUCT, ActKind.REPLY -> "Your message"
-        ActKind.RUN -> suggestion.choices.firstOrNull { it.id == act.option }?.label ?: "Run"
-    }
-
-/** The computer's refusal in plain words. A reason the phone has no word for is not shown as it came. */
-internal fun refusalText(reason: String): String =
-    when (reason) {
-        "suggestions unavailable" -> "Construct cannot run suggestions on the computer now."
-        "finished" -> "This suggestion has a final message already."
-        "no run" -> "The computer cannot run that option."
-        "busy" -> "Construct is working on this one already. Send your message when it has ended."
-        "no open suggestion" -> "This suggestion is closed on the computer."
-        "has option" -> "Construct can run an option for this one now. Use its button."
-        "no run to reply to" -> "There is no run to go on with."
-        "reply elsewhere" -> "A newer suggestion covers the same time. Reply to that one."
-        "no folder" -> "The computer has no folder to run it in."
-        else -> "The computer did not take it."
-    }
+private val NOT_RUN_ON_PHONE = setOf("dismiss", "instruct")
 
 /**
  * The lines Log my time would add: for a new card what a run would be asked now, for a done one that did not log all

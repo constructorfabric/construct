@@ -42,6 +42,9 @@ const val FORMAT_STEPS = 7
 /** The first format of the computer that gives and takes objects of any type. */
 const val FORMAT_TYPES = 8
 
+/** The first format of the computer that adds a suggestion as the person's item for the phone. */
+const val FORMAT_ITEMS = 9
+
 /**
  * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
  * computer holds, which decides what is still to be fetched. [timed] is false for a chat copied before the lines had

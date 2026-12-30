@@ -88,6 +88,10 @@ mod unix {
     const PRESSES: &str = "presses";
     /// What the run of a suggestion has done, which `sync-suggestion-steps` gives and its items do not have.
     const STEPS: &str = "steps";
+    /// The presses that wait until a suggestion is added as the person's item, and the ones that ended with nothing
+    /// kept. The test ends the adding in the file.
+    const ADDING: &str = "adding";
+    const NOT_KEPT: &str = "not_kept";
 
     /// The type of the notes: made up, and known to no part of the sync.
     pub const NOTE_TYPE: &str = "gts.cf.construct.core.synced.v1~cf.construct.test.note.v1~";
@@ -202,8 +206,26 @@ mod unix {
             item.remove(NO_FOLDER);
             item.remove(PRESSES);
             item.remove(STEPS);
+            item.remove(ADDING);
+            item.remove(NOT_KEPT);
         }
         suggestion
+    }
+
+    fn has_press(presses: &Value, press: &str) -> bool {
+        presses
+            .as_array()
+            .is_some_and(|presses| presses.iter().any(|p| p == press))
+    }
+
+    /// Adds `press` to the presses of the suggestion that are kept under `key`.
+    fn keep_press(suggestion: &mut Value, key: &str, press: &str) -> Result<(), Reason> {
+        if suggestion[key].is_null() {
+            suggestion[key] = json!([]);
+        }
+        let presses = suggestion[key].as_array_mut();
+        presses.ok_or("suggestions unavailable")?.push(json!(press));
+        Ok(())
     }
 
     /// The same turn, as the computer holds it: the phone's turns are told apart by their time, role and text.
@@ -457,14 +479,24 @@ mod unix {
             let at = listed
                 .iter()
                 .position(|s| {
-                    s["id"] == id && (s["state"] == "open" || matches!(act, Act::Reply(_)))
+                    let done = asked.press.is_some_and(|p| has_press(&s[PRESSES], p));
+                    s["id"] == id && (done || s["state"] == "open" || matches!(act, Act::Reply(_)))
                 })
                 .ok_or("no open suggestion")?;
             let suggestion = &mut listed[at];
             if let Some(press) = asked.press {
-                let done = suggestion[PRESSES].as_array();
-                if done.is_some_and(|done| done.iter().any(|p| p == press)) {
+                if has_press(&suggestion[PRESSES], press) {
                     return Ok(Some(sent(suggestion.clone())));
+                }
+                if act == Act::Run("add_item") && has_option(suggestion, "add_item") {
+                    if has_press(&suggestion[NOT_KEPT], press) {
+                        return Err("not kept");
+                    }
+                    if !has_press(&suggestion[ADDING], press) {
+                        keep_press(suggestion, ADDING, press)?;
+                        self.write(&file)?;
+                    }
+                    return Err("adding");
                 }
             }
             let status = suggestion["run"]["status"].as_str().unwrap_or_default();
@@ -508,11 +540,7 @@ mod unix {
                 }
             }
             if let Some(press) = asked.press {
-                if suggestion[PRESSES].is_null() {
-                    suggestion[PRESSES] = json!([]);
-                }
-                let done = suggestion[PRESSES].as_array_mut();
-                done.ok_or("suggestions unavailable")?.push(json!(press));
+                keep_press(suggestion, PRESSES, press)?;
             }
             let item = sent(suggestion.clone());
             self.write(&file)?;

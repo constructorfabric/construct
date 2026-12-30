@@ -116,6 +116,12 @@ interface SuggestionApi {
     val wordsTaken: Flow<Boolean>
 
     /**
+     * Whether the computer adds a suggestion as the person's item for the phone, as it said at the last sync: an older
+     * one does not. It never ends and never throws, and gives a value only when it changes.
+     */
+    val itemsTaken: Flow<Boolean>
+
+    /**
      * Whether the computer tells the steps of a run while it goes (see [StepsReader]), as it said at the last sync: an
      * older one does not. It never ends and never throws, and gives a value only when it changes.
      */

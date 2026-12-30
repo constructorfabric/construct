@@ -76,8 +76,12 @@ data class SuggestionCard(
     val waiting: Boolean = false,
     /** What the person pressed and the computer has not taken yet, in words; empty when nothing waits. */
     val waitingFor: String = "",
+    /** When the computer does what waits, in words; empty when nothing waits. */
+    val waitingNote: String = "",
     /** The words that wait for the computer; empty when the press that waits has none. */
     val waitingWords: String = "",
+    /** True while what waits is to be added as the person's item: the computer works on it for a while. */
+    val adding: Boolean = false,
     /** Why the computer refused the last press, in words; empty when it did not. */
     val refused: String = "",
     /** The field for the person's words, or null when the computer takes none for this suggestion. */

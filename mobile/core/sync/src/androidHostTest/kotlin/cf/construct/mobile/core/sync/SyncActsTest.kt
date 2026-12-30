@@ -295,6 +295,41 @@ abstract class SyncActsCases(
         }
 
     @Test
+    fun anItemThatIsBeingAddedWaitsWithItsPressAndTheOthersGoOn() =
+        runTest {
+            synced("a", "b")
+            computer.adding += "a"
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "add_item"), "t1")
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.DISMISS), "t2")
+            assertEquals(SyncResult.Done, engine.sync())
+
+            val waiting = copy.suggestionActs().single()
+            assertEquals("a", waiting.suggestionId)
+            assertNull(waiting.refused)
+            assertEquals(listOf("a"), copy.suggestions().map { it.id })
+
+            computer.adding.clear()
+            assertEquals(SyncResult.Done, engine.sync())
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun anItemThatWasNotKeptIsRefusedAndNotSentAgain() =
+        runTest {
+            synced("a")
+            computer.actError = "not kept"
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "add_item"), "t1")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals("not kept", copy.suggestionActs().single().refused)
+
+            computer.actError = null
+            val sent = commands().count { it == "sync-suggestion-run" }
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(sent, commands().count { it == "sync-suggestion-run" })
+            assertEquals("not kept", copy.suggestionActs().single().refused)
+        }
+
+    @Test
     fun noOpenSuggestionAndBusyCountAsTakenAndShowNoRefusal() =
         runTest {
             synced("a", "b")

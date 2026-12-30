@@ -184,7 +184,10 @@ class SuggestionsPageTest {
         throw checkNotNull(last)
     }
 
-    /** The chip of a list by its whole label: "New" is not found in "Nothing new" or in the title of a row. */
+    /**
+     * The chip of a list, or a button of a card, by its whole label: "New" is not found in "Nothing new" or in the
+     * title of a row.
+     */
     private fun chip(label: String) = compose.onNode(hasText(label) and hasClickAction())
 
     /**
@@ -257,6 +260,21 @@ class SuggestionsPageTest {
         compose.onNodeWithText("Name the two people who asked").assertExists()
         field().assertDoesNotExist()
         shot("card-reply-waiting")
+    }
+
+    @Test
+    fun aSuggestionIsAddedAsMyItemAndTheCardWaitsForTheComputer() {
+        show()
+        open("Send the updated pricing deck")
+        waitForText("Add as my item")
+        chip("Add as my item").performScrollTo()
+        shot("card-add")
+        chip("Add as my item").performClick()
+
+        waitForText("Waiting for the computer: Add as my item")
+        compose.onNodeWithText("The computer adds it to your Memory. This can take up to a minute.").assertExists()
+        chip("Add as my item").assertIsNotEnabled()
+        shot("card-adding")
     }
 
     @Test

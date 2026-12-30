@@ -4,8 +4,9 @@
 //! reads). What each does is what the page's button does: closing and dismissing settle the
 //! suggestion and stop its run, and running an option starts the person's coding agent on it.
 //! `instruct` is the field "Tell Construct what to do" of a suggestion that offers nothing to run,
-//! and `reply` goes to a run that ended, to go on with it. The phone does not send "Add as my
-//! item".
+//! and `reply` goes to a run that ended, to go on with it. From format 9 a phone also runs the
+//! option `add_item`, "Add as my item": it keeps the suggestion in Memory as the person's
+//! commitment and runs no agent.
 //!
 //! **Requests.** `{"cmd": "sync-suggestion-settle", "id": "<suggestion id>", "state": "closed"}`
 //! (or `"dismissed"`), and `{"cmd": "sync-suggestion-run", "id": "<suggestion id>", "option":
@@ -21,7 +22,7 @@
 //! the suggestion as it is now. Without it the phone cannot tell a run that ended from one that
 //! never began, and the agent would run twice.
 //!
-//! **Answer.** `{"ok": true, "format": 8, "id", "suggestion"}`. `suggestion` is the suggestion as
+//! **Answer.** `{"ok": true, "format": 9, "id", "suggestion"}`. `suggestion` is the suggestion as
 //! the computer keeps it now, as the `suggestion` item `sync-suggestions` gives, so a phone shows
 //! the result at once; it is `null` when the suggestion is in no list any more (it was dismissed,
 //! or closed with nothing done), and the phone drops it. The next `sync-suggestions` has the same
@@ -35,6 +36,12 @@
 //! failure came before or after the computer looked. When the page or another phone changed the
 //! suggestion while the run was being started, the answer is the suggestion as it is now.
 //!
+//! Adding an item takes up to about a minute, for the person's model plans it. The answer is the
+//! closed suggestion when it is quick, and else the error `adding` while the work goes on: the
+//! phone keeps the press and sends it again, which starts nothing, until it is told the closed
+//! suggestion or `not kept`. A press that ended with `not kept` is told the same when it comes
+//! again; a new press tries again.
+//!
 //! **Errors**, each `{"error": "<reason>"}`, and nothing changed for any:
 //!
 //! * `invalid sync request`: the request is not one of the shapes above, or `state` is none of
@@ -46,7 +53,10 @@
 //!   settled on the computer meanwhile). The phone reads the list again.
 //! * `busy`: a run is going on it.
 //! * `finished`: it has a finished run, which takes a reply and no second run.
-//! * `no run`: the option is not one that runs the agent.
+//! * `no run`: the option is not one that runs the agent, or the suggestion does not offer to be
+//!   added as an item (`add_item` without a `press` too).
+//! * `adding`: the item is being added to Memory; the phone sends the press again.
+//! * `not kept`: Memory did not keep the item, and the suggestion stays open.
 //! * `has option`: an instruction is for a suggestion that offers nothing to run.
 //! * `no run to reply to`: the suggestion has no run that ended and can go on.
 //! * `reply elsewhere`: a reply about logged time, while another suggestion covers the same time.
