@@ -1,5 +1,5 @@
 // Builds the native module of the browser passkeys (native/passkeys/passkeys.mm) with the compiler of Xcode or
-// its command line tools: `npm run build:passkeys`. It is a Node-API module, so one build serves every
+// its command line tools: `pnpm run build:passkeys`. It is a Node-API module, so one build serves every
 // version of Electron, and it is universal (Apple silicon and Intel) unless `--host-only` is given.
 // The packager runs the same function (forge.config.mts) on macOS and puts the result into the app.
 import { spawnSync } from 'node:child_process';

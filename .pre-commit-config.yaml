@@ -9,8 +9,10 @@ repos:
       - id: trailing-whitespace
       - id: check-added-large-files
         args: ['--maxkb=100']
-        exclude: '^(app/package-lock\.json|Cargo\.lock)$'
+        exclude: '^(app/pnpm-lock\.yaml|Cargo\.lock)$'
       - id: check-yaml
+        # The lockfile of pnpm is two documents in one file.
+        args: ['--allow-multiple-documents']
       - id: check-json
       - id: check-toml
       - id: check-merge-conflict

@@ -12,9 +12,15 @@ on:
           Glasshouse page. It is kept as a workflow artifact and is never published.
         type: boolean
         default: false
+  # What the packages for macOS and Windows are made with: no other check of a pull request makes them.
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - app/forge.config.mts
+      - app/package.json
+      - app/pnpm-lock.yaml
+      - app/pnpm-workspace.yaml
+      - scripts/install-app-deps.sh
 
 # A push to `main` has a group of its own per commit, so a quick second push does not replace the queued
 # snapshot of the first.
@@ -92,18 +98,20 @@ jobs:
       - &build-agent
         name: Build the release agent
         run: cargo build --release --locked -p construct-agent --bin construct-agent
-      - &setup-node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      # pnpm, and the Node.js that app/package.json asks for.
+      - &setup-pnpm
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+          working-directory: app
+          install: false
+          cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install app dependencies
         run: make app-deps
       - &package-app
         name: Package the app
         working-directory: app
-        run: npm run make
+        run: pnpm run make
       - name: Name the download Construct and keep the Debian package ID for upgrades
         working-directory: app/out/make/deb/x64
         run: |
@@ -145,7 +153,7 @@ jobs:
           scripts/build-pgvector.sh --download-postgresql "$HOME/.theseus/postgresql" "$RUST_TARGET"
       - *rust-cache
       - *build-agent
-      - *setup-node
+      - *setup-pnpm
       - name: Install app dependencies
         if: runner.os == 'macOS'
         run: make app-deps
@@ -289,7 +297,7 @@ jobs:
           scripts/build-pgvector.sh --download-postgresql "$HOME/.theseus/postgresql" "$RUST_TARGET"
       - *rust-cache
       - *build-agent
-      - *setup-node
+      - *setup-pnpm
       - &install-signed-app-dependencies
         name: Install app dependencies
         run: make app-deps
@@ -332,7 +340,7 @@ jobs:
           # Apple's browser entitlement, off until a `release` variable says 1; and a keychain group of its own.
           MAC_BROWSER_PASSKEY_ENTITLEMENT: ${{ vars.MAC_BROWSER_PASSKEY_ENTITLEMENT }}
           MAC_KEYCHAIN_ACCESS_GROUP: ${{ vars.MAC_KEYCHAIN_ACCESS_GROUP }}
-        run: npm run make
+        run: pnpm run make
       # Fails the job when the app was made without the profile or the entitlements, or with a profile made for
       # another certificate: the disk image would ship without Touch ID passkeys, or macOS would refuse to
       # start the app, and only a person trying it would find out.
@@ -413,7 +421,7 @@ jobs:
       - *install-signed-macos-dependencies
       - *rust-cache
       - *build-agent
-      - *setup-node
+      - *setup-pnpm
       - *install-signed-app-dependencies
       - *import-certificate
       - *install-provisioning-profile
@@ -451,13 +459,13 @@ jobs:
       - *checkout
       - *rust-cache
       - *build-agent
-      - *setup-node
+      - *setup-pnpm
       - name: Install Windows app dependencies
         run: bash scripts/install-app-deps.sh
       - *package-app
       - name: Test the Windows agent path
         working-directory: app
-        run: npm exec -- vitest run unit/agent-service.test.ts
+        run: pnpm exec vitest run unit/agent-service.test.ts
       - name: Verify the unsigned Windows installer
         run: |
           if [[ ! -s "$INSTALLER" ]]; then

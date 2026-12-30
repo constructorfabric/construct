@@ -9,7 +9,7 @@ reads the rest.
 
 | Build                                                                                        | Touch ID passkeys | Passkeys of the system (iCloud Keychain, passkey apps, a phone, a security key) | What a page sees                                                                             |
 | -------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Ad hoc: a local build, a pull request, a snapshot, `npm start`                               | No                | No                                                                              | As before: a security key on USB works, and a small notice offers the system browser.        |
+| Ad hoc: a local build, a pull request, a snapshot, `pnpm start`                              | No                | No                                                                              | As before: a security key on USB works, and a small notice offers the system browser.        |
 | Developer ID with the provisioning profile (a release)                                       | Yes               | No                                                                              | Touch ID works. The notice stays: a request that Touch ID has no passkey for still waits.    |
 | The same, with Apple's browser entitlement granted, switched on, and the native module built | Yes               | Yes, for any site, with the page's real origin (see what is proven below)       | The sheet of macOS takes a plain request for a public key. What it hands back goes as above. |
 
@@ -83,7 +83,7 @@ Keychain, one registration, a phone by QR code and a USB key, on a real site and
 | File                              | What it is                                                                                                                                                                                                          |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app/native/passkeys/passkeys.mm` | The Node-API module in Objective-C++: create, get, cancel, status. It takes JSON, gives JSON with the code and domain of Apple's errors. It refuses before touching the API when the process lacks the entitlement. |
-| `app/native/build-passkeys.mts`   | Builds it with `xcrun clang++`, universal. `npm run build:passkeys` builds it by hand.                                                                                                                              |
+| `app/native/build-passkeys.mts`   | Builds it with `xcrun clang++`, universal. `pnpm run build:passkeys` builds it by hand.                                                                                                                             |
 | `app/src/passkey-request.ts`      | Plans a request (origin, relying party id against the public suffix list, timeouts), and turns an answer into what WebAuthn gives a page.                                                                           |
 | `app/src/browser-passkeys.ts`     | The service in the main process: one sheet at a time, timeouts, cancel, loading of the module.                                                                                                                      |
 | `app/src/passkey-bridge.ts`       | The page script and its main-process side, installed over the page's DevTools session beside the notice (`app/src/passkey.ts`).                                                                                     |
@@ -96,7 +96,7 @@ the reporting function off the page; a page that still reached it (a frame it ma
 beyond what `navigator.credentials` gives it, because the main process checks every field again. The page cannot
 reach the native module.
 
-`npm run build:passkeys` needs Xcode or its command line tools. The package builds the module itself on a Mac
+`pnpm run build:passkeys` needs Xcode or its command line tools. The package builds the module itself on a Mac
 (`generateAssets` in `app/forge.config.mts`); a Mac without a compiler packages the app without it and says so, and
 a build that carries the browser entitlement fails instead.
 
@@ -143,7 +143,7 @@ To build on your own Mac with your own certificate and profile:
 export MAC_SIGN_IDENTITY="Developer ID Application: Your Team (ABCDE12345)"
 export MAC_PROVISIONING_PROFILE=$HOME/construct-browser.provisionprofile
 export APPLE_TEAM_ID=ABCDE12345
-(cd app && npm run package)
+(cd app && pnpm run package)
 scripts/macos-check-passkey-signing.sh "app/out/Construct-darwin-arm64/Construct.app"
 ```
 

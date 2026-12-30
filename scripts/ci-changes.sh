@@ -26,7 +26,7 @@ else
       .github/workflows/mobile.yml | .github/workflows/mobile-release.yml) ;;
       .github/workflows/release.yml | .github/workflows/feedback-server-image.yml) ;;
       .github/workflows/memory-check.yml | .github/workflows/retry-unstarted-mac-jobs.yml) ;;
-      app/native/* | app/package.json | app/package-lock.json) app=true passkeys=true ;;
+      app/native/* | app/package.json | app/pnpm-lock.yaml | app/pnpm-workspace.yaml) app=true passkeys=true ;;
       app/*) app=true ;;
       # Built into the agent (pgvector) and bundled with the agent and the app (the tools).
       scripts/build-pgvector.sh) rust=true ;;

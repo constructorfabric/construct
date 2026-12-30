@@ -6,6 +6,14 @@
   "keywords": [],
   "license": "Apache-2.0",
   "main": ".vite/build/main.cjs",
+  "packageManager": "pnpm@12.31.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.24.0",
+      "onFail": "download"
+    }
+  },
   "scripts": {
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -16,7 +24,7 @@
     "pretest": "cargo build --release --manifest-path ../Cargo.toml && electron-forge package",
     "release": "electron-forge release",
     "start": "electron-forge start",
-    "test": "npm run test:unit && playwright test",
+    "test": "pnpm test:unit && playwright test",
     "test:unit": "vitest run unit/"
   },
   "dependencies": {
@@ -26,7 +34,7 @@
     "date-fns": "4.4.0",
     "electron-squirrel-startup": "1.0.1",
     "lowlight": "3.3.0",
-    "qrcode.react": "^4.2.0",
+    "qrcode.react": "4.2.0",
     "react": "19.2.9",
     "react-dom": "19.2.9",
     "react-grid-layout": "1.5.4",

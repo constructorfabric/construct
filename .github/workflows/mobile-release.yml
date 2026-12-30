@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '24'
+          node-version-file: app/package.json
       - name: Check release guards without credentials
         run: |
           for script in mobile/scripts/{check-ci-release,setup-android-ci,setup-ios-ci,build-ios,release-android}.sh; do
@@ -93,7 +93,7 @@ jobs:
           java-version: '17'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '24'
+          node-version-file: app/package.json
       - name: Install build tools
         shell: bash
         run: |

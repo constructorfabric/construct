@@ -8,7 +8,7 @@
 #   --tag TAG   install this release instead of the newest snapshot (a snapshot's tag is `snapshot-<commit>`)
 #   --force     install although a setup run is going; restarting the agent cancels that run
 #   --no-open   do not start the app afterwards
-#   PATH.dmg    install this disk image, for example one built with `npm run make`; nothing is downloaded
+#   PATH.dmg    install this disk image, for example one built with `pnpm run make`; nothing is downloaded
 #
 # Downloading needs the GitHub CLI (`gh`), signed in. CONSTRUCT_REPO names another repository than the default.
 #

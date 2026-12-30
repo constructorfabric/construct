@@ -26,10 +26,10 @@ Two production renderer builds used the same Electron harness and synthetic data
 
 Each 20-cycle run went from 40 settings reads to 20. Dashboard document and setup reads stayed at 40 and 20 respectively. Memory and Dashboard reuse successful settings snapshots for 15 seconds. Settings checks on entry. There is no clear latency improvement in this sample. The production Vite renderer JavaScript increased from 494.81 to 510.51 kB gzip.
 
-Run the [opt-in Electron profile](../../app/tests/renderer-lifetime.spec.ts) from `app` after `npm run package` with the test worker toolchain available.
+Run the [opt-in Electron profile](../../app/tests/renderer-lifetime.spec.ts) from `app` after `pnpm run package` with the test worker toolchain available.
 
 ```sh
-CONSTRUCT_PROFILE_RENDERER=1 CONSTRUCT_PROFILE_CYCLES=150 npx playwright test tests/renderer-lifetime.spec.ts
+CONSTRUCT_PROFILE_RENDERER=1 CONSTRUCT_PROFILE_CYCLES=150 pnpm exec playwright test tests/renderer-lifetime.spec.ts
 ```
 
 The profile navigates Memory, My tracker, Settings, Suggestions and Status. It collects garbage before sampling every ten cycles and after 65 seconds idle. It compares heap constructor counts in memory and asserts that document, DOM node and listener counts return to their warm range. It does not measure main-process allocations, native images or every user workflow. Clearing a renderer cache cannot stop IPC already received by main.

@@ -307,7 +307,7 @@ app, its own window included. That is accepted for now; turn the switch off to h
 
 The Glasshouse page of the app, and of the iPhone and Android apps, opens `https://studio-test.cfabric.org/` with no
 address typed. On the Mac, `CONSTRUCT_GLASSHOUSE_URL` in the environment of the app replaces it, and an empty value means no
-start address; `CONSTRUCT_GLASSHOUSE_URL=https://… npm run make` puts another address into a build. On the phones,
+start address; `CONSTRUCT_GLASSHOUSE_URL=https://… pnpm run make` puts another address into a build. On the phones,
 `GLASSHOUSE_START_ADDRESS` (iPhone) and `-PconstructGlasshouseStartAddress` (Android) do the same; see
 [mobile/README.md](mobile/README.md).
 
@@ -317,7 +317,7 @@ the setting below. Copying out of the page, downloads, printing, PDF and develop
 ### Demo build
 
 A demo build lets one Mac setting turn the hiding off, so that the page shows in a screen share. The build says so when it is
-made, and the flag is fixed in the package. Make one on a Mac with `CONSTRUCT_DEMO_BUILD=1 npm run make`, or run the
+made, and the flag is fixed in the package. Make one on a Mac with `CONSTRUCT_DEMO_BUILD=1 pnpm run make`, or run the
 `release` workflow by hand (`workflow_dispatch`) with `demo` ticked: it makes a signed `*-demo.dmg` artifact beside the normal
 build and publishes nothing. A demo build hides the page until the setting is turned on.
 
@@ -410,11 +410,12 @@ The macOS cells for the database and the Construct gear rest on a manual run on 
 
 ## Build and test
 
-You need Rust (the toolchain in `rust-toolchain.toml` is installed by `rustup`), Node.js 22.13 or newer (22 or 24) with npm, and
+You need Rust (the toolchain in `rust-toolchain.toml` is installed by `rustup`), [pnpm](https://pnpm.io/installation) (it
+downloads the Node.js and the pnpm that `app/package.json` names), and
 `protoc` with the protobuf headers (Debian and Ubuntu: `protobuf-compiler` and `libprotobuf-dev`; macOS:
 `brew install protobuf`). The agent build (`make build`, and so `make package`) also builds pgvector against the
 bundled PostgreSQL; for that it needs `curl` and `tar`, and on Linux `make` and `gcc`, on macOS the Xcode command
-line tools for `make` and `clang` (`xcode-select --install`). `make test` needs `xvfb-run` for the Electron window, so it runs on Linux. `make smoke` and the Linux package (`npm run make`) also need `dpkg` and `fakeroot`.
+line tools for `make` and `clang` (`xcode-select --install`). `make test` needs `xvfb-run` for the Electron window, so it runs on Linux. `make smoke` and the Linux package (`pnpm run make`) also need `dpkg` and `fakeroot`.
 
 ```bash
 make build    # build the agent: target/release/construct-agent
@@ -452,7 +453,7 @@ All commands run in the root of this repository.
 
 ```bash
 make build app-deps
-(cd app && npm run make)
+(cd app && pnpm run make)
 sudo apt install ./app/out/make/deb/x64/*.deb
 ```
 
@@ -465,7 +466,7 @@ To build the disk image locally, run the following commands.
 
 ```bash
 make build app-deps
-(cd app && npm run make)
+(cd app && pnpm run make)
 ```
 
 Electron Forge writes the disk image to `app/out/make/dmg/arm64/`. A disk image built this way, or
@@ -531,13 +532,13 @@ after it do not ask again.
 
 ### Windows
 
-To start the window in development mode, install Node.js and run in PowerShell:
+To start the window in development mode, install [pnpm](https://pnpm.io/installation) and run in PowerShell:
 
 ```powershell
 cd app
-npm ci
-node node_modules/electron/install.js
-npm start
+pnpm install
+pnpm exec install-electron
+pnpm start
 ```
 
 ## Contributing and license

@@ -1,4 +1,4 @@
-FROM alpine:3.20
+FROM alpine:3.24
 RUN apk add --no-cache docker-cli docker-cli-compose nodejs
 COPY server.mjs verify.mjs serialize.mjs /app/
 # Root on purpose: the receiver redeploys through the host's Docker socket, and access to that socket is root on the
