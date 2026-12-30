@@ -529,7 +529,7 @@ export const test = base.extend<
         ...(root ? [root] : []),
       ]) {
         // Chromium can finish a cache write while its temporary profile is being removed.
-        rmSync(dir, { recursive: true, force: true, maxRetries: dir === userDataDir ? 3 : 0 });
+        rmSync(dir, { recursive: true, force: true, maxRetries: dir === userDataDir ? 10 : 0 });
       }
     }
   },

@@ -95,7 +95,7 @@ async function withTracker(
     await expect(page.locator('#table-by-project tbody tr')).toHaveCount(projects, {
       timeout: 2_000,
     });
-  }).toPass({ timeout: 60_000 });
+  }).toPass({ timeout: 30_000 });
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
   });

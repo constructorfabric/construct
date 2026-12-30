@@ -252,7 +252,6 @@ test('Delete all chats in Settings removes the chats and keeps the facts', async
 test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear and ends with collection off', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   fillOnboarding(host);
   const agent = newAgent();
@@ -314,7 +313,6 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
 test('a refusal of the agent shows its reason, and a gear that cannot be read ends the wait with its reason', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   agent.eraseError =
@@ -378,7 +376,6 @@ test('chats the agent wiped before it refused to erase are gone from the list to
 });
 
 test('leaving Settings while the gear erases does not lose the wait', async ({ session }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   await inYourData(session, agent, host, async (page) => {
@@ -405,7 +402,6 @@ test('leaving Settings while the gear erases does not lose the wait', async ({ s
 test('an agent that could not erase all of its own data is not followed by "Everything is deleted"', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   halfErased(agent);
@@ -425,7 +421,6 @@ test('an agent that could not erase all of its own data is not followed by "Ever
 test('a gear that keeps erasing ends the wait after three minutes with a reason', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   await inYourData(session, agent, host, async (page) => {
@@ -437,7 +432,6 @@ test('a gear that keeps erasing ends the wait after three minutes with a reason'
 });
 
 test('the end of an erasure is kept when Settings is left and shown again', async ({ session }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   halfErased(agent);
@@ -459,7 +453,6 @@ test('the end of an erasure is kept when Settings is left and shown again', asyn
 test('a gear that erases while the app was started without its host is found at the next visit to Settings', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   host.erasing = true;
@@ -490,7 +483,6 @@ test('a gear that erases while the app was started without its host is found at 
 test('a wait that ran out is taken up again at the next visit while the gear still erases', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   await inYourData(session, agent, host, async (page) => {
@@ -508,7 +500,6 @@ test('a wait that ran out is taken up again at the next visit while the gear sti
 test("a second press after the wait ran out still ends in the agent's reason", async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   halfErased(agent);
@@ -566,7 +557,6 @@ test('the list cannot be read after the agent erased: the chat page says why', a
 test('the agent’s reason survives a failed look at the gear and a visit, and a clean erasure after it ends in done', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   const agent = newAgent();
   halfErased(agent);

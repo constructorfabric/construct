@@ -90,15 +90,13 @@ async function say(
   return results;
 }
 
-// One test, not five: the first start of the agent costs minutes, so the scenarios share one
-// session, and each builds on the file the one before left.
+// One test, not five: the scenarios share one session, and each builds on the file the one before
+// left.
 test('a dashboard changed by chat shows on the page, and a wrong change is repaired', async ({
   session,
   page,
   provider,
 }) => {
-  // The first start of the agent unpacks its database, which is longer than the default timeout.
-  test.setTimeout(240_000);
   claudePrompt(session, 'look at the week');
   writeEarlierDashboard(session);
   // The agent reads the session file every few seconds, and the page asks for the numbers when it
@@ -107,7 +105,7 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
     await page.reload();
     await openDashboard(page);
     await expect(page.locator('#value-total')).toBeVisible({ timeout: 3000 });
-  }).toPass({ timeout: 120_000 });
+  }).toPass({ timeout: 30_000 });
 
   // A dashboard the user has already trimmed: the file has no table by ticket.
   const trimmed = readDocument(session);

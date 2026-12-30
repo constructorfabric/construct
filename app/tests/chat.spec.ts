@@ -676,7 +676,10 @@ test('a message typed while a conversation is being read stays in the box and is
   await configure(page, { address: provider.url });
   await ask(page, 'stored question');
   await expect(assistant(page)).toHaveText('Stored answer.');
+  // The window holds a conversation that still answers, and shows it with no read.
+  await expect(page.locator('#chat-stop-button')).toHaveCount(0);
   await page.locator('#chat-new').click();
+  await expect(rows(page)).toHaveCount(1);
 
   // A stopped agent cannot answer the read, so the conversation stays "loading".
   session.agent().kill('SIGSTOP');
@@ -712,6 +715,7 @@ test('of two conversations chosen while one is being read, the last one is shown
     await page.locator('#chat-new').click();
     await ask(page, message);
     await expect(assistant(page)).toHaveText(`answer to ${message}`);
+    await expect(page.locator('#chat-stop-button')).toHaveCount(0);
   }
   await expect(rows(page)).toHaveText(['newer', 'older']);
   await page.locator('#chat-new').click();

@@ -109,8 +109,6 @@ for (const { name, reply } of unreadableReplies) {
 test('the Status page shows the database and the Construct gear of the real agent', async ({
   page,
 }) => {
-  // The first start unpacks PostgreSQL, which is longer than the default test timeout.
-  test.setTimeout(150_000);
   await expect(page.locator('#agent-status')).toHaveText('Running');
   await expect(
     page.locator('#component-database').getByText('Database', { exact: true }),
@@ -136,7 +134,7 @@ test('the Status page shows the database and the Construct gear of the real agen
     await expect(page.locator('#construct-reason')).toHaveText('the database is not running');
   } else {
     // Only the database is waited for: the gear's own start is covered by the Rust tests.
-    await expect(page.locator('#database-state')).toHaveText('Ready', { timeout: 120_000 });
+    await expect(page.locator('#database-state')).toHaveText('Ready', { timeout: 30_000 });
     await expect(page.locator('#database-reason')).toHaveCount(0);
   }
   // A reason never shows a path.
