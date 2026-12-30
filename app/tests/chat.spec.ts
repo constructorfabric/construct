@@ -344,7 +344,7 @@ test('an address with nothing behind it shows its reason within 15 seconds', asy
 async function goTo(page: Page, name: string): Promise<void> {
   if (name === 'Chat') {
     const open = page.locator('#chat-conversations [aria-current=true]').first();
-    await (((await open.count()) > 0) ? open : page.locator('#chat-new')).click();
+    await ((await open.count()) > 0 ? open : page.locator('#chat-new')).click();
     return;
   }
   await page.getByRole('button', { name, exact: true }).click();
@@ -676,7 +676,7 @@ test('a message typed while a conversation is being read stays in the box and is
   await page.locator('#chat-new').click();
 
   // A stopped agent cannot answer the read, so the conversation stays "loading".
-  session.agent.kill('SIGSTOP');
+  session.agent().kill('SIGSTOP');
   try {
     await rows(page).first().getByRole('button').first().click();
     await expect(page.getByLabel('Loading the conversation')).toBeVisible();
@@ -685,7 +685,7 @@ test('a message typed while a conversation is being read stays in the box and is
     await expect(input(page)).toHaveValue('typed while loading');
     expect(provider.seen).toHaveLength(1);
   } finally {
-    session.agent.kill('SIGCONT');
+    session.agent().kill('SIGCONT');
   }
   await expect(turns(page)).toHaveText(['stored question', 'Stored answer.']);
   provider.script = { chunks: ['Second answer.'], pauseMs: 0 };
@@ -713,14 +713,14 @@ test('of two conversations chosen while one is being read, the last one is shown
   await expect(rows(page)).toHaveText(['newer', 'older']);
   await page.locator('#chat-new').click();
 
-  session.agent.kill('SIGSTOP');
+  session.agent().kill('SIGSTOP');
   try {
     await openRow(page, 'older').click();
     await expect(page.getByLabel('Loading the conversation')).toBeVisible();
     // The person changes their mind before the first read ends.
     await openRow(page, 'newer').click();
   } finally {
-    session.agent.kill('SIGCONT');
+    session.agent().kill('SIGCONT');
   }
   await expect(turns(page)).toHaveText(['newer', 'answer to newer']);
   await expect(openRow(page, 'newer')).toHaveAttribute('aria-current', 'true');

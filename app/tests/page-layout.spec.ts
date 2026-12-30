@@ -360,21 +360,18 @@ test('the Settings page keeps its blocks apart with a running agent', async ({ p
 });
 
 test('the Status page keeps its blocks apart without an agent', async ({ page, session }) => {
-  session.agent.kill('SIGTERM');
+  session.agent().kill('SIGTERM');
   await openPage(page, 'Status');
   await expect(page.locator('#agent-status')).toHaveText('Stopped', { timeout: refreshDeadlineMs });
   await expectBlocksApart(page, 2, statusHeadingGap, 'Status stopped');
   await expectBlocksApart(page, 2, normalGap, 'Status stopped cards', 'stack');
 });
 
-test('the Settings page keeps its blocks apart without an agent', async ({
-  page,
-  session,
-}) => {
+test('the Settings page keeps its blocks apart without an agent', async ({ page, session }) => {
   // Settings reads once when it opens, so the agent must be gone first, not still shutting down.
-  session.agent.kill('SIGTERM');
-  if (session.agent.exitCode === null && session.agent.signalCode === null) {
-    await new Promise((resolve) => session.agent.once('exit', resolve));
+  session.agent().kill('SIGTERM');
+  if (session.agent().exitCode === null && session.agent().signalCode === null) {
+    await new Promise((resolve) => session.agent().once('exit', resolve));
   }
   await openPage(page, 'Settings');
   await expect(page.getByRole('alert').first()).toBeVisible({ timeout: refreshDeadlineMs });

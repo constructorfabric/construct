@@ -1,10 +1,9 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { _electron as electron } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { ask, assistant, configure, input, test as chatTest } from './chat-helpers';
-import { expect, openApp, recordDownloads, recordOpenedLinks } from './fixtures';
+import { expect, launchApp, openApp, recordDownloads, recordOpenedLinks } from './fixtures';
 import { cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
 import type { Site } from './glasshouse-site';
 import { screenshotBothThemes, screenshotWindowBothThemes } from './screenshots';
@@ -15,10 +14,7 @@ import { screenshotBothThemes, screenshotWindowBothThemes } from './screenshots'
 const test = chatTest.extend<{ site: Site }>({
   site: siteFixture,
   app: async ({ session, site }, use) => {
-    const app = await electron.launch({
-      args: [...session.appArgs, site.trustFlag],
-      env: session.env,
-    });
+    const app = await launchApp({ ...session, appArgs: [...session.appArgs, site.trustFlag] });
     try {
       await use(app);
     } finally {

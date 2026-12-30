@@ -1,7 +1,6 @@
-import { _electron as electron } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test as chatTest } from './chat-helpers';
-import { expect } from './fixtures';
+import { expect, launchApp } from './fixtures';
 import { paths, siteFixture } from './glasshouse-site';
 import type { Site } from './glasshouse-site';
 
@@ -10,10 +9,7 @@ import type { Site } from './glasshouse-site';
 const test = chatTest.extend<{ site: Site }>({
   site: siteFixture,
   app: async ({ session, site }, use) => {
-    const app = await electron.launch({
-      args: [...session.appArgs, site.trustFlag],
-      env: session.env,
-    });
+    const app = await launchApp({ ...session, appArgs: [...session.appArgs, site.trustFlag] });
     try {
       await use(app);
     } finally {
