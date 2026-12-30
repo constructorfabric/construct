@@ -10,6 +10,7 @@ import { deleteAllChats } from './chat-delete';
 import {
   activeThread,
   answeringConversations,
+  canReread,
   canSend,
   chatReducer,
   initialChatState,
@@ -166,8 +167,10 @@ export function useChat(agentRunning: boolean): Chat {
     (conversation: string) => {
       const kept = latest.current.threads.find((thread) => thread.conversation === conversation);
       dispatch({ type: 'open', conversation });
-      // A thread that is held already has its messages; one that failed to read is read again.
-      if (kept !== undefined && kept.loadError === null) {
+      // A thread that is held shows its messages at once. It is read again behind them, because a
+      // paired phone may have gone on in it.
+      const reread = kept !== undefined && kept.loadError === null;
+      if (reread && !canReread(kept)) {
         return;
       }
       void client
@@ -178,6 +181,13 @@ export function useChat(agentRunning: boolean): Chat {
         })
         .catch(() => unavailable)
         .then((result) => {
+          if (reread) {
+            if (result.ok) {
+              const { messages } = result;
+              dispatch({ type: 'reread', conversation, shown: kept.messages, messages });
+            }
+            return;
+          }
           dispatch(
             result.ok
               ? { type: 'opened', conversation, messages: result.messages }

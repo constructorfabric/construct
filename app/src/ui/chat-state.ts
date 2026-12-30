@@ -86,6 +86,13 @@ export type ChatAction =
       readonly conversation: string;
       readonly messages: readonly ChatMessage[];
     }
+  /** What the agent holds now of a conversation that showed `shown` when it was read again. */
+  | {
+      readonly type: 'reread';
+      readonly conversation: string;
+      readonly shown: readonly ChatMessage[];
+      readonly messages: readonly ChatMessage[];
+    }
   | { readonly type: 'open-failed'; readonly conversation: string; readonly error: string }
   | { readonly type: 'deleted'; readonly conversation: string }
   | { readonly type: 'deleted-all' }
@@ -128,6 +135,19 @@ export function answeringConversations(state: ChatState): ReadonlySet<string> {
  */
 export function canSend(thread: Thread): boolean {
   return !thread.loading && (thread.conversation !== '' || !isAnswering(thread));
+}
+
+/**
+ * Whether the thread can take what the agent holds now, such as what a paired phone added: not
+ * while it is read or answers, nor while it shows a failure, which the agent does not keep.
+ */
+export function canReread(thread: Thread): boolean {
+  return (
+    !thread.loading &&
+    thread.loadError === null &&
+    !isAnswering(thread) &&
+    thread.failures.length === 0
+  );
 }
 
 /** Whether an answer has written nothing yet, so the thread shows that it waits. */
@@ -379,6 +399,20 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         messages: action.messages,
         loading: false,
       }));
+    case 'reread':
+      // A message sent since then is newer than this read, and so is its answer.
+      return action.messages.length === 0
+        ? state
+        : {
+            ...state,
+            threads: state.threads.map((thread) =>
+              thread.conversation === action.conversation &&
+              thread.messages === action.shown &&
+              canReread(thread)
+                ? { ...thread, messages: action.messages }
+                : thread,
+            ),
+          };
     case 'open-failed':
       return onLoading(state, action.conversation, (thread) => ({
         ...thread,

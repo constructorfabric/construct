@@ -208,6 +208,63 @@ class SyncHolderTest {
         }
 
     @Test
+    fun aMessageOfAChatGoesAtOnceAndThePageSaysNothing() =
+        runTest {
+            val syncer = FakeSyncer()
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+            advanceTimeBy(10.seconds)
+            val seen = watch(holder)
+            runCurrent()
+
+            holder.sendChange()
+            runCurrent()
+
+            assertEquals(2, syncer.started)
+            assertTrue(seen.all { it.notice == SyncNotice.None })
+        }
+
+    @Test
+    fun aMessageDuringASyncGoesWithAnotherOneRightAfterIt() =
+        runTest {
+            val syncer = FakeSyncer()
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+            val running = CompletableDeferred<SyncResult>()
+            syncer.next = running
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(2, syncer.started)
+
+            holder.sendChange()
+            runCurrent()
+            assertEquals(2, syncer.started, "one sync at a time")
+            syncer.next = null
+            running.complete(SyncResult.Done)
+            runCurrent()
+            assertEquals(3, syncer.started)
+        }
+
+    @Test
+    fun aMessageThatEndsWhileTheAppIsAwayGoesWhenItComesBack() =
+        runTest {
+            val syncer = FakeSyncer()
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+            holder.setForeground(false)
+            holder.sendChange()
+            runCurrent()
+            assertEquals(1, syncer.started)
+
+            holder.setForeground(true)
+            runCurrent()
+            assertEquals(2, syncer.started)
+        }
+
+    @Test
     fun theCheckEveryMinuteIsSilentTenTimesInARow() =
         runTest {
             val syncer = FakeSyncer()

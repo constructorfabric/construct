@@ -43,6 +43,7 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
         settings: ModelSettingsStore,
         settingsChanges: AnyPublisher<Void, Never>,
         active: Bool,
+        onActed: @escaping () -> Void,
         openSettings: @escaping () -> Void,
         pageExtraOpen: Binding<Bool>,
         @ViewBuilder barExtra: () -> BarExtra,
@@ -51,7 +52,7 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
         asked: @escaping () -> Void
     ) {
         _model = StateObject(wrappedValue: ChatPageModel(
-            construct: construct, settings: settings, settingsChanges: settingsChanges
+            construct: construct, settings: settings, settingsChanges: settingsChanges, onActed: onActed
         ))
         self.active = active
         self.openSettings = openSettings
@@ -127,13 +128,19 @@ private final class ChatPageModel: ObservableObject {
     private let scope = UiScope()
     private var settingsObserver: AnyCancellable?
 
-    init(construct: Construct, settings: ModelSettingsStore, settingsChanges: AnyPublisher<Void, Never>) {
+    init(
+        construct: Construct,
+        settings: ModelSettingsStore,
+        settingsChanges: AnyPublisher<Void, Never>,
+        onActed: @escaping () -> Void
+    ) {
         holder = ChatHolder(
             construct: construct,
             settings: settings,
             scope: scope,
             storageDispatcher: BackgroundKt.backgroundDispatcher()
         )
+        holder.onActed = onActed
         // The shared holder folds stream events into this state, including text and tool lines.
         state = FlowState(holder.state)
         settingsObserver = settingsChanges.sink { [holder] in holder.refreshModel() }

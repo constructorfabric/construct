@@ -752,7 +752,8 @@ the tabs, and the system's Back does nothing there; and "not reachable" (`SyncNo
 Android app are not one list, so it stays while a page scrolls. "Up to date. Synced just now." is a polite live region.
 The holder runs a sync when
 the app comes to the front, every minute while it
-stays there, and when a person asks for one. It says "syncing" and "just synced" only for a sync the person
+stays there, when a person asks for one, and as soon as the phone holds something new for the computer: a press on a
+suggestion, or a message, an answer or a deleted chat, which goes without a notice. It says "syncing" and "just synced" only for a sync the person
 waits for, and "not reachable" once when the computer stops answering; "not reachable" stays, with the time of the
 last sync, until a sync works, and that sync, a check too, says "Up to date. Synced just now." for a few seconds,
 so the person reads that the copy has caught up. A sync that is cut shows no notice and
