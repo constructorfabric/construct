@@ -1,15 +1,23 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import ts from 'typescript';
-import { expect, it } from 'vitest';
+import { readdirSync } from 'node:fs';
+import type { Node } from 'typescript/ast';
+import * as ts from 'typescript/ast/is';
+import { API } from 'typescript/sync';
+import { afterAll, expect, it } from 'vitest';
 import { readMethods } from '../src/ui/queries/bridge';
 
-function scan(file: string, visit: (node: ts.Node) => void) {
-  const root = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  function walk(node: ts.Node) {
+// The parser runs in a process of its own, one for all the files.
+const compiler = new API();
+afterAll(() => {
+  compiler.close();
+});
+
+function scan(file: string, visit: (node: Node) => void) {
+  using parsed = compiler.createSourceFileFromFile(file);
+  function walk(node: Node) {
     visit(node);
-    ts.forEachChild(node, walk);
+    node.forEachChild(walk);
   }
-  walk(root);
+  walk(parsed.sourceFile);
 }
 
 it('accounts for each preload invocation and subscription and keeps raw IPC behind the adapter', () => {
