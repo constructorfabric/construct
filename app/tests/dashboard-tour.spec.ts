@@ -176,7 +176,8 @@ function answerOf(agent: Agent): (line: string) => Promise<string> {
 test('a walk through the dashboard, with a screenshot of each step and a recording of it', async ({
   session,
 }) => {
-  test.setTimeout(240_000);
+  // On a desktop the recording lingers on each step, for more than a minute in all.
+  if (!process.env.CI) test.setTimeout(120_000);
   rmSync(videoDir, { recursive: true, force: true });
   mkdirSync(videoDir, { recursive: true });
 

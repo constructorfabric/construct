@@ -21,7 +21,7 @@ import { screenshotBothThemes } from './screenshots';
 
 // The agent looks at the session files every 5 seconds. A wait is for several passes, so a slow
 // runner does not turn it red; a wait that ends at once when the agent has done what it should.
-const waitMs = 60_000;
+const waitMs = 30_000;
 
 /**
  * Waits until the agent's Construct host is ready. The agent turns collection on only once it can
@@ -272,8 +272,6 @@ test('Codex off collects nothing written meanwhile, and Codex on collects what c
   codexSession,
   collectionPage: page,
 }) => {
-  test.setTimeout(3 * waitMs);
-
   await codex(page).click();
   await expect(codex(page)).not.toBeChecked();
   codexSession.prompt('typed while off');
@@ -293,8 +291,6 @@ test('Claude Code off collects nothing written meanwhile, and on collects what c
   session,
   collectionPage: page,
 }) => {
-  test.setTimeout(3 * waitMs);
-
   await claude(page).click();
   await expect(claude(page)).not.toBeChecked();
   claudePrompt(session, 'typed while off');
@@ -314,7 +310,6 @@ test('the master switch turns every source off and keeps what each had', async (
   codexSession,
   collectionPage: page,
 }) => {
-  test.setTimeout(4 * waitMs);
   // Codex and ChatGPT have their own switch off before the master goes off.
   await codex(page).click();
   await expect(codex(page)).not.toBeChecked();

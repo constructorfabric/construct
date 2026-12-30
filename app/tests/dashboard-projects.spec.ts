@@ -59,7 +59,7 @@ async function openDashboard(
       timeout: 2_000,
     });
     await expect(page.locator('#value-total')).toHaveText(total, { timeout: 2_000 });
-  }).toPass({ timeout: 60_000 });
+  }).toPass({ timeout: 30_000 });
   // A window the size of a desk screen shows the tables, and so the screenshots do.
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);

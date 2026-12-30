@@ -803,11 +803,9 @@ test('the page does not call collection on when the settings cannot be read', as
 test('the page reads the numbers of the real agent: an empty week says nothing to show', async ({
   page,
 }) => {
-  // The first start of the agent unpacks its database, which is longer than the default timeout.
-  test.setTimeout(150_000);
   await page.getByRole('button', { name: 'My tracker', exact: true }).click();
   await expect(page.locator('#dashboard-empty')).toContainText('Nothing to show', {
-    timeout: 120_000,
+    timeout: 30_000,
   });
   await expect(page.locator('#dashboard-failed')).toHaveCount(0);
 });

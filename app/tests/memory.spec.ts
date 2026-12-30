@@ -672,7 +672,6 @@ test('the page waits for the gear before a forgotten thing leaves, and a Forget 
 test('a profile read that began before a forget does not bring the thing back', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
@@ -790,7 +789,6 @@ test('a thing the gear no longer has says so on its page', async ({ session }) =
 });
 
 test('a changed version brings a new thing without a reload', async ({ session }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
@@ -878,7 +876,6 @@ test('a profile with only the person themselves and entries is empty too', async
 test('the page says in plain words that the agent is not running, then fills in when it is', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
@@ -898,7 +895,6 @@ test('the page says in plain words that the agent is not running, then fills in 
 test('the page says in plain words that Construct is not ready, then fills in when it is', async ({
   session,
 }) => {
-  test.setTimeout(90_000);
   const host = newHost(session);
   fillOnboarding(host);
   host.status = 503;

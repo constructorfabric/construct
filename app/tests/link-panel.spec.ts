@@ -206,6 +206,7 @@ test.describe('with a site whose certificate is not trusted', () => {
 });
 
 test('Back and Forward after a failed load clear the error and show the page', async ({
+  app,
   page,
   provider,
   site,
@@ -215,7 +216,8 @@ test('Back and Forward after a failed load clear the error and show the page', a
     { name: 'second', href: `${site.url}/second` },
     { name: 'refused', href: `https://127.0.0.1:${closed}/` },
   ]);
-  await expect.poll(() => paths(site)).toContain('/second');
+  // Back needs the page in the history: a link opened while the page still loads takes its place.
+  await expect.poll(() => inPage(app, site.url, 'document.title')).toBe('Test site');
   await assistant(page).getByRole('link', { name: 'refused' }).click();
   await expect(problem(page)).toBeVisible();
   await panel(page).getByRole('button', { name: 'Back' }).click();
