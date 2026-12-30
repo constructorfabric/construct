@@ -178,9 +178,19 @@ async function withTracker(
   check: (page: Page) => Promise<void>,
 ): Promise<void> {
   await withStandIn(session, answer(agent), async (page, app) => {
+    // Before the page is loaded again, so that all its timers are on the clock `soon` moves.
+    await page.clock.install();
     await openPage(app, page, 'My tracker', 'My tracker');
     await check(page);
   });
+}
+
+/** Moves the page's clock from one look at the agent to the next, until `check` passes. */
+async function soon(page: Page, check: (quick: { timeout: number }) => Promise<void>) {
+  await expect(async () => {
+    await page.clock.fastForward(5_000);
+    await check({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 const button = (page: Page) => page.getByRole('button', { name: /Submit spent time|Submitting/ });
@@ -246,7 +256,9 @@ test('the Time tracker presses Submit spent time: it says when there is nothing 
 
     // The run ends: the button shows what the card did, with the first line of what was done.
     agent.card = doneCard('all');
-    await expect(state(page)).toHaveAttribute('data-log-state', 'done', { timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(state(page)).toHaveAttribute('data-log-state', 'done', quick);
+    });
     await expect(page.locator('[data-log-done]')).toContainText(
       'Submitted 1 h 35 min on ATL-14 and 40 min on ATL-9 for 8 Dec.',
     );
@@ -270,20 +282,22 @@ test('the line of the button sits in a place of its own: nothing moves when it c
 
     // A report, then a long one, then a problem: the button and its row stay where they are.
     agent.card = doneCard('all');
-    await expect(page.locator('[data-log-done]')).toBeVisible({ timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-done]')).toBeVisible(quick);
+    });
     expect(await placeOf(page)).toEqual(ready);
     agent.card = logMyTimeCard({
       run: { option: 'log_time', status: 'done', message: `${'Added a lot of time. '.repeat(30)}` },
     });
-    await expect(page.locator('[data-log-done]')).toContainText('Added a lot of time.', {
-      timeout: 15_000,
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-done]')).toContainText('Added a lot of time.', quick);
     });
     expect(await placeOf(page)).toEqual(ready);
     agent.card = logMyTimeCard({
       run: { option: 'log_time', status: 'failed', message: 'Your Claude Code is not signed in' },
     });
-    await expect(page.locator('[data-log-problem]')).toContainText('Needs a look', {
-      timeout: 15_000,
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-problem]')).toContainText('Needs a look', quick);
     });
     await expect(page.locator('[data-log-problem]')).toContainText(
       'Your Claude Code is not signed in',
@@ -303,17 +317,19 @@ test('a run that did not submit all of it is not shown as plain done, and a clos
     await screenshotBothThemes(page, 'log-my-time-partly');
 
     agent.card = doneCard('nothing');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', {
-      timeout: 15_000,
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', quick);
     });
     agent.card = doneCard('unknown');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, not confirmed', {
-      timeout: 15_000,
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-done]')).toContainText('Done, not confirmed', quick);
     });
 
     // The person closes the card: its report is not shown again by the button.
     agent.card = doneCard('partly', 'closed');
-    await expect(state(page)).toHaveAttribute('data-log-state', 'idle', { timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(state(page)).toHaveAttribute('data-log-state', 'idle', quick);
+    });
     await expect(page.locator('[data-log-done]')).toHaveCount(0);
     await expect(button(page)).toBeEnabled();
   });
@@ -519,7 +535,9 @@ test('the button for a period that may be in the tracker says so and points to t
     // The run added nothing: the button does not end with "nothing submitted" but with the way on.
     agent.card = doneUnsure('nothing');
     const done = page.locator('[data-log-done]');
-    await expect(done).toHaveAttribute('data-log-unsure', '', { timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(done).toHaveAttribute('data-log-unsure', '', quick);
+    });
     await expect(done).toContainText('Done, check your tracker');
     await expect(done).toContainText(`press "${checkedLabel}" in Suggestions`);
     await expect(done).not.toContainText('nothing submitted');
@@ -527,7 +545,9 @@ test('the button for a period that may be in the tracker says so and points to t
 
     // The same for a run that said it submitted some.
     agent.card = doneUnsure('partly');
-    await expect(done).toContainText('Done, check your tracker', { timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(done).toContainText('Done, check your tracker', quick);
+    });
     await expect(done).not.toContainText('partly submitted');
 
     // A run that was cut off after it began shows its reason, and the way on.
@@ -536,14 +556,16 @@ test('the button for a period that may be in the tracker says so and points to t
       { outcome: 'unknown' },
     );
     const problem = page.locator('[data-log-problem]');
-    await expect(problem).toContainText('Stopped', { timeout: 15_000 });
+    await soon(page, async (quick) => {
+      await expect(problem).toContainText('Stopped', quick);
+    });
     await expect(problem).toHaveAttribute('data-log-unsure', '');
     await expect(problem).toContainText(`press "${checkedLabel}"`);
 
     // A period that is sure again says what it says: nothing submitted.
     agent.card = doneCard('nothing');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', {
-      timeout: 15_000,
+    await soon(page, async (quick) => {
+      await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', quick);
     });
     await expect(page.locator('[data-log-unsure]')).toHaveCount(0);
   });

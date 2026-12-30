@@ -1198,17 +1198,21 @@ test('with the saved switch on, as on a new install, Allow does not wait for the
 test('the reads that failed are counted again from zero when another agent process runs', async ({
   session,
 }) => {
-  // Eleven failed reads (the first and ten more, 3 seconds apart) and the wait after them.
-  test.setTimeout(120_000);
   // An agent from before the question outlives every read the window makes of it.
   const agent = standIn({ oldReads: 11 });
   await withStandIn(
     session,
     (line) => standInReply(agent, line),
     async (page) => {
-      await expect.poll(() => agent.oldReads, { timeout: 60_000 }).toBe(0);
+      // Eleven failed reads: the first and ten more, 3 seconds apart on the page's clock.
+      await page.clock.install();
+      await expect(async () => {
+        await page.clock.fastForward(3_000);
+        expect(agent.oldReads).toBe(0);
+      }).toPass({ timeout: waitMs, intervals: [200] });
       // The reads of this process are used up: the next one would come within 3 seconds and ask.
-      await page.waitForTimeout(5_000);
+      await page.clock.fastForward(5_000);
+      await page.waitForTimeout(1_000);
       await expect(question(page)).toHaveAttribute('data-consent-question', 'pending');
 
       // The upgrade restarts the agent: the new process is read, and it asks.

@@ -14,8 +14,11 @@ const videoDir = path.join(resultsDir, 'dashboard-tour-video');
 /** The size of the window, and of the recording: small enough for a video of a minute to stay light. */
 const size = { width: 1280, height: 800 };
 
-/** How long a step stays on the screen, so that a person watching the recording can read it. */
-const linger = 3_300;
+/**
+ * How long a step stays on the screen, so that a person watching the recording can read it. On CI
+ * nobody waits for the recording, and the pauses would be most of the time of its part of the tests.
+ */
+const linger = process.env.CI ? 400 : 3_300;
 
 interface Agent {
   collecting: boolean;
