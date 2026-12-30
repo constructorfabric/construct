@@ -21,7 +21,7 @@ use construct_agent::erase::OwnStore;
 use construct_agent::host::Connection;
 use construct_agent::manage::Manager;
 use construct_agent::records::{FileSink, Sink};
-use construct_agent::session_guesses::{self, id_of};
+use construct_agent::session_guesses::id_of;
 use construct_agent::{pattern_calls, profile_build, session_notes};
 use serde_json::{Value, json};
 
@@ -269,7 +269,7 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
     }
 }
 
-/// The model: it answers each of the four calls of a read by their instructions.
+/// The model: it answers each call of a read by its instruction.
 struct Model {
     guesses: Mutex<String>,
     profile: Mutex<String>,
@@ -297,18 +297,29 @@ impl Ask for Model {
             .lock()
             .unwrap()
             .push((system.to_owned(), user.to_owned()));
-        Answer::Text(if system == session_notes::INSTRUCTION {
-            "notes on the sessions".into()
-        } else if system == session_guesses::INSTRUCTION {
-            self.guesses.lock().unwrap().clone()
+        let sentence = |guess: &str| {
+            let own = self.sentences.lock().unwrap().get(guess).cloned();
+            own.unwrap_or_else(|| guess.to_owned())
+        };
+        Answer::Text(if system == session_notes::BOTH_INSTRUCTION {
+            format!(
+                "notes on the sessions\n{}\n{}",
+                session_notes::GUESSES_LINE,
+                self.guesses.lock().unwrap()
+            )
         } else if system == pattern_calls::INSTRUCTION {
             let guess = user
                 .strip_prefix("Guess: ")
                 .and_then(|rest| rest.lines().next())
                 .unwrap();
-            let sentence = self.sentences.lock().unwrap().get(guess).cloned();
-            json!({ "pattern": sentence.unwrap_or_else(|| guess.to_owned()), "quotes": [] })
-                .to_string()
+            json!({ "pattern": sentence(guess), "quotes": [] }).to_string()
+        } else if system == pattern_calls::GROUP_INSTRUCTION {
+            let patterns: Vec<Value> = user
+                .lines()
+                .filter_map(|line| line.strip_prefix("Guess [")?.split_once("]: "))
+                .map(|(id, guess)| json!({ "guess": id, "pattern": sentence(guess), "quotes": [] }))
+                .collect();
+            json!({ "patterns": patterns }).to_string()
         } else {
             assert_eq!(system, profile_build::INSTRUCTION);
             self.profile.lock().unwrap().clone()
@@ -561,7 +572,7 @@ fn the_profile_is_written_by_the_model_chosen_for_it_and_the_sessions_are_read_b
     assert_eq!(writer.asked.lock().unwrap().len(), 1);
     assert_eq!(writer.calls(profile_build::INSTRUCTION), 1);
     assert_eq!(stand.model.calls(profile_build::INSTRUCTION), 0);
-    assert!(stand.model.calls(session_notes::INSTRUCTION) > 0);
+    assert!(stand.model.calls(session_notes::BOTH_INSTRUCTION) > 0);
     assert_eq!(stand.model.calls(pattern_calls::INSTRUCTION), 1);
     let state = stand.host.state.lock().unwrap();
     assert!(state.facts.contains(&"I work on the shop.".to_string()));
@@ -828,16 +839,23 @@ fn a_read_after_the_full_one_takes_only_the_new_sessions_and_replaces_the_fact_o
         .lock()
         .unwrap()
         .insert(REVIEW.into(), rewritten.into());
-    let notes = stand.model.calls(session_notes::INSTRUCTION);
-    let patterns = stand.model.calls(pattern_calls::INSTRUCTION);
+    let notes = stand.model.calls(session_notes::BOTH_INSTRUCTION);
+    let patterns = stand.model.calls(pattern_calls::GROUP_INSTRUCTION);
     let second = stand.read();
     assert_eq!(second["state"], "done", "{second}");
     assert_eq!(second["read"]["new_sessions"], 1, "{second}");
     assert_eq!(second["read"]["patterns_written"], 2, "{second}");
     assert!(second["facts"].get("error").is_none(), "{second}");
     // One session was read, not the four.
-    assert_eq!(stand.model.calls(session_notes::INSTRUCTION), notes + 1);
-    assert_eq!(stand.model.calls(pattern_calls::INSTRUCTION), patterns + 2);
+    assert_eq!(
+        stand.model.calls(session_notes::BOTH_INSTRUCTION),
+        notes + 1
+    );
+    // Both patterns are written by one call.
+    assert_eq!(
+        stand.model.calls(pattern_calls::GROUP_INSTRUCTION),
+        patterns + 1
+    );
     let state = stand.host.state.lock().unwrap();
     // The profile was not wiped again, and the fact of the review is the new sentence, once.
     assert_eq!(

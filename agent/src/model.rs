@@ -48,7 +48,7 @@ use chat_core::model::{Model, read_capped, refuses_tools_with_reasoning, without
 pub const UPSTREAM_ALIAS: &str = "model";
 /// The model name Construct is started with. The gateway replaces it with the saved one.
 const START_MODEL: &str = "model";
-/// The limit for ONE attempt.
+/// The limit for ONE attempt, but for the flows that write long answers (see [`Flow::longer`]).
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Attempts for one call: the first and the retries after a failure that may pass.
 const ATTEMPTS: u32 = 3;
@@ -281,6 +281,16 @@ impl Flow {
         matches!(self, Self::SessionNotes | Self::Profile)
     }
 
+    /// How many times the limit of an attempt a call of the flow may take. One answer of the read of
+    /// the sessions has the notes and the guesses of up to 100 KB of text: on Sonnet it took up to
+    /// 58 seconds, and an attempt that is cut off is paid for and asked again.
+    fn longer(self) -> u32 {
+        match self {
+            Self::SessionNotes => 4,
+            _ => 1,
+        }
+    }
+
     /// The name in the log and in the settings.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -365,7 +375,6 @@ impl ModelGateway {
         timeout: Duration,
     ) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
-            .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
@@ -413,6 +422,11 @@ impl ModelGateway {
         }
     }
 
+    /// The limit for one attempt of a call.
+    fn limit(&self) -> Duration {
+        self.attempt_timeout * self.flow.longer()
+    }
+
     /// One attempt: the answer's status and body, or why there is none.
     async fn attempt(
         &self,
@@ -421,6 +435,7 @@ impl ModelGateway {
     ) -> Result<(StatusCode, Bytes), reqwest::Error> {
         let response = target
             .request(&self.client, "application/json", body.clone())
+            .timeout(self.limit())
             .send()
             .await?;
         let status = response.status();
@@ -585,7 +600,7 @@ impl ServiceGatewayClientV1 for ModelGateway {
                     self.flow,
                     self.settings.claude_model(self.flow),
                     ATTEMPTS,
-                    self.attempt_timeout,
+                    self.limit(),
                     RETRY_PAUSE,
                 )
                 .await

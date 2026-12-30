@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use construct_agent::model::{ANSWER_LIMIT, ModelGateway, ModelHealth, ModelState};
+use construct_agent::model::{ANSWER_LIMIT, Flow, ModelGateway, ModelHealth, ModelState};
 use construct_agent::settings::{Settings, Update};
 use http::{Method, Request, StatusCode};
 use oagw_sdk::{Body, ServiceGatewayClientV1};
@@ -433,6 +433,27 @@ async fn a_server_that_never_answers_is_tried_three_times_and_is_unavailable() {
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     // A hung API is not a rejected key.
     assert_eq!(state.health(&settings.model()), ModelHealth::Configured);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_read_of_the_sessions_has_longer_for_an_answer_than_the_other_calls() {
+    for (flow, answers, asked) in [(Flow::SessionNotes, true, 1), (Flow::Labeller, false, 3)] {
+        let (url, seen) = fake_server(Box::new(|_, _| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            (200, "{}".into())
+        }))
+        .await;
+        let gateway = ModelGateway::with_attempt_timeout(
+            settings_with(&url, KEY),
+            ModelState::default(),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap()
+        .with_flow(flow);
+        let reply = gateway.proxy_request(context(), planner_request()).await;
+        assert_eq!(reply.is_ok(), answers, "{flow:?}");
+        assert!(seen.lock().unwrap().len() <= asked, "{flow:?}");
+    }
 }
 
 #[tokio::test]

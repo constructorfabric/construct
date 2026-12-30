@@ -643,6 +643,21 @@ async fn a_call_that_hangs_ends_as_an_unreachable_api_does() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// One answer of the read of the sessions has the notes and the guesses of all it was given.
+#[tokio::test]
+async fn the_read_of_the_sessions_has_longer_for_an_answer_than_the_other_calls() {
+    let slow = format!("sleep 2\n{}", result("notes"));
+    for (flow, answers) in [(Flow::SessionNotes, true), (Flow::Labeller, false)] {
+        let rig = Rig::new(&slow, SECOND).with_flow(flow);
+        let reply = rig
+            .gateway
+            .proxy_request(SecurityContext::anonymous(), request(&plain()))
+            .await;
+        assert_eq!(reply.is_ok(), answers, "{flow:?}");
+        assert_eq!(rig.runs(), if answers { 1 } else { 3 }, "{flow:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_usage_limit_is_a_429_and_is_not_retried() {
     let script = format!(
