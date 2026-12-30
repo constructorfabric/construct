@@ -12,11 +12,11 @@ use std::{
     },
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "privacy.rs"]
@@ -24,6 +24,9 @@ mod privacy;
 use privacy::{Privacy, Update};
 
 const POLL: Duration = Duration::from_millis(250);
+/// How long a request waits for the service when something else has it: a look of the watchdog, or
+/// the end of the request before. A longer operation refuses it.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
@@ -279,6 +282,19 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+fn take<S: Storage>(service: &Mutex<Service<S>>) -> io::Result<MutexGuard<'_, Service<S>>> {
+    let deadline = Instant::now() + BUSY_WAIT;
+    loop {
+        match service.try_lock() {
+            Ok(service) => return Ok(service),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return Err(io::ErrorKind::WouldBlock.into()),
+        }
+    }
+}
+
 fn handle<S: Storage>(
     mut stream: UnixStream,
     service: &Mutex<Service<S>>,
@@ -307,7 +323,7 @@ fn handle<S: Storage>(
         control.cancel();
         lock(service)
     } else {
-        service.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?
+        take(service)?
     };
     service.apply(action, epoch);
     let result = writeln!(stream, "{}", lock(&control.status));
@@ -315,6 +331,31 @@ fn handle<S: Storage>(
         service.close("the app did not take the answer")?;
     }
     result
+}
+
+/// One look at whether the session, or the opening of one, has to end: the screen is locked, nobody
+/// is at the computer, or the worker or its disk is gone.
+fn watch<S: Storage>(
+    service: &Mutex<Service<S>>,
+    control: &Control,
+    (screen_locked, idle_seconds): (bool, Option<u64>),
+) {
+    let expire = lock(&control.privacy).expired(screen_locked, idle_seconds);
+    if expire {
+        control.cancel();
+    }
+    if let Ok(mut s) = service.try_lock() {
+        let why = if screen_locked {
+            Some("the screen is locked or off")
+        } else if expire {
+            Some("nobody was at the computer")
+        } else {
+            s.unhealthy()
+        };
+        if let Some(why) = why {
+            let _ = s.close(why);
+        }
+    }
 }
 
 /// # Errors
@@ -396,23 +437,7 @@ pub fn run<S: Storage + 'static>(
             if state == "locked" || state == "locking" {
                 continue;
             }
-            let (screen_locked, idle_seconds) = sample();
-            let expire = lock(&control.privacy).expired(screen_locked, idle_seconds);
-            if expire {
-                control.cancel();
-            }
-            if let Ok(mut s) = service.try_lock() {
-                let why = if screen_locked {
-                    Some("the screen is locked or off")
-                } else if expire {
-                    Some("nobody was at the computer")
-                } else {
-                    s.unhealthy()
-                };
-                if let Some(why) = why {
-                    let _ = s.close(why);
-                }
-            }
+            watch(&service, &control, sample());
         }
         control.stopping.store(true, Ordering::SeqCst);
         control.cancel();
@@ -423,6 +448,7 @@ pub fn run<S: Storage + 'static>(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     #[test]
     fn only_the_single_profile_can_be_unlocked() {
@@ -465,5 +491,111 @@ mod tests {
         assert!(c.current(0));
         c.cancel();
         assert!(!c.current(0));
+    }
+
+    /// A computer with no profile yet. Saving the first choice takes as long as `during` does.
+    struct NewComputer<F: Fn() + Send + Sync> {
+        during: F,
+    }
+    impl<F: Fn() + Send + Sync> Storage for NewComputer<F> {
+        fn privacy(&self, _: &Path) -> io::Result<Option<bool>> {
+            Ok(None)
+        }
+        fn set_privacy(&self, _: &Path, _: bool, current: &dyn Fn() -> bool) -> io::Result<()> {
+            (self.during)();
+            if current() {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        }
+        fn exists(&self, _: &Path) -> bool {
+            false
+        }
+        fn healthy(&self, _: &Path) -> bool {
+            false
+        }
+        fn open(&self, _: &Path, _: bool, _: &dyn Fn() -> bool) -> io::Result<super::super::Mount> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        fn close(&self, _: &Path) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn service_on<S: Storage>(storage: S, control: &Arc<Control>) -> Mutex<Service<S>> {
+        let root = std::env::temp_dir().join(crate::host::generate_token().unwrap());
+        *lock(&control.privacy) = Privacy::load(&storage, &root);
+        let mut service = Service {
+            spend: crate::spend::Spend::default(),
+            resume_worker: false,
+            worker: None,
+            vault: Vault::new(root, storage),
+            control: control.clone(),
+        };
+        service.close("the test starts").unwrap();
+        Mutex::new(service)
+    }
+
+    /// Sends `line` as the app does and gives the answer, empty when the agent gave none.
+    fn ask<S: Storage>(service: &Mutex<Service<S>>, control: &Control, line: &str) -> String {
+        let (mut app, agent) = UnixStream::pair().unwrap();
+        writeln!(app, "{line}").unwrap();
+        let _ = handle(agent, service, control);
+        let mut answer = String::new();
+        app.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    const FIRST_CHOICE: &str = r#"memory-privacy {"enabled":false,"minutes":10}"#;
+
+    /// The first start of the app on a new computer saves the choice of the person's privacy by
+    /// itself. A look at the clock in the middle of it found a computer nobody had touched for ten
+    /// minutes, dropped the choice, and the person was left with a button to open Construct.
+    #[test]
+    fn an_idle_computer_does_not_stop_the_first_start_but_a_locked_screen_does() {
+        for (screen_locked, asked) in [(false, true), (true, false)] {
+            let control = Arc::new(Control::default());
+            let service = Arc::new_cyclic(|service: &std::sync::Weak<_>| {
+                let (service, control) = (service.clone(), control.clone());
+                let look: Box<dyn Fn() + Send + Sync> = Box::new({
+                    let control = control.clone();
+                    move || {
+                        watch(
+                            &service.upgrade().unwrap(),
+                            &control,
+                            (screen_locked, Some(3600)),
+                        );
+                    }
+                });
+                service_on(NewComputer { during: look }, &control)
+            });
+            let answer = ask(&service, &control, FIRST_CHOICE);
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["state"], "locked", "{answer}");
+            assert_eq!(answer["privacy"]["asked"], asked, "{answer}");
+        }
+    }
+
+    /// The watchdog, or the end of the request before, holds the service for a moment.
+    #[test]
+    fn a_request_waits_for_a_moment_when_the_service_is_taken() {
+        let control = Arc::new(Control::default());
+        let service = service_on(NewComputer { during: || {} }, &control);
+        let (taken, wait) = std::sync::mpsc::channel();
+        let answer = thread::scope(|scope| {
+            scope.spawn(|| {
+                let held = lock(&service);
+                taken.send(()).unwrap();
+                thread::sleep(Duration::from_millis(150));
+                drop(held);
+            });
+            wait.recv().unwrap();
+            ask(&service, &control, FIRST_CHOICE)
+        });
+        assert!(
+            answer.contains(r#""asked":true"#),
+            "no choice in `{answer}`"
+        );
     }
 }

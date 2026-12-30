@@ -65,9 +65,13 @@ const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Ag
 /// given one instruction (`INSTRUCTION` of `chat-core`) that says the same: the sentences below
 /// that are `chat_core::instruction_*` are the very ones it is put together from, so they cannot
 /// differ. What differs is the tool, named as Claude Code names it, and what is of the tools of
-/// each: the memory of the model API chat, and here the file of the page.
+/// each: where the chat reads that memory is off, and here the file of the page.
 const CHAT_PROMPT: &str = concat!(
     chat_core::instruction_lead_in!(),
+    chat_core::instruction_remembers!(
+        "the note of what is known about the user says that memory is off",
+        "that note says that memory is off"
+    ),
     "Your working folder is the person's workspace folder, and the files in it are text: you work in it with `Glob`, `Read`, \
 `Write` and `Edit`. ",
     chat_core::instruction_errors!(),
@@ -82,6 +86,10 @@ that the change is made. ",
 /// no sentence about the Time tracker's tool, which is not there to be called.
 const CHAT_PROMPT_NO_DASHBOARD: &str = concat!(
     chat_core::instruction_lead_in!(),
+    chat_core::instruction_remembers!(
+        "the note of what is known about the user says that memory is off",
+        "that note says that memory is off"
+    ),
     "Your working folder is the person's workspace folder, and the files in it are text: you work in it with `Glob`, `Read`, \
 `Write` and `Edit`. ",
     chat_core::instruction_errors!(),
@@ -1526,6 +1534,29 @@ mod tests {
         let blocks = blocks_of_a_new_session();
         let facts = blocks[2]["text"].as_str().unwrap();
         assert!(facts.contains(chat_core::instruction_know_about!().trim_end()));
+    }
+
+    /// The chat on Claude Code says of the memory what the chat on the model API says: what the
+    /// person tells it is remembered, and not by a tool of its own. Told nothing, it answered that
+    /// it has no way to remember, while the fact was already in Memory.
+    #[test]
+    fn both_chats_say_that_what_they_are_told_is_remembered() {
+        for text in [
+            chat_core::chat::INSTRUCTION,
+            CHAT_PROMPT,
+            CHAT_PROMPT_NO_DASHBOARD,
+        ] {
+            for sentence in [
+                "Whatever the user tells you is remembered later by the system, on its own, ",
+                "say that you will remember it, and never say that you have saved it. ",
+                "say that nothing is remembered. ",
+            ] {
+                assert!(text.contains(sentence), "`{sentence}` in `{text}`");
+            }
+        }
+        // It has no such tool: what is known of the person comes in a note.
+        assert!(!CHAT_PROMPT.contains("recall_facts"));
+        assert!(!CHAT_PROMPT_NO_DASHBOARD.contains("recall_facts"));
     }
 
     #[test]
