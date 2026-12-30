@@ -181,7 +181,8 @@ work is tracked: code, merge requests and pull requests kept there do not make i
 tickets that a piece of work made, such as the tasks of a story it split, the piece is for the story, and \
 those are its tickets only when filing them was the work itself. \
 On the page and in `groupings` a project is a repository or a folder the user works in, by the last part \
-of its path, such as `shop`. Repositories tied to one project of a tracker are shown as one row under its \
+of its path, such as `shop`; in `mappings` a repository keeps its full name, as its remote has it, such as \
+`team/shop`. Repositories tied to one project of a tracker are shown as one row under its \
 key until `project_names` has a name for each, so give each repository the user works in a readable name \
 there, and group these by the product or the area they are for, also when all their tickets are in one \
 project of a tracker. \
