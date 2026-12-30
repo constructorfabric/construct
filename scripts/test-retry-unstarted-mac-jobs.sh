@@ -33,7 +33,7 @@ no_machine='[{"message":"The job was not acquired by Runner of type hosted even 
 
 # A push to main whose Mac job got no machine; each case changes one thing.
 reset() {
-  event=push attempt=1 newest=5 jobs="$good,$unstarted" annotations=$no_machine pull_sha=abc post_status=0
+  event=push attempt=1 newest=5 older='' jobs="$good,$unstarted" annotations=$no_machine pull_sha=abc post_status=0
   options=()
 }
 
@@ -42,7 +42,7 @@ expect() {
   local answers="$base/answers" status=0 posted=no
   rm -rf "$answers"
   mkdir "$answers"
-  echo "{\"workflow_runs\":[{\"id\":5,\"head_branch\":\"b\",\"event\":\"$event\",\"head_sha\":\"abc\",\"run_attempt\":$attempt,\"head_repository\":{\"owner\":{\"login\":\"o\"}}}]}" >"$answers/failed"
+  echo "{\"workflow_runs\":[{\"id\":5,\"head_branch\":\"b\",\"event\":\"$event\",\"head_sha\":\"abc\",\"run_attempt\":$attempt,\"head_repository\":{\"owner\":{\"login\":\"o\"}}}$older]}" >"$answers/failed"
   echo "{\"workflow_runs\":[{\"id\":$newest}]}" >"$answers/newest"
   echo "{\"jobs\":[$jobs]}" >"$answers/jobs"
   echo "$annotations" >"$answers/annotations"
@@ -71,6 +71,8 @@ event=pull_request pull_sha=def
 expect 'a pull request with a newer commit' no 0
 newest=6
 expect 'a newer run of the branch' no 0
+older=',{"id":4,"head_branch":"b","event":"push","head_sha":"old","run_attempt":1}'
+expect 'an older failed run of the branch beside it' yes 0
 attempt=3
 expect 'the last attempt that is retried' yes 0
 attempt=4
