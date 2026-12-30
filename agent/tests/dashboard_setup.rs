@@ -443,8 +443,21 @@ fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_t
             vec!["`dashboards/activity.json` does not pass its type"],
         ),
         (
-            vec![("dashboard.json", Some("{".to_owned()))],
+            vec![("dashboard.json", Some("{]".to_owned()))],
             vec!["`dashboards/activity.json` is not JSON."],
+        ),
+        // A file that ends too early holds only a part of what was found.
+        (
+            vec![("dashboard.json", Some("{".to_owned()))],
+            vec!["`dashboards/activity.json` is missing or cannot be read."],
+        ),
+        (
+            vec![("findings.json", Some("{\"trackers\": [".to_owned()))],
+            vec!["`findings.json` is missing or cannot be read."],
+        ),
+        (
+            vec![("findings.json", Some(String::new()))],
+            vec!["`findings.json` is missing or cannot be read."],
         ),
         (
             vec![("findings.json", Some("[]".to_owned()))],
@@ -452,7 +465,7 @@ fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_t
         ),
         (
             vec![("report.md", Some("x".repeat(70_000)))],
-            vec!["`setup-report.md` is too long, or not text."],
+            vec!["`setup-report.md` is longer than 64 KB, or not text."],
         ),
         (
             vec![("findings.json", None)],
@@ -460,7 +473,7 @@ fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_t
         ),
         (
             vec![
-                ("dashboard.json", Some("{".to_owned())),
+                ("dashboard.json", Some("{]".to_owned())),
                 ("findings.json", Some("[]".to_owned())),
             ],
             vec![
@@ -508,13 +521,7 @@ fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_t
             after(&first, "--session-id"),
             after(&second, "--session-id")
         );
-        let message: Value = serde_json::from_str(&stand.bin("message2.txt")).unwrap();
-        let blocks: Vec<&str> = message["message"]["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|block| block["text"].as_str().unwrap())
-            .collect();
+        let blocks = told_in(&stand.bin("message2.txt"));
         assert!(
             blocks.last().unwrap().contains(&told),
             "{told} in {blocks:?}"
@@ -529,6 +536,16 @@ fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_t
         let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
         assert_eq!(page["payload"]["hidden_projects"], json!(["lab"]));
     }
+}
+
+/// The texts of the `message` that a run of the fake `claude` was given.
+fn told_in(message: &str) -> Vec<String> {
+    let message: Value = serde_json::from_str(message).unwrap();
+    let blocks = message["message"]["content"].as_array().unwrap();
+    blocks
+        .iter()
+        .map(|block| block["text"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// The name under which a run of the fake `claude` finds the fixed copy of the file `name`.

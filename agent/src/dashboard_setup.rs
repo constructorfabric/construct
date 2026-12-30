@@ -1639,7 +1639,10 @@ impl Problem {
         match self {
             Self::NoFindings => format!("`{FINDINGS_FILE}` is missing or cannot be read."),
             Self::FindingsNotObject => format!("`{FINDINGS_FILE}` is not a JSON object."),
-            Self::ReportUnreadable => format!("`{REPORT_FILE}` is too long, or not text."),
+            Self::ReportUnreadable => format!(
+                "`{REPORT_FILE}` is longer than {} KB, or not text.",
+                MAX_REPORT / 1024
+            ),
             Self::NoDashboard => format!("`{ACTIVITY_FILE}` is missing or cannot be read."),
             Self::DashboardNotJson => format!("`{ACTIVITY_FILE}` is not JSON."),
             Self::DashboardInvalid(violation) => {
@@ -1655,11 +1658,12 @@ impl Inner {
     fn check_files(&self) -> Result<(String, Value), (Problem, Vec<Problem>)> {
         let mut problems = Vec::new();
         match self.workspace.read_whole(FINDINGS_FILE, MAX_FINDINGS) {
-            Ok(findings) => {
-                if !serde_json::from_str::<Value>(&findings).is_ok_and(|value| value.is_object()) {
-                    problems.push(Problem::FindingsNotObject);
-                }
-            }
+            Ok(findings) => match serde_json::from_str::<Value>(&findings) {
+                Ok(value) if value.is_object() => {}
+                // Empty or cut off: what is missing is not in the file to be put right.
+                Err(e) if e.is_eof() => problems.push(Problem::NoFindings),
+                _ => problems.push(Problem::FindingsNotObject),
+            },
             Err(_) => problems.push(Problem::NoFindings),
         }
         match self.workspace.read_whole(REPORT_FILE, MAX_REPORT) {
@@ -1682,8 +1686,13 @@ impl Inner {
             .workspace
             .read_whole(ACTIVITY_FILE, MAX_BYTES)
             .map_err(|_| Problem::NoDashboard)?;
-        let document =
-            serde_json::from_str::<Value>(&text).map_err(|_| Problem::DashboardNotJson)?;
+        let document = serde_json::from_str::<Value>(&text).map_err(|e| {
+            if e.is_eof() {
+                Problem::NoDashboard
+            } else {
+                Problem::DashboardNotJson
+            }
+        })?;
         validate_activity(&document).map_err(Problem::DashboardInvalid)?;
         Ok((text, document))
     }

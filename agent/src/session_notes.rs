@@ -42,7 +42,7 @@ const MAX_NOTES: u64 = 1024 * 1024;
 /// How often a stop is looked for while a round runs.
 const WATCH_EVERY: Duration = Duration::from_millis(200);
 /// What a refused unit leaves in place of notes.
-const REFUSED: &str = "(the model refused to read this text, so there are no notes)";
+pub(crate) const REFUSED: &str = "(the model refused to read this text, so there are no notes)";
 
 /// What tells the model what to write. It never changes, for the provider's prompt cache.
 pub const INSTRUCTION: &str = "You read parts of a person's history with their coding assistants and write short notes on what \
