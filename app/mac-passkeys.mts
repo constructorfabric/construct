@@ -5,8 +5,7 @@
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import plist from 'plist';
-import type { PlistObject } from 'plist';
+import * as plist from 'plist';
 import { appBundleName, appExecutableName, appIdentifier, isMemoryHelper } from './mac-bundle.mjs';
 import {
   APPLICATION_IDENTIFIER_ENTITLEMENT,
@@ -23,6 +22,9 @@ export const TEAM_VARIABLE = 'APPLE_TEAM_ID';
 export const GROUP_VARIABLE = 'MAC_KEYCHAIN_ACCESS_GROUP';
 /** `1` puts the browser entitlement into the signature. It stays off until Apple has granted it. */
 export const BROWSER_VARIABLE = 'MAC_BROWSER_PASSKEY_ENTITLEMENT';
+
+/** Entitlements as they are written to the file. */
+type Entitlements = Record<string, boolean | string | string[]>;
 
 export interface PasskeySigning {
   /** The absolute path of the provisioning profile that is embedded in the app. */
@@ -96,7 +98,7 @@ export function passkeySigningFromEnv(
 }
 
 /** The entitlements that make the main program a program of the team, for Touch ID passkeys. */
-function teamEntitlements(signing: PasskeySigning): PlistObject {
+function teamEntitlements(signing: PasskeySigning): Entitlements {
   return {
     [APPLICATION_IDENTIFIER_ENTITLEMENT]: `${signing.teamId}.${appIdentifier}`,
     [TEAM_IDENTIFIER_ENTITLEMENT]: signing.teamId,
@@ -105,12 +107,12 @@ function teamEntitlements(signing: PasskeySigning): PlistObject {
 }
 
 /** The optional one: it is in the signature only when the environment switches it on, and Apple has granted it. */
-function browserEntitlements(signing: PasskeySigning): PlistObject {
+function browserEntitlements(signing: PasskeySigning): Entitlements {
   return signing.browserEntitlement ? { [BROWSER_PASSKEY_ENTITLEMENT]: true } : {};
 }
 
 /** Everything the signature of the main program carries when the build signs for passkeys. */
-export function mainEntitlements(signing: PasskeySigning): PlistObject {
+export function mainEntitlements(signing: PasskeySigning): Entitlements {
   return {
     ...packagerMainEntitlements,
     ...teamEntitlements(signing),
