@@ -1161,7 +1161,7 @@ impl construct_agent::activity::label::Ask for Notes {
                 r#"{"statements":[],"kinds":[]}"#.into(),
             );
         }
-        if user.starts_with("Profile so far:") {
+        if system == construct_agent::session_guesses::INSTRUCTION {
             // The call about the guesses: nothing to confirm or add, and not a notes reading.
             return construct_agent::activity::label::Answer::Text("{}".into());
         }
@@ -1169,7 +1169,11 @@ impl construct_agent::activity::label::Ask for Notes {
         if self.unavailable {
             construct_agent::activity::label::Answer::Unavailable
         } else {
-            construct_agent::activity::label::Answer::Text("a note: \"quote\"".into())
+            // The notes, and below their line nothing to confirm or add about the guesses.
+            construct_agent::activity::label::Answer::Text(format!(
+                "a note: \"quote\"\n{}\n{{}}",
+                construct_agent::session_notes::GUESSES_LINE
+            ))
         }
     }
 }
@@ -2688,12 +2692,12 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
 
     let done = wait_for_job(&job, "done");
     let used = &done["used"];
-    // The notes, the guesses and the profile; then the two sessions.
-    assert_eq!(used["calls"], 3 + 2, "{done}");
-    assert_eq!(used["in"], 3 * 1000 + 550, "{done}");
-    assert_eq!(used["out"], 3 * 100 + 20, "{done}");
+    // The reading and the profile; then the two sessions.
+    assert_eq!(used["calls"], 2 + 2, "{done}");
+    assert_eq!(used["in"], 2 * 1000 + 550, "{done}");
+    assert_eq!(used["out"], 2 * 100 + 20, "{done}");
     assert!(
-        (used["usd"].as_f64().unwrap() - (3.0 * 0.5 + 2.25)).abs() < 1e-9,
+        (used["usd"].as_f64().unwrap() - (2.0 * 0.5 + 2.25)).abs() < 1e-9,
         "{done}"
     );
     assert_eq!(used["pays"], "plan", "{done}");
@@ -2738,8 +2742,8 @@ fn what_writing_the_facts_used_is_counted_with_the_run() {
     let messages = stand.rig.host.count() as u64;
     assert!(messages > 0, "{done}");
     assert_eq!(done["used"]["calls"], before + messages, "{done}");
-    // The notes, the guesses and the profile; the session on the own model counts as one call.
-    assert_eq!(before, 3 + 1, "{done}");
+    // The reading and the profile; the session on the own model counts as one call.
+    assert_eq!(before, 2 + 1, "{done}");
     // What the planner does for the person after the run is not the run's either.
     state.spend().add_planner(CALL);
     assert_eq!(job.status()["used"], done["used"]);
