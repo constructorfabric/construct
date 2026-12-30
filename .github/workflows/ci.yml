@@ -35,6 +35,8 @@ jobs:
           fetch-depth: 2
       - name: Test the sorting of changed paths
         run: scripts/test-ci-changes.sh
+      - name: Test the retry of the jobs that got no Mac
+        run: scripts/test-retry-unstarted-mac-jobs.sh
       - name: Sort the changed paths into the parts of the CI
         id: parts
         shell: bash
@@ -90,44 +92,41 @@ jobs:
       - name: Test the parts of the macOS install script that need no Mac
         run: scripts/test-install-mac.sh
 
-  passkey-signing-check:
-    name: macOS passkey signing check
+  # The checks of the passkeys that need a Mac. GitHub is short of Macs, and a job that gets none is
+  # cancelled, so they take one of their own only when no Rust job on macOS runs: that job ends with
+  # the same steps.
+  mac-checks:
+    name: macOS passkeys checks
     needs: changes
-    if: needs.changes.outputs.scripts == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Test the check of the passkey entitlements that the signed release runs
-        run: scripts/test-macos-check-passkey-signing.sh
-
-  passkeys-module:
-    name: macOS passkeys module
-    needs: changes
-    if: needs.changes.outputs.passkeys == 'true'
+    if: >-
+      needs.changes.outputs.rust != 'true' &&
+      (needs.changes.outputs.scripts == 'true' || needs.changes.outputs.passkeys == 'true')
     runs-on: macos-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      # Each step runs even when one before it failed, so a failure hides no other.
+      - &passkey-signing-check
+        name: Test the check of the passkey entitlements that the signed release runs
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.scripts == 'true' }}
+        run: scripts/test-macos-check-passkey-signing.sh
+      - &passkeys-node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.passkeys == 'true' }}
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - name: Install dependencies
-        run: npm ci
-      - name: Build the native module of the system's passkeys
-        run: npm run build:passkeys
-      - name: Load it and ask what this Mac and this build can do
+      - &passkeys-module
+        name: Build the native module of the system's passkeys, load it and ask what this Mac and this build can do
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.passkeys == 'true' }}
+        working-directory: app
         # An unsigned build has no browser entitlement, so the module has to say so and take no request.
         run: |
+          npm ci
+          npm run build:passkeys
           node -e "
             const status = JSON.parse(require('./native/build/passkeys.node').status());
             console.log(status);
@@ -190,8 +189,13 @@ jobs:
         run: |
           echo 'CARGO_PROFILE_DEV_DEBUG=0' >> "$GITHUB_ENV"
           df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          # The build and its tests take about 25 GB. Most runners have more than 80 GB free, and
+          # deleting the tools takes up to three minutes, so only a small disk is cleared.
+          free=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if ((free < 45)); then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
       - name: Keep LF line endings on Windows
         if: runner.os == 'Windows'
         shell: bash
@@ -245,6 +249,9 @@ jobs:
       - name: Doc tests
         env: *postgresql-download
         run: cargo test --locked --workspace --doc
+      - *passkey-signing-check
+      - *passkeys-node
+      - *passkeys-module
       - name: Report remaining Linux disk space
         if: always() && runner.os == 'Linux'
         run: df -h /
@@ -262,7 +269,7 @@ jobs:
           persist-credentials: false
       - *protobuf-packages
       - *protobuf-compiler
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - *rust-cache
       - name: Test the agent with the real PostgreSQL and the Construct gear
         env: *postgresql-download
         run: cargo test --locked -p construct-agent --test manage_host --test screen_records_host --test screen_records_forget_host -- --ignored
@@ -337,7 +344,11 @@ jobs:
           persist-credentials: false
       - *protobuf-packages
       - *protobuf-compiler
-      - *rust-cache
+      # One cache with the Linux build of release.yml, which compiles the same agent on the same image.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-agent
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the release agent
         env: *postgresql-download
         run: cargo build --release --locked -p construct-agent --bin construct-agent

@@ -54,24 +54,35 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Every cache of this workflow is saved by main alone, and a pull request only reads it: no other
+      # pull request can read what one saves, and a few of them push main's caches out of the store.
+      #
       # The Gradle home, keyed by the files that decide which libraries and which Gradle it holds.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        if: github.ref == 'refs/heads/main'
+        with: &android-gradle-cache
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml', 'mobile/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref != 'refs/heads/main'
+        with: *android-gradle-cache
       - name: Choose the folder of the chat core
         working-directory: .
         run: echo "CONSTRUCT_CORE_BUILD_DIR=$RUNNER_TEMP/construct-chat-core" >> "$GITHUB_ENV"
       # The chat core is Rust: scripts/build-core.sh builds it into this folder, and cargo's cache is
       # in it too, so a run with unchanged Rust sources starts from the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        if: github.ref == 'refs/heads/main'
+        with: &android-core-cache
           path: ${{ runner.temp }}/construct-chat-core
           key: chat-core-${{ runner.os }}-${{ hashFiles('mobile/scripts/setup-android-ci.sh') }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: chat-core-${{ runner.os }}-${{ hashFiles('mobile/scripts/setup-android-ci.sh') }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref != 'refs/heads/main'
+        with: *android-core-cache
       - name: Install Android build tools
         working-directory: .
         run: mobile/scripts/setup-android-ci.sh
@@ -95,31 +106,47 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        if: github.ref == 'refs/heads/main'
+        with: &ios-gradle-cache
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml', 'mobile/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref != 'refs/heads/main'
+        with: *ios-gradle-cache
       - name: Choose the folder of the chat core
         working-directory: .
         run: echo "CONSTRUCT_CORE_BUILD_DIR=$RUNNER_TEMP/construct-chat-core" >> "$GITHUB_ENV"
       # The chat core is Rust: scripts/build-core.sh builds it into this folder, and cargo's cache is
       # in it too, so a run with unchanged Rust sources starts from the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        if: github.ref == 'refs/heads/main'
+        with: &ios-core-cache
           path: ${{ runner.temp }}/construct-chat-core
           key: chat-core-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: chat-core-${{ runner.os }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref != 'refs/heads/main'
+        with: *ios-core-cache
       - name: Install the Rust targets
         working-directory: .
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       # The Kotlin/Native toolchain, which the first iPhone link downloads; its version is the Kotlin
       # version in the same file.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        if: github.ref == 'refs/heads/main'
+        with: &ios-konan-cache
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref != 'refs/heads/main'
+        with: *ios-konan-cache
+      # Two of these tests need a Mac. mobile-release.yml runs the rest on Linux.
+      - name: Check the release guards on a Mac
+        working-directory: .
+        run: node --test mobile/tools/test_mobile_release.mjs
       - name: Select Xcode and install xcodegen and swiftlint
         run: scripts/setup-ios-ci.sh
       - name: Verify the unsigned device archive
