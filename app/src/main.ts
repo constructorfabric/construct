@@ -9,9 +9,12 @@ import {
   ipcMain,
   Menu,
   powerMonitor,
+  powerSaveBlocker,
   shell,
   systemPreferences,
 } from 'electron';
+import { Return, ScreenOn } from './away';
+import type { Absence } from './away';
 import { desktopProfile } from './desktop-profile';
 import { t } from './translation';
 import { Vault, callVault, vaultRequired } from './vault';
@@ -139,6 +142,7 @@ import {
   SETUP_ESTIMATE_CHANNEL,
   SETUP_START_CHANNEL,
   SETUP_STATUS_CHANNEL,
+  isRunning,
 } from './dashboard-setup-protocol';
 import { createCopyHandler, createLinkHandler, createPaneHandler } from './external-calls';
 import {
@@ -997,9 +1001,26 @@ function startApp(): void {
       const lock = (): void => {
         if (!quitting && !closing) void control.run({ action: 'lock' });
       };
-      powerMonitor.on('lock-screen', lock);
-      powerMonitor.on('suspend', lock);
-      powerMonitor.on('user-did-resign-active', lock);
+      const back = new Return();
+      const leave = (why: Absence) => (): void => {
+        back.left(why);
+        lock();
+      };
+      powerMonitor.on('lock-screen', leave('screen'));
+      powerMonitor.on('unlock-screen', () => back.returned('screen'));
+      powerMonitor.on('suspend', leave('sleep'));
+      powerMonitor.on('resume', () => back.returned('sleep'));
+      powerMonitor.on('user-did-resign-active', leave('switched'));
+      powerMonitor.on('user-did-become-active', () => back.returned('switched'));
+      const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
+      const screenOn = new ScreenOn({
+        running: async () => {
+          const answer = await setup.status();
+          return answer.ok ? isRunning(answer.status.state) : null;
+        },
+        hold: () => powerSaveBlocker.start('prevent-display-sleep'),
+        release: (id) => powerSaveBlocker.stop(id),
+      });
       // A browser tab or a child window may own keyboard focus.
       app.on('web-contents-created', (_event, contents) => {
         contents.on('before-input-event', (event, input) => {
@@ -1035,12 +1056,24 @@ function startApp(): void {
         if (idle()) lock();
         awaySince = undefined;
       });
+      let seconds = 0;
       const timer = setInterval(() => {
-        if (quitting || closing) return;
+        if (quitting || closing) {
+          screenOn.stop();
+          return;
+        }
         if (idle()) lock();
+        else if (back.look(control.current, powerMonitor.getSystemIdleTime()))
+          void control.run({ action: 'unlock' });
         else void control.poll();
+        seconds += 1;
+        if (control.current.state !== 'unlocked' || seconds % 5 === 0)
+          void screenOn.look(control.current);
       }, 1000);
-      app.once('will-quit', () => clearInterval(timer));
+      app.once('will-quit', () => {
+        clearInterval(timer);
+        screenOn.stop();
+      });
     }
     ipcMain.handle(VAULT_CHANNEL, (event, input: unknown) => {
       if (vault === null) return null;

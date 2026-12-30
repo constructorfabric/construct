@@ -521,3 +521,94 @@ async function exercise(mode: 'protected' | 'fresh' | 'upgrade'): Promise<void> 
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test('without Touch ID memory opens again when the person is back, and a setup keeps the screen on', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cb-vault-'));
+  const sockets = path.join(root, 'construct');
+  mkdirSync(sockets);
+  let state: VaultStatus = {
+    state: 'locked',
+    privacy: { enabled: false, asked: true, minutes: 10 },
+  };
+  let unlocks = 0;
+  let setup = 'reading_and_building';
+  const control = await listen(path.join(sockets, 'vault.sock'), (line) => {
+    if (line === 'memory-unlock') {
+      unlocks++;
+      state = { ...state, state: 'unlocked' };
+    }
+    if (line === 'memory-lock') state = { ...state, state: 'locked' };
+    return JSON.stringify(state);
+  });
+  const worker = await listen(path.join(sockets, 'agent.sock'), (line) => {
+    if (line === 'status') return runningReply({});
+    if (line.startsWith('settings-')) return settingsReply(true);
+    if (line === 'dashboard-setup-status')
+      return JSON.stringify({ state: setup, sessions: 3, text_bytes: 9, sent: 0, received: 0 });
+    return '{"error":"test"}';
+  });
+  try {
+    const app = await electron.launch({
+      args: [appDir, '--no-sandbox', '--user-data-dir=' + path.join(root, 'data')],
+      env: stringEnv({
+        HOME: root,
+        TMPDIR: root,
+        XDG_DATA_HOME: root,
+        CONSTRUCT_TEST_VAULT: '1',
+        CONSTRUCT_BROWSER_URL: '',
+        CONSTRUCT_AGENT_REGISTER: '0',
+      }),
+    });
+    try {
+      const page = await app.firstWindow();
+      await setIdleSeconds(app, 0);
+      const screenHeld = (): Promise<boolean> =>
+        app.evaluate(({ powerSaveBlocker }) =>
+          Array.from({ length: 20 }, (_, id) => id).some((id) => powerSaveBlocker.isStarted(id)),
+        );
+      const emit = (event: string): Promise<boolean> =>
+        app.evaluate(({ powerMonitor }, name) => powerMonitor.emit(name), event);
+      const open = page.locator('#sidebar');
+      const button = page.locator('#unlock-construct');
+      await expect(open).toBeVisible();
+      await expect.poll(screenHeld, { timeout: 10_000 }).toBe(true);
+
+      // The screen is locked: memory stays closed until it is unlocked again.
+      await emit('lock-screen');
+      await expect(button).toBeVisible();
+      await expect.poll(screenHeld).toBe(false);
+      await page.waitForTimeout(4000);
+      expect(unlocks).toBe(1);
+      await emit('unlock-screen');
+      await expect(open).toBeVisible({ timeout: 10_000 });
+      expect(unlocks).toBe(2);
+
+      // The screen went off with no lock, and the agent closed memory.
+      await setIdleSeconds(app, 600);
+      state = { ...state, state: 'locked' };
+      await expect(button).toBeVisible();
+      await page.waitForTimeout(4000);
+      expect(unlocks).toBe(2);
+      await setIdleSeconds(app, 0);
+      await expect(open).toBeVisible({ timeout: 10_000 });
+      expect(unlocks).toBe(3);
+
+      // The setup is over: the screen may go off again.
+      await expect.poll(screenHeld, { timeout: 10_000 }).toBe(true);
+      setup = 'done';
+      await expect.poll(screenHeld, { timeout: 10_000 }).toBe(false);
+
+      // Memory that closes while the person is at the computer waits for them.
+      state = { ...state, state: 'locked' };
+      await expect(button).toBeVisible();
+      await page.waitForTimeout(5000);
+      expect(unlocks).toBe(3);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    control.close();
+    worker.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
