@@ -159,6 +159,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The computer can end the pairing too, and its notice goes then, as after Unpair on the phone.
+        sync.holder.follow(connection.holder)
         // A press on a suggestion is written down in the copy; a sync sends it now when the computer is there.
         suggestions.holder.onActed = { sync.holder.syncChange() }
         // A message, an answer or a deleted chat goes the same way, without a word on the page.

@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.memory
 
+import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.MemoryLink
@@ -9,6 +10,7 @@ import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -336,5 +338,38 @@ class MemoryTrackerTest : MemoryTestBase() {
                     .first()
                     .weeks,
             )
+        }
+
+    @Test
+    fun whatTheTimeTrackerCountedStaysWhenItCannotBeReadAndGoesWithTheCopyOfTheComputer() =
+        runTest {
+            val pushed = PushedMemory(this, emptyList())
+            pushed.weeks["2026-01-05"] = week("2026-01-05", work("Plan", "Atlas", "Planning", 30))
+            var record: () -> SyncRecord = { SyncRecord(computer = "A", zone = "UTC") }
+            val holder =
+                MemoryHolder(pushed, backgroundScope, { record() }, { now }, UnconfinedTestDispatcher(testScheduler))
+            runCurrent()
+
+            fun names() =
+                holder.state.value.rows
+                    .map { it.name }
+            assertEquals(listOf("Atlas", "Planning"), names())
+
+            // The phone still has its computer, or cannot tell: the last good read stays.
+            pushed.weeks.clear()
+            pushed.dashboardWritten()
+            runCurrent()
+            assertEquals(listOf("Atlas", "Planning"), names())
+            record = { error("the copy cannot be read") }
+            pushed.dashboardWritten()
+            runCurrent()
+            assertEquals(listOf("Atlas", "Planning"), names())
+
+            // The phone was unpaired, so the copy is of no computer.
+            record = { SyncRecord() }
+            pushed.dashboardWritten()
+            runCurrent()
+            assertEquals(emptyList(), names())
+            assertTrue(holder.state.value.nothingLearned)
         }
 }

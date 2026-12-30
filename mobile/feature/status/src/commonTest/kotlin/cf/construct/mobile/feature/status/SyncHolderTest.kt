@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.status
 
 import cf.construct.mobile.core.connection.ComputerLink
+import cf.construct.mobile.core.connection.LinkSnapshot
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.sync.StepProgress
 import cf.construct.mobile.core.sync.SyncResult
@@ -8,6 +9,7 @@ import cf.construct.mobile.core.sync.SyncStep
 import cf.construct.mobile.core.sync.Syncer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -480,6 +482,61 @@ class SyncHolderTest {
             holder.checkNow()
             runCurrent()
             assertEquals(started, syncer.started)
+        }
+
+    /** A connection in the foreground whose link the test sets. */
+    private fun TestScope.connection(link: MutableStateFlow<ComputerLink>) =
+        ConnectionHolder({ publish -> link.collect { publish(LinkSnapshot(it, 0)) } }, backgroundScope)
+            .also { it.setForeground(true) }
+
+    @Test
+    fun theNoticeGoesAtOnceWhenTheComputerSaysThePhoneIsNoLongerPaired() =
+        runTest {
+            val syncer = FakeSyncer()
+            syncer.result = SyncResult.Missed(ComputerLink.Unreachable)
+            val link = MutableStateFlow(ComputerLink.Unreachable)
+            val holder = holder(syncer)
+            holder.follow(connection(link))
+            holder.setForeground(true)
+            runCurrent()
+            // A computer that only does not answer keeps the notice.
+            assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+            assertEquals(1, syncer.started)
+            val seen = watch(holder)
+            seen.clear()
+
+            syncer.result = SyncResult.Missed(ComputerLink.NotPaired)
+            link.value = ComputerLink.NotPaired
+            runCurrent()
+            assertEquals(SyncNotice.None, holder.state.value.notice)
+            assertTrue(seen.none { it.notice == SyncNotice.Syncing }, "nobody waits for this check")
+        }
+
+    @Test
+    fun aSyncOfThePairingThatEndedIsCutAndDoesNotBringTheNoticeBack() =
+        runTest {
+            val syncer = FakeSyncer()
+            val link = MutableStateFlow(ComputerLink.Connected)
+            val holder = holder(syncer)
+            val connection = connection(link)
+            // The activity is made again at a turn of the screen, and follows again.
+            holder.follow(connection)
+            holder.follow(connection)
+            val old = CompletableDeferred<SyncResult>()
+            syncer.next = old
+            holder.setForeground(true)
+            runCurrent()
+            assertEquals(SyncNotice.Syncing, holder.state.value.notice)
+
+            syncer.next = null
+            syncer.result = SyncResult.Missed(ComputerLink.NotPaired)
+            link.value = ComputerLink.NotPaired
+            runCurrent()
+            old.complete(SyncResult.Missed(ComputerLink.Unreachable))
+            runCurrent()
+            assertEquals(SyncNotice.None, holder.state.value.notice)
+            assertEquals(1, syncer.cancelled)
+            assertEquals(2, syncer.started)
         }
 
     @Test

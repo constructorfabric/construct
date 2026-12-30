@@ -13,6 +13,7 @@ import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -34,6 +35,15 @@ class PushedMemory(
 
     /** The weeks of the Time tracker the computer sent, by the date of their Monday. */
     val weeks = mutableMapOf<String, TimeTrackerPeriod>()
+
+    private val writes = MutableStateFlow(0)
+
+    override val dashboardChanges: Flow<Unit> = writes.map { }
+
+    /** Says the dashboard was written, as the copy does after a sync and after its removal. */
+    fun dashboardWritten() {
+        writes.value++
+    }
 
     /** The Mondays the holder asked for, in order. */
     val asked = mutableListOf<String>()

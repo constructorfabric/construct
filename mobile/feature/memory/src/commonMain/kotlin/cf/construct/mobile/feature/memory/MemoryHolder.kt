@@ -120,16 +120,20 @@ class MemoryHolder(
     /**
      * Reads last week and this week of the Time tracker on each change of the dashboard, as the computer's Memory
      * page does, so that the work projects, products and activities are the ones it counted. A week the computer
-     * did not send counts as no time; when it sent neither, the last good read stays.
+     * did not send counts as no time; when it sent neither, the last good read stays, unless the copy is of no
+     * computer any more: after an unpairing nothing of the old computer is shown.
      */
     private suspend fun followTheTracker() {
         construct.dashboardChanges.collect {
-            val today = now().toLocalDateTime(zoneOf(remembered()?.zone)).date
+            val record = remembered()
+            val today = now().toLocalDateTime(zoneOf(record?.zone)).date
             val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
             val last = construct.getTimeTracker(TrackerSpan.WEEK, monday.minus(1, DateTimeUnit.WEEK).toString())
             val current = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
-            if (last is Outcome.Ok || current is Outcome.Ok) {
-                tracked = trackedOf(last.valueOrNull(), current.valueOrNull())
+            val sent = last is Outcome.Ok || current is Outcome.Ok
+            val unpaired = record != null && record.computer == null
+            if (sent || unpaired) {
+                tracked = if (sent) trackedOf(last.valueOrNull(), current.valueOrNull()) else null
                 book = Book(facts, links, tracked, learned)
                 publish()
             }
