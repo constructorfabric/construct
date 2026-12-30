@@ -1,8 +1,9 @@
 //! When the agent listens for phones, and what the app may ask about them.
 //!
 //! The agent opens no port before the first pairing. It listens while a pairing is open, and
-//! from the first phone that paired on, also after a restart. Removing a phone, the last one
-//! too, does not close the port: a removed phone that was away learns of it only by connecting.
+//! from the first phone that paired on, also after a restart. Removing the last phone does not
+//! close the port at once: a removed phone that was away learns of it only by connecting, so the
+//! port stays for [`super::paired::UNPAIRED_KEEP`] from the last removal, and then closes.
 //! The app asks through the local protocol (see `ipc`): `phone-pairing-open` answers the QR
 //! payload and the short code, `phone-pairing-status` checks whether it is still usable, and
 //! `phone-pairing-close` closes it. `phone-list` answers the phones and `phone-unpair` removes
@@ -11,8 +12,8 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -86,6 +87,7 @@ impl Service {
                 eprintln!("phones: {e}");
             }
         }
+        service.settle_when_unpaired_expire();
         Ok(service)
     }
 
@@ -152,15 +154,30 @@ impl Service {
         self.0.paired.list()
     }
 
-    /// Unpair the phone with this id: its open channels end at once. The port stays open, so that
-    /// the phone can still be told. `false` when there is no such phone.
+    /// Unpair the phone with this id: its open channels end at once. The port stays open for
+    /// [`super::paired::UNPAIRED_KEEP`], so that the phone can still be told. `false` when there is no such phone.
     ///
     /// # Errors
     /// Fails when the phones' file cannot be written; then the phone stays paired.
     pub async fn unpair(&self, id: &str) -> Result<bool, Error> {
         let removed = self.0.paired.remove(id)?;
+        self.settle_when_unpaired_expire();
         self.settle().await;
         Ok(removed)
+    }
+
+    fn settle_when_unpaired_expire(&self) {
+        let Some(until) = self.0.paired.unpaired_until() else {
+            return;
+        };
+        let inner: Weak<Inner> = Arc::downgrade(&self.0);
+        self.0.handle.spawn(async move {
+            let wait = until.duration_since(SystemTime::now()).unwrap_or_default();
+            tokio::time::sleep(wait).await;
+            if let Some(inner) = inner.upgrade() {
+                Service(inner).settle().await;
+            }
+        });
     }
 
     /// Tell every paired phone that everything was erased: the next check of each shows a new
@@ -179,7 +196,7 @@ impl Service {
         }
     }
 
-    /// Close the port when no phone is paired or was removed, and no pairing is open.
+    /// Close the port when no phone is paired or still told of its removal, and no pairing is open.
     async fn settle(&self) {
         let mut slot = self.0.endpoint.lock().await;
         let idle = slot

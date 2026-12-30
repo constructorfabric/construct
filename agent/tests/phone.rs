@@ -8,8 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use construct_agent::phone::paired::{UNPAIRED_FILE_NAME, UNPAIRED_KEEP};
 use construct_agent::phone::{Config, Endpoint, PROTOCOL, PairingOffer, Service, fingerprint_of};
 use phone_pairing::{BINDING_LEN, CodeRequest, EXPORTER_LABEL, Role, qr_proof};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -1136,6 +1137,42 @@ async fn a_phone_that_was_away_is_told_it_was_unpaired_also_after_a_restart() {
         .await;
     assert!(stranger.recv().await.is_none());
     assert!(phones.phones().is_empty());
+}
+
+#[tokio::test]
+async fn the_port_kept_for_removed_phones_closes_when_they_are_no_longer_told() {
+    let dir = Dir::new();
+    let port = free_port();
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let file = dir.0.join(UNPAIRED_FILE_NAME);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let removed_at = |at: u64| {
+        json!({"version": 2, "phones": [{"token_hash": "0".repeat(64), "removed_at": at}]})
+            .to_string()
+    };
+
+    std::fs::write(&file, removed_at(now - UNPAIRED_KEEP.as_secs() - 1)).unwrap();
+    let phones = service(&dir, port).await;
+    assert!(!is_open(port).await);
+    phones.stop().await;
+
+    std::fs::write(&file, removed_at(now + 2 - UNPAIRED_KEEP.as_secs())).unwrap();
+    let phones = service(&dir, port).await;
+    assert!(is_open(port).await);
+    assert!(closes(port).await);
+    phones.stop().await;
+
+    std::fs::write(
+        &file,
+        json!({"version": 1, "token_hashes": ["0".repeat(64)]}).to_string(),
+    )
+    .unwrap();
+    let phones = service(&dir, port).await;
+    assert!(is_open(port).await);
+    phones.stop().await;
 }
 
 #[tokio::test]
