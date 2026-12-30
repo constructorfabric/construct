@@ -779,6 +779,11 @@
   min-width: 0;
 }
 
+/* The grid's own stylesheet hides the handle until the pointer is over the widget. */
+.grid :global(.react-grid-item) > :global(.react-resizable-handle) {
+  opacity: 1;
+}
+
 /* The grid's own stylesheet draws the handle in black and the dragged place in red. */
 .grid :global(.react-grid-item) > :global(.react-resizable-handle)::after {
   border-color: var(--muted-foreground);
