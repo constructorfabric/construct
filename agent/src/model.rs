@@ -493,7 +493,12 @@ impl ServiceGatewayClientV1 for ModelGateway {
         Err(unimplemented_call())
     }
 
-    async fn delete_upstream(&self, _: SecurityContext, _: Uuid) -> Result<(), CanonicalError> {
+    async fn delete_upstream(
+        &self,
+        _: SecurityContext,
+        _: Uuid,
+        _: Option<oagw_sdk::Revision>,
+    ) -> Result<(), CanonicalError> {
         Err(unimplemented_call())
     }
 
@@ -527,7 +532,12 @@ impl ServiceGatewayClientV1 for ModelGateway {
         Err(unimplemented_call())
     }
 
-    async fn delete_route(&self, _: SecurityContext, _: Uuid) -> Result<(), CanonicalError> {
+    async fn delete_route(
+        &self,
+        _: SecurityContext,
+        _: Uuid,
+        _: Option<oagw_sdk::Revision>,
+    ) -> Result<(), CanonicalError> {
         Err(unimplemented_call())
     }
 
