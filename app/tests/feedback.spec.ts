@@ -78,6 +78,29 @@ async function launch(
   const violations = await recordPolicyViolations(app);
   const page = await app.firstWindow();
   await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
+  // On a machine with no graphics card Chromium can take longer to find that out than the app waits
+  // for a picture, and until then no capture is answered.
+  await expect
+    .poll(
+      () =>
+        app.evaluate(({ BrowserWindow }) =>
+          Promise.race([
+            BrowserWindow.getAllWindows()[0]
+              ?.webContents.capturePage()
+              .then(
+                (image) => !image.isEmpty(),
+                () => false,
+              ),
+            new Promise<boolean>((resolve) => {
+              setTimeout(() => {
+                resolve(false);
+              }, 500);
+            }),
+          ]),
+        ),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
   return { app, page, violations };
 }
 
@@ -102,6 +125,23 @@ const canvasIsDrawn = (window: Page): Promise<boolean> =>
 
 const itemEnabled = (app: ElectronApplication): Promise<boolean | undefined> =>
   app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.enabled);
+
+/** Presses the button that closes the feedback window, and waits until the app has closed it. */
+async function closeWith(app: ElectronApplication, window: Page, name: string): Promise<void> {
+  await window
+    .getByRole('button', { name, exact: true })
+    .click()
+    .catch((error: unknown) => {
+      // The window can be gone before the press has been answered.
+      if (!window.isClosed()) {
+        throw error;
+      }
+    });
+  // The app's own count: a window it still has would be brought up again, and no new one opened.
+  await expect
+    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length))
+    .toBe(1);
+}
 
 /**
  * Opens the feedback window, from the menu unless `ask` opens it another way. A web view is a page
@@ -283,8 +323,7 @@ test.describe('send feedback', () => {
       await screenshotBothThemes(window, 'feedback-sent');
       expect(violations(), 'Content security policy violations').toEqual([]);
 
-      await window.getByRole('button', { name: 'Close', exact: true }).click();
-      await expect.poll(() => app.windows().length).toBe(1);
+      await closeWith(app, window, 'Close');
     } finally {
       await app.close();
       await service.close();
@@ -661,8 +700,7 @@ test.describe('send feedback', () => {
       await expect(
         window.getByText('1 mark added. Hide anything private before sending.'),
       ).toBeVisible();
-      await window.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect.poll(() => app.windows().length).toBe(1);
+      await closeWith(app, window, 'Cancel');
 
       window = await openFeedback(app);
       await expect(window.getByLabel('Your feedback')).toHaveValue('Half written.');
@@ -679,8 +717,7 @@ test.describe('send feedback', () => {
       ).toBeVisible();
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toBeVisible();
-      await window.getByRole('button', { name: 'Close', exact: true }).click();
-      await expect.poll(() => app.windows().length).toBe(1);
+      await closeWith(app, window, 'Close');
 
       window = await openFeedback(app);
       await expect(window.getByLabel('Your feedback')).toHaveValue('');
@@ -728,8 +765,7 @@ test.describe('send feedback', () => {
       await expect(item).toHaveAccessibleName('Send feedback');
       await screenshotBothThemes(page, 'sidebar-send-feedback');
       const window = await openFeedback(app, () => item.click());
-      await window.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect.poll(() => app.windows().length).toBe(1);
+      await closeWith(app, window, 'Cancel');
 
       await page.getByRole('button', { name: 'Glasshouse', exact: true }).click();
       await expect(item).toHaveCount(0);
