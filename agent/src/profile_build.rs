@@ -79,7 +79,7 @@ fn patterns(guesses: &[Guess]) -> Vec<&Guess> {
         .collect()
 }
 
-/// The newest notes first, whole files, up to [`MAX_NOTES_BYTES`].
+/// The newest notes first, whole files without their lists of work, up to [`MAX_NOTES_BYTES`].
 fn notes_text(workspace: &Workspace) -> Result<String, crate::workspace::Error> {
     let mut files = workspace.glob("*.md", session_notes::DIR)?;
     // The names begin with the time of the session.
@@ -89,11 +89,16 @@ fn notes_text(workspace: &Workspace) -> Result<String, crate::workspace::Error> 
         let Ok(notes) = workspace.read_whole(file, MAX_NOTES_FILE) else {
             continue;
         };
+        let notes: Vec<&str> = notes
+            .lines()
+            .filter(|line| !session_notes::is_work(line))
+            .collect();
+        let notes = notes.join("\n");
         if text.len() + notes.len() > MAX_NOTES_BYTES {
             break;
         }
         text.push_str(&notes);
-        text.push('\n');
+        text.push_str("\n\n");
     }
     Ok(text)
 }
@@ -322,6 +327,26 @@ mod tests {
                 rule: false,
             }],
         }
+    }
+
+    #[test]
+    fn the_lists_of_work_take_no_room_from_the_notes() {
+        let dir = std::env::temp_dir().join(format!("cb-profile-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let workspace = Workspace::open(&dir).unwrap();
+        // With its list the newer file alone would fill the call, and the older would be left out.
+        let list = "- work: moved the shop; ticket: AB-1\n".repeat(MAX_NOTES_BYTES / 30);
+        for (name, notes) in [("1", "likes tea"), ("2", "likes short answers")] {
+            let text = format!("unit: s/{name}\n\n=== s/{name} ===\n{notes}\n{list}");
+            workspace
+                .write(&format!("{}/{name}.md", session_notes::DIR), &text)
+                .unwrap();
+        }
+        let text = notes_text(&workspace).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("likes tea") && text.contains("likes short answers"));
+        assert!(!text.contains("- work: "));
     }
 
     #[test]

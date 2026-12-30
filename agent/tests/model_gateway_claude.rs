@@ -836,6 +836,19 @@ async fn claude_starts_without_a_key_or_a_parent_sessions_variables() {
 }
 
 #[tokio::test]
+async fn a_text_that_is_sent_once_is_not_written_to_the_prompt_cache() {
+    for flow in Flow::ALL {
+        let rig = Rig::new(&result("a fact"), SECOND).with_flow(flow);
+        rig.call(plain()).await;
+        assert_eq!(
+            rig.read("env.txt").contains("DISABLE_PROMPT_CACHING=1"),
+            matches!(flow, Flow::SessionNotes | Flow::Profile),
+            "{flow:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_field_that_is_not_known_is_refused_and_the_tuning_ones_are_not() {
     let rig = Rig::new(&result("x"), SECOND);
     for (key, value) in [

@@ -54,6 +54,7 @@
 
 mod cost;
 mod facts;
+mod material;
 mod merge;
 mod outbox;
 
@@ -70,7 +71,7 @@ use time::OffsetDateTime;
 
 use crate::activity::Feed;
 use crate::activity::label::Ask;
-use crate::chat::setup::{CONVERSATION, Outcome, SetupFiles};
+use crate::chat::setup::{CONVERSATION, Outcome, SetupFiles, Wrong};
 use crate::chat::{Chat, Counter, ToolCount, Usage};
 use crate::claude_code::{Billing, Health};
 use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
@@ -1408,7 +1409,8 @@ impl Inner {
         } else {
             self.ask_profile()
         };
-        let outcome = self.session(again);
+        let material = material::text(&self.workspace, files.listed());
+        let outcome = self.session(again, material.as_deref());
         // A stopped session leaves the tool call it waited for running, and what that writes
         // lands later: it is waited for, so that the files are put back after it and the folder
         // that holds the person's text is removed after it.
@@ -1534,7 +1536,7 @@ impl Inner {
 
     /// The setup session. While it runs the collection switch is looked at, and a session that
     /// would send text with collection off is stopped.
-    fn session(&self, again: bool) -> Result<Outcome, String> {
+    fn session(&self, again: bool, material: Option<&str>) -> Result<Outcome, String> {
         let meter = lock(&self.meter).clone();
         if self.settings.harness() != Harness::ClaudeCode
             && let Some(counting) = lock(&self.counting).as_mut()
@@ -1553,8 +1555,14 @@ impl Inner {
                     std::thread::sleep(WATCH_EVERY);
                 }
             });
-            self.chat
-                .setup_with(again, &meter, &self.tools, &|| self.stopped(), self)
+            self.chat.setup_with(
+                again,
+                &meter,
+                &self.tools,
+                &|| self.stopped(),
+                self,
+                material,
+            )
         })
     }
 }
@@ -1574,16 +1582,14 @@ impl session_notes::Watch for Reading<'_> {
 }
 
 impl SetupFiles for Inner {
-    /// What [`Inner::check_files`] finds wrong, said to the session; `None` when nothing is.
-    fn problems(&self) -> Option<String> {
+    /// What [`Inner::check_files`] finds wrong, said to a session; `None` when nothing is.
+    fn problems(&self) -> Option<Wrong> {
         let (first, rest) = self.check_files().err()?;
-        Some(
-            std::iter::once(&first)
-                .chain(&rest)
-                .map(Problem::told)
-                .collect::<Vec<_>>()
-                .join(" "),
-        )
+        let all = || std::iter::once(&first).chain(&rest);
+        Some(Wrong {
+            told: all().map(Problem::told).collect::<Vec<_>>().join(" "),
+            unwritten: all().any(|p| matches!(p, Problem::NoFindings | Problem::NoDashboard)),
+        })
     }
 
     fn wrote(&self, path: &str) {
@@ -1591,6 +1597,11 @@ impl SetupFiles for Inner {
     }
 
     fn used(&self, used: Used) {
+        // Numbers only, for the question of what a run spent its tokens on.
+        eprintln!(
+            "setup run: dashboard session in={} out={} cost={:.4}",
+            used.prompt, used.answer, used.usd
+        );
         if let Some(counting) = lock(&self.counting).as_mut() {
             counting.session = counting.session.plus(used);
         }

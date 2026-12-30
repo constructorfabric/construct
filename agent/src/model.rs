@@ -276,6 +276,11 @@ impl Flow {
         Self::MemoryMatch,
     ];
 
+    /// Whether each call of the flow is long text that no later call begins with.
+    pub(crate) fn sends_once(self) -> bool {
+        matches!(self, Self::SessionNotes | Self::Profile)
+    }
+
     /// The name in the log and in the settings.
     #[must_use]
     pub fn name(self) -> &'static str {
