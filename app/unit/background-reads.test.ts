@@ -179,9 +179,11 @@ it('keeps the matches it knows while the agent matches a new name', async () => 
   expect(matches()).toEqual(['construct']);
   // The Time tracker counts a project of another name, and the agent's model takes its time.
   projects = ['construct', 'Roadmap'];
-  const working = vi.fn(
-    async (): Promise<MatchResult> => ({ ok: true, state: 'working', matches: [] }),
-  );
+  const working = vi.fn(async (): Promise<MatchResult> => ({
+    ok: true,
+    state: 'working',
+    matches: [],
+  }));
   answer = working;
   await tick(18_100);
   expect(working).toHaveBeenCalled();

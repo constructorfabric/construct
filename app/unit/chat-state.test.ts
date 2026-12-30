@@ -77,7 +77,11 @@ describe('chatReducer, one answer', () => {
   });
 
   it('keeps a tool line that ends the answer, and ignores one when no answer runs', () => {
-    const ended = run([send('a', 'hi'), { type: 'tool', call: 'a', line: 'Read notes.txt' }, done('a')]);
+    const ended = run([
+      send('a', 'hi'),
+      { type: 'tool', call: 'a', line: 'Read notes.txt' },
+      done('a'),
+    ]);
     expect(activeThread(ended).messages.at(-1)).toEqual({ role: 'tool', text: 'Read notes.txt' });
     expect(isAnswering(activeThread(ended))).toBe(false);
     expect(chatReducer(ended, { type: 'tool', call: 'a', line: 'late' })).toBe(ended);

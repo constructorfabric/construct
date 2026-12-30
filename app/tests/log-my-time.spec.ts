@@ -233,7 +233,9 @@ test('the Time tracker presses Submit spent time: it says when there is nothing 
 
     // No time on tickets to submit: the line says since when, and nothing runs. Nothing moves.
     await button(page).click();
-    await expect(page.locator('[data-log-note]')).toHaveText(`Nothing to submit since ${sinceText}`);
+    await expect(page.locator('[data-log-note]')).toHaveText(
+      `Nothing to submit since ${sinceText}`,
+    );
     expect(agent.lines).toEqual(['suggestion-time-card']);
     await expect(button(page)).toBeEnabled();
     expect(await placeOf(page)).toEqual(idle);

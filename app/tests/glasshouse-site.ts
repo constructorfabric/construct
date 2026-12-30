@@ -198,7 +198,7 @@ export function startSite(): Promise<Site> {
 
 /** The site's test fixture: a site for the test, closed after it. */
 // Playwright wants an object pattern here, even when the fixture needs nothing.
-// eslint-disable-next-line no-empty-pattern
+// oxlint-disable-next-line no-empty-pattern
 export async function siteFixture({}, use: (site: Site) => Promise<void>): Promise<void> {
   const site = await startSite();
   try {

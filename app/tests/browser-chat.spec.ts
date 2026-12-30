@@ -36,7 +36,7 @@ interface Place {
 
 const test = base.extend<{ site: Site; place: Place }>({
   site: siteFixture,
-  // eslint-disable-next-line no-empty-pattern
+  // oxlint-disable-next-line no-empty-pattern
   place: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'cb-bchat-'));
     const [userData, runtime, home] = ['data', 'run', 'home'].map((name) => {

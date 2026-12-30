@@ -203,7 +203,8 @@ const postedBody = (posted: readonly Posted[]): Record<string, unknown> =>
 
 /** The width and height of the posted screenshot, read from its PNG header. */
 const postedSize = (posted: readonly Posted[]): number[] => {
-  const png = Buffer.from((posted[0]?.body as { screenshot: string }).screenshot, 'base64');
+  const body = posted[0]?.body as { screenshot: string } | undefined;
+  const png = Buffer.from(body?.screenshot ?? '', 'base64');
   expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   return [png.readUInt32BE(16), png.readUInt32BE(20)];
 };
@@ -363,7 +364,7 @@ test.describe('send feedback', () => {
       await window.getByLabel('Your feedback').fill('No picture, please.');
       await window.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(window.getByRole('status')).toContainText('The Construct team got it.');
-      expect((service.posted[0]?.body as Record<string, unknown>).screenshot).toBeUndefined();
+      expect(service.posted[0]?.body).not.toHaveProperty('screenshot');
     } finally {
       await app.close();
       await service.close();

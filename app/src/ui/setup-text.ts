@@ -44,11 +44,7 @@ const planText = ({ name }: Extract<SetupPayer, { kind: 'plan' }>): string =>
   name === undefined ? t('SetupCost.SomePlan') : t('SetupCost.NamedPlan', { name });
 
 /** What the run uses and who pays for it. */
-function payText({
-  payer,
-  usd,
-  ...estimate
-}: Extract<SetupEstimate, { state: 'ready' }>): string {
+function payText({ payer, usd, ...estimate }: Extract<SetupEstimate, { state: 'ready' }>): string {
   const { low, high } = estimate.tokens;
   const tokens = t('SetupCost.Range', { low: roughCount(low), high: roughCount(high) });
   if (payer.kind === 'plan') {

@@ -400,7 +400,7 @@ export const test = base.extend<
 >({
   // Build once per worker. A cold Cargo build can outlast the first test's timeout.
   sessionBinary: [
-    // eslint-disable-next-line no-empty-pattern
+    // oxlint-disable-next-line no-empty-pattern
     async ({}, use) => {
       await use(process.platform === 'darwin' ? macTestWorker() : agentBinary);
     },

@@ -236,7 +236,7 @@ export async function closedPort(): Promise<number> {
 
 /** The `provider` fixture: a fresh fake provider for each test. */
 export const providerFixture = {
-  // eslint-disable-next-line no-empty-pattern
+  // oxlint-disable-next-line no-empty-pattern
   provider: async ({}: object, use: (provider: Provider) => Promise<void>): Promise<void> => {
     const { provider, server } = await startProvider();
     await use(provider);

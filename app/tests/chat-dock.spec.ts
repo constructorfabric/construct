@@ -8,8 +8,12 @@ const askBar = (page: Page) => page.locator('#ask-bar textarea');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
 const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
 
-test('the sidebar has New chat first, then Browser, Glasshouse and the pages in their order', async ({ page }) => {
-  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText(['New chat']);
+test('the sidebar has New chat first, then Browser, Glasshouse and the pages in their order', async ({
+  page,
+}) => {
+  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText([
+    'New chat',
+  ]);
   await expect(sidebar(page).getByRole('list').nth(1).getByRole('button')).toHaveText([
     'Browser',
     'Glasshouse',
@@ -43,7 +47,10 @@ test('the empty chat shows the two starter cards that the app can answer, and th
   page,
 }) => {
   await expect(page.locator('#chat-empty')).toBeVisible();
-  const cards = page.locator('#chat-empty').getByRole('list', { name: 'Suggestions' }).getByRole('button');
+  const cards = page
+    .locator('#chat-empty')
+    .getByRole('list', { name: 'Suggestions' })
+    .getByRole('button');
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toContainText('What do you know about me?');
   await expect(page.locator('#chat-empty')).not.toContainText('Plan my day');
