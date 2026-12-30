@@ -12,6 +12,13 @@
 //! the default of the account, built the dashboard then; Opus builds it now (see `claude_setup`):
 //! 7 minutes and 4.07 dollars with Sonnet reading, part of it from the cache. The log line of a run
 //! that ends has its sizes, so that these numbers can be drawn closer.
+//!
+//! Most of a run comes after the reading: a call for each pattern, the dashboard from the notes, and
+//! the calls that write each fact to the profile. More text has more patterns and facts, so this
+//! grows with the batches: about 0.3 million tokens in all for nine short sessions in one batch, 1.4
+//! to 2.3 million after the reading for the ten sessions above in six, and about 8 million for a
+//! month of work in 46, whose setup took 11.5 million tokens in 43 minutes. The size of that last one
+//! is worked out from the estimate it was given, and the app was started again once while it went.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,8 +39,12 @@ const TEXT_BYTES: f64 = 100_000.0;
 /// What comes after the reading, whatever was read: the profile, the dashboard and the writing of
 /// the facts to the profile.
 const BUILD_MINUTES: Range = Range(2.0, 15.0);
-const BUILD_USD: Range = Range(1.0, 10.0);
-const BUILD_TOKENS: Range = Range(100_000.0, 3_000_000.0);
+const BUILD_USD: Range = Range(0.5, 8.0);
+const BUILD_TOKENS: Range = Range(100_000.0, 2_000_000.0);
+/// What each batch that is read adds to it: its patterns, its notes in the dashboard's session and
+/// its facts. The minutes need no more: those of the calls that read are wide enough for both.
+const BATCH_USD: Range = Range(0.05, 0.3);
+const BATCH_TOKENS: Range = Range(60_000.0, 250_000.0);
 /// How many bytes of text a token is, the most and the least.
 const TOKEN_BYTES: Range = Range(4.5, 3.0);
 /// The most tokens the list of the guesses adds to a call.
@@ -84,6 +95,7 @@ pub(super) fn estimate(left: Ahead, runner: Runner) -> Value {
     // A call for the notes and one for the guesses for each batch.
     let calls = left.batches * 2;
     let n = calls as f64;
+    let batches = left.batches as f64;
     let bytes = left.bytes as f64;
     let Range(quick, slow) = CALL_SECONDS.times(n / 60.0);
     let (minutes, usd) = match runner {
@@ -92,7 +104,11 @@ pub(super) fn estimate(left: Ahead, runner: Runner) -> Value {
             let Range(low, high) = TEXT_USD.times(bytes / TEXT_BYTES);
             (
                 Range(quick, slow).times(1.0 / CLAUDE_AT_ONCE),
-                Some(Range(low * least, high * most).plus(BUILD_USD)),
+                Some(
+                    Range(low * least, high * most)
+                        .plus(BUILD_USD)
+                        .plus(BATCH_USD.times(batches)),
+                ),
             )
         }
         // A round of calls runs together, unless the address holds them back.
@@ -106,7 +122,7 @@ pub(super) fn estimate(left: Ahead, runner: Runner) -> Value {
         "calls": calls,
         "minutes": minutes.plus(BUILD_MINUTES).to_json(),
         "usd": usd.map(Range::to_json),
-        "tokens": tokens.plus(BUILD_TOKENS).to_json(),
+        "tokens": tokens.plus(BUILD_TOKENS).plus(BATCH_TOKENS.times(batches)).to_json(),
     })
 }
 
@@ -211,12 +227,11 @@ mod tests {
             "{told}"
         );
         let (low, high) = ends(&told["usd"]);
-        assert!(low <= 3.0 + BUILD_USD.0 && 3.0 < high, "{told}");
+        let after = BUILD_USD.plus(BATCH_USD.times(6.0)).0;
+        assert!(low <= 3.0 + after && 3.0 < high, "{told}");
         let (low, high) = ends(&told["tokens"]);
-        assert!(
-            low <= 362_000.0 + BUILD_TOKENS.0 && 362_000.0 < high,
-            "{told}"
-        );
+        let after = BUILD_TOKENS.plus(BATCH_TOKENS.times(6.0)).0;
+        assert!(low <= 362_000.0 + after && 362_000.0 < high, "{told}");
     }
 
     /// The same ten sessions, set up whole with the real host: the reading, the dashboard and the
@@ -239,6 +254,29 @@ mod tests {
             ] {
                 let (low, high) = ends(&told[what]);
                 assert!(low < took && took < high, "{model:?} {what}: {took} {told}");
+            }
+        }
+    }
+
+    /// A short and a long history, set up whole on a Claude plan: nine short sessions, and the
+    /// sessions of a month, whose setup was told to take 1.7 to 6.3 million tokens and took 11.5.
+    /// What comes after the reading grows with what was read.
+    #[test]
+    fn the_range_holds_a_short_and_a_long_history() {
+        for (batches, bytes, minutes, tokens) in [
+            (1, 9_928, 2.7, 319_308.0),
+            (46, 3_600_000, 43.0, 11_500_000.0),
+        ] {
+            let told = estimate(
+                Ahead { batches, bytes },
+                Runner::Claude(ClaudeModelName::Sonnet),
+            );
+            for (what, took) in [("minutes", minutes), ("tokens", tokens)] {
+                let (low, high) = ends(&told[what]);
+                assert!(
+                    low <= took && took < high,
+                    "{batches} {what}: {took} {told}"
+                );
             }
         }
     }
