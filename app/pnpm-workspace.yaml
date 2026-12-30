@@ -14,3 +14,7 @@ allowBuilds:
   electron-winstaller: true
   # It has its program built in the package.
   fsevents: false
+
+overrides:
+  # Electron Forge asks for node-gyp 12, whose tar has known security holes; 13 has them fixed.
+  '@electron/rebuild>node-gyp': 13.2.0

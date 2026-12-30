@@ -19,7 +19,7 @@ import { desktopProfile } from './desktop-profile';
 import { t } from './translation';
 import { Vault, callVault, vaultRequired } from './vault';
 import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
-import started from 'electron-squirrel-startup';
+import { handleSquirrelEvent, squirrelEvent } from './squirrel-startup';
 import {
   agentBinaryPath,
   ensureAgentService,
@@ -1112,7 +1112,10 @@ app.on('open-url', (event, url) => {
 applyChromiumFeatures(app.commandLine, process.platform);
 
 // Squirrel runs the app only to create or remove shortcuts on Windows; it must not start a window.
-if (started || !app.requestSingleInstanceLock()) {
+const installerEvent = squirrelEvent(process.platform, process.argv, process.execPath);
+if (installerEvent !== null) {
+  handleSquirrelEvent(installerEvent, process.execPath, () => app.quit());
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   browserChatPort = openBrowserChatPort(

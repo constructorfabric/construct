@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import plist from 'plist';
+import * as plist from 'plist';
 import { describe, expect, it } from 'vitest';
 import config from '../forge.config.mjs';
 import {
