@@ -229,8 +229,12 @@ describe('phone calls', () => {
     let now = 0;
     let sawPage!: () => void;
     let sawClose!: () => void;
-    const pageSeen = new Promise<void>((resolve) => { sawPage = resolve; });
-    const pageClosed = new Promise<void>((resolve) => { sawClose = resolve; });
+    const pageSeen = new Promise<void>((resolve) => {
+      sawPage = resolve;
+    });
+    const pageClosed = new Promise<void>((resolve) => {
+      sawClose = resolve;
+    });
     const agent = await startFakeAgent((line, client) => {
       if (line === 'phone-list {"after":null}') {
         now = 80;

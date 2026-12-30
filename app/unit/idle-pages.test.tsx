@@ -236,13 +236,11 @@ it('asks for recommendations on return only when their time has passed', async (
 });
 
 it('stops asking for the history while the dashboard is covered', async () => {
-  const getDashboardNumbers = vi.fn(
-    async (): Promise<unknown> => ({
-      ok: false,
-      error: 'reading',
-      reading: true,
-    }),
-  );
+  const getDashboardNumbers = vi.fn(async (): Promise<unknown> => ({
+    ok: false,
+    error: 'reading',
+    reading: true,
+  }));
   const bridge = {
     getSettings: async () => settings,
     getDashboardDocument: async () => file,

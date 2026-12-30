@@ -53,13 +53,11 @@ const list = {
 };
 const bridge = () => ({
   getSuggestions: vi.fn(async (): Promise<unknown> => list),
-  previewSuggestion: vi.fn(
-    async (): Promise<unknown> => ({
-      ok: true,
-      uses: { skills: ['skill-one'], preferences: [] },
-      place: { folder: '/w', generic: false },
-    }),
-  ),
+  previewSuggestion: vi.fn(async (): Promise<unknown> => ({
+    ok: true,
+    uses: { skills: ['skill-one'], preferences: [] },
+    place: { folder: '/w', generic: false },
+  })),
   getSuggestionProgress: async () => ({
     ok: true,
     running: true,

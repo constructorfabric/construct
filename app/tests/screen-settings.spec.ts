@@ -480,7 +480,7 @@ async function scrollToReads(page: Page, target = '#screen-reads'): Promise<void
   await closeChat(page);
   await page.locator(target).evaluate(async (section) => {
     let last = Number.NaN;
-    for (let still = 0; still < 3; ) {
+    for (let still = 0; still < 3;) {
       await new Promise((resolve) => requestAnimationFrame(resolve));
       const top = section.getBoundingClientRect().top;
       still = top === last ? still + 1 : 0;

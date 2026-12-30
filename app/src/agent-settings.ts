@@ -410,7 +410,7 @@ function isChatList(value: unknown): value is string[] {
         typeof chat === 'string' &&
         chat.trim() !== '' &&
         chat.length <= MAX_CHAT_CHARS &&
-        // eslint-disable-next-line no-control-regex
+        // oxlint-disable-next-line no-control-regex
         !/[\u0000-\u001f\u007f-\u009f]/.test(chat),
     )
   );

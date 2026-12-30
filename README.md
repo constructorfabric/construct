@@ -420,7 +420,7 @@ line tools for `make` and `clang` (`xcode-select --install`). `make test` needs 
 ```bash
 make build    # build the agent: target/release/construct-agent
 make test     # format check, clippy, agent tests, then the app tests and the Electron test
-make lint     # the app's lint and type check
+make lint     # the app's lint, format and type check
 make run      # build the agent and start the app in development mode
 make package  # package the app with the agent inside
 make smoke    # build the .deb, install it in a clean Ubuntu 24.04 container and start it (needs Docker)

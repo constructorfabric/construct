@@ -16,8 +16,8 @@ test: build ## Agent checks (fmt, clippy, tests), then the app tests
 	cargo test --locked
 	cd app && xvfb-run -a pnpm test
 
-lint: ## App lint and type check
-	cd app && pnpm run lint && pnpm run lint:ts
+lint: ## App lint, format and type check
+	cd app && pnpm run lint && pnpm run format:check && pnpm run lint:ts
 
 app/node_modules: app/pnpm-lock.yaml app/pnpm-workspace.yaml scripts/install-app-deps.sh
 	bash scripts/install-app-deps.sh

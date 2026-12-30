@@ -391,10 +391,12 @@ describe('the chat handlers', () => {
         await handlers.stop('call-b');
         await until(() => events.filter((e) => e.event === 'done').length === 2, 'both to stop');
         expect(lines.filter((line) => line.startsWith('chat-stop'))).toEqual([`chat-stop ${id}`]);
-        expect(events.filter((e) => e.event === 'done').map((e) => e.call).sort()).toEqual([
-          'call-a',
-          'call-b',
-        ]);
+        expect(
+          events
+            .filter((e) => e.event === 'done')
+            .map((e) => e.call)
+            .sort(),
+        ).toEqual(['call-a', 'call-b']);
       },
       60_000,
     );

@@ -1,4 +1,12 @@
-import { Alert, Badge, Button, Heading, Text, ToggleGroup, ToggleGroupItem } from '@gears-frontx/ui-kit';
+import {
+  Alert,
+  Badge,
+  Button,
+  Heading,
+  Text,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@gears-frontx/ui-kit';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -49,7 +57,11 @@ export function PlanPage(): ReactNode {
         </ToggleGroup>
       </div>
       <div className={styles.toolbar}>
-        <div className={styles.toolbarGroup} role="group" aria-label={t('DashboardPage.Navigation')}>
+        <div
+          className={styles.toolbarGroup}
+          role="group"
+          aria-label={t('DashboardPage.Navigation')}
+        >
           <Button
             id="plan-previous"
             variant="outline"

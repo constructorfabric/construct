@@ -44,7 +44,7 @@ export function resumeLink(session: string): string | null {
  */
 export function newSessionLink(folder: string, last: string): string | null {
   // Only a real absolute folder with no control character; the last message gives the prompt.
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   const plain = !/[\u0000-\u001f\u007f]/.test(folder);
   const message = last.trim().slice(0, maxLast);
   if (!path.posix.isAbsolute(folder) || folder.length > maxFolder || !plain || message === '') {

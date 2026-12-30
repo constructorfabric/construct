@@ -97,11 +97,7 @@ export function parseChatInput(value: unknown): ChatInput | null {
     return null;
   }
   const { call, conversation, message } = value;
-  if (
-    typeof call !== 'string' ||
-    typeof conversation !== 'string' ||
-    typeof message !== 'string'
-  ) {
+  if (typeof call !== 'string' || typeof conversation !== 'string' || typeof message !== 'string') {
     return null;
   }
   if (!isCallId(call) || (conversation !== '' && !conversationId.test(conversation))) {

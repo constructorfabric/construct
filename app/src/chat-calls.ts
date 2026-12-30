@@ -93,7 +93,10 @@ export function createChatHandlers(
    * which comes after the part is stored. When it does not come soon, the socket is closed, which
    * the agent also takes as a stop.
    */
-  const stopConversation = async (conversation: string, calls: readonly Running[]): Promise<void> => {
+  const stopConversation = async (
+    conversation: string,
+    calls: readonly Running[],
+  ): Promise<void> => {
     for (const current of calls) {
       current.guard.timer ??= setTimeout(() => {
         end(current, { event: 'done', stopped: true });

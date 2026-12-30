@@ -68,5 +68,11 @@ export function Section({
       {after}
     </>
   );
-  return !card ? <section aria-labelledby={titleId}>{content}</section> : <Card render={<section aria-labelledby={titleId} />} className={styles.sectionCard}>{content}</Card>;
+  return !card ? (
+    <section aria-labelledby={titleId}>{content}</section>
+  ) : (
+    <Card render={<section aria-labelledby={titleId} />} className={styles.sectionCard}>
+      {content}
+    </Card>
+  );
 }
