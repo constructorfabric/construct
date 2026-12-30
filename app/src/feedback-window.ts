@@ -5,6 +5,7 @@ import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
 import { isFeedbackDraft } from './feedback-draft';
 import { FEEDBACK_HASH } from './feedback-protocol';
 import type { FeedbackContext, FeedbackDraft, FeedbackPicture } from './feedback-protocol';
+import { captureOf } from './page-capture';
 import { t } from './translation';
 
 /** The web pages the app draws over its window that are showing and have a box to show in. */
@@ -28,19 +29,9 @@ let draft: FeedbackDraft | null = null;
 const FORM_SIZE = { width: 500, height: 600 } as const;
 const EDITOR_SIZE = { width: 960, height: 720 } as const;
 
-const RETRIES_OF_EMPTY_CAPTURE = 5;
-const RETRY_WAIT_MS = 200;
 const CAPTURE_DEADLINE_MS = 5000;
-
-/** A page's picture, asked again a few times while it comes back empty. */
-async function captureOf(contents: WebContents): Promise<NativeImage> {
-  let image = await contents.capturePage();
-  for (let again = 0; again < RETRIES_OF_EMPTY_CAPTURE && image.isEmpty(); again += 1) {
-    await sleep(RETRY_WAIT_MS);
-    image = await contents.capturePage();
-  }
-  return image;
-}
+/** How often the picture is taken when the window changes meanwhile, as it does while the app starts. */
+const PICTURE_TRIES = 3;
 
 interface Shot {
   readonly name: string;
@@ -58,13 +49,14 @@ const sizeOf = (box: Rectangle): string => `${box.width}x${box.height}`;
 /**
  * The window's own page, and every web page the app draws over it that is showing, at its box
  * (the window's page has those boxes empty). Null, and the feedback goes without a picture, when a
- * capture stays empty (logged with the page and its size) or throws (logged with the message), when
- * the window or a box changed size, or the views changed or were re-stacked, during the captures
- * (moving the window does not count), and when the captures take over five seconds (a web page that
- * hangs must not keep the window from opening).
+ * capture stays empty (logged with the page and its size) or throws (logged with the message), and
+ * when the captures take over five seconds (a web page that hangs must not keep the window from
+ * opening). The picture is taken again when the window or a box changed size, or the views changed or
+ * were re-stacked, during the captures (moving the window does not count); null when it keeps
+ * changing.
  */
 async function pictureOf(window: BrowserWindow): Promise<FeedbackPicture | null> {
-  const capture = async (signal: AbortSignal): Promise<FeedbackPicture | null> => {
+  const capture = async (signal: AbortSignal): Promise<FeedbackPicture | null | 'changed'> => {
     const shoot = async (
       name: string,
       contents: WebContents,
@@ -88,8 +80,8 @@ async function pictureOf(window: BrowserWindow): Promise<FeedbackPicture | null>
     const empty = [page, ...views].find(({ image }) => image.isEmpty());
     if (empty !== undefined) {
       console.error(
-        `no feedback picture: the ${empty.name} (${sizeOf(empty.box)}) stayed empty after ` +
-          `${RETRIES_OF_EMPTY_CAPTURE} retries; minimized ${String(window.isMinimized())}`,
+        `no feedback picture: the ${empty.name} (${sizeOf(empty.box)}) stayed empty; ` +
+          `minimized ${String(window.isMinimized())}`,
       );
       return null;
     }
@@ -100,7 +92,7 @@ async function pictureOf(window: BrowserWindow): Promise<FeedbackPicture | null>
       ) ||
       [page, ...views].some(({ box, boundsNow }) => sizeOf(box) !== sizeOf(boundsNow()))
     ) {
-      return null;
+      return 'changed';
     }
     return {
       width: page.box.width,
@@ -108,10 +100,19 @@ async function pictureOf(window: BrowserWindow): Promise<FeedbackPicture | null>
       views: views.map(({ box, image }) => ({ ...box, png: image.toPNG().toString('base64') })),
     };
   };
+  const settled = async (signal: AbortSignal): Promise<FeedbackPicture | null> => {
+    for (let again = 0; again < PICTURE_TRIES; again += 1) {
+      const taken = await capture(signal);
+      if (taken !== 'changed') {
+        return taken;
+      }
+    }
+    return null;
+  };
   const stop = new AbortController();
   try {
     return await Promise.race([
-      capture(stop.signal),
+      settled(stop.signal),
       sleep(CAPTURE_DEADLINE_MS, stop.signal).then(() => null),
     ]);
   } catch (error) {

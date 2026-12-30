@@ -45,7 +45,7 @@ test('the window and its sidebar show running, then stopped within 10 seconds of
   await expect(status).toHaveText('Running');
   await expect(sidebarState).toHaveAttribute('data-state', 'running');
 
-  session.agent.kill('SIGTERM');
+  session.agent().kill('SIGTERM');
   await expect(status).toHaveText('Stopped', { timeout: refreshDeadlineMs });
   await expect(sidebarState).toHaveAttribute('data-state', 'stopped');
 });
@@ -67,7 +67,7 @@ test('the Status page shows stopped, with its reason, when no agent runs', async
   session,
 }) => {
   await expect(page.locator('#agent-status')).toHaveText('Running');
-  session.agent.kill('SIGTERM');
+  session.agent().kill('SIGTERM');
 
   const badge = page.locator('#agent-status');
   await expect(badge).toHaveText('Stopped', { timeout: refreshDeadlineMs });
@@ -462,9 +462,7 @@ test('a turn stored a few seconds ago shows collecting for the tool on the page'
   });
 });
 
-test('a connector with an error shows failed with its reason', async ({
-  session,
-}) => {
+test('a connector with an error shows failed with its reason', async ({ session }) => {
   const reason = 'the session files cannot be listed';
   const reply = runningReply({
     connectors: {
@@ -491,9 +489,7 @@ const quietStates = [
 ] as const;
 
 for (const { name, word, extra } of quietStates) {
-  test(`collection that is ${name} shows ${name} on the page`, async ({
-    session,
-  }) => {
+  test(`collection that is ${name} shows ${name} on the page`, async ({ session }) => {
     const reply = runningReply({
       connectors: {
         'claude-code': { turns: 3, skipped: 0, scanning: false, ...extra },

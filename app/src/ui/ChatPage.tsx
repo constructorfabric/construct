@@ -43,6 +43,9 @@ import type { Chat } from './useChat';
 /** How far from the bottom the thread still counts as "at the bottom", in pixels. */
 const bottomSlackPx = 48;
 
+const isAtBottom = (thread: HTMLElement): boolean =>
+  thread.scrollHeight - thread.scrollTop - thread.clientHeight <= bottomSlackPx;
+
 /**
  * Where the reader left a thread. It is kept above the page, which is gone while the person is on
  * another page, so that coming back finds the thread where it was.
@@ -208,8 +211,7 @@ export function ChatPage({
 
   const noteScroll = useCallback(
     (element: HTMLElement): void => {
-      atBottom.current =
-        element.scrollHeight - element.scrollTop - element.clientHeight <= bottomSlackPx;
+      atBottom.current = isAtBottom(element);
       position.atBottom = atBottom.current;
       position.top = element.scrollTop;
     },
@@ -326,7 +328,11 @@ export function ChatPage({
             lastId={lastId}
             size={messages.reduce((total, message) => total + message.text.length, 0)}
             lastIsUser={last?.role === 'user'}
+            viewport={viewport}
+            content={content}
+            position={position}
             atBottom={atBottom}
+            onScrolled={noteScroll}
             returnedTo={returnedTo}
           />
         </MessageScroller>
@@ -415,20 +421,71 @@ function FollowNewest({
   lastId,
   size,
   lastIsUser,
+  viewport,
+  content,
+  position,
   atBottom,
+  onScrolled,
   returnedTo,
 }: {
   readonly lastId: string;
   /** The length of the last message: it changes as the answer grows. */
   readonly size: number;
   readonly lastIsUser: boolean;
+  readonly viewport: RefObject<HTMLDivElement | null>;
+  readonly content: RefObject<HTMLDivElement | null>;
+  /** Where the thread was when it was last heard of. */
+  readonly position: ThreadPosition;
   readonly atBottom: RefObject<boolean>;
+  /** Told where the thread is after it was followed, before the browser tells of the scroll. */
+  readonly onScrolled: (viewport: HTMLElement) => void;
   /** Set while the page has just come back to a thread the reader had scrolled up in. */
   readonly returnedTo: RefObject<number | null>;
 }): ReactNode {
   const { scrollToEnd } = useMessageScroller();
   const previous = useRef<string | null>(null);
+  // The browser tells of a scroll a frame late. So the thread is asked here, before what is new is in
+  // it, whether the reader has just scrolled up.
+  const thread = viewport.current;
+  const left = useRef(false);
+  left.current = thread !== null && thread.scrollTop < position.top && !isAtBottom(thread);
+  // The frame waited for while the thread settles after a follow; 0 when it has settled.
+  const settling = useRef(0);
+  const follow = useCallback((): void => {
+    scrollToEnd({ behavior: 'instant' });
+    if (viewport.current !== null) {
+      onScrolled(viewport.current);
+    }
+    cancelAnimationFrame(settling.current);
+    settling.current = requestAnimationFrame(() => {
+      settling.current = requestAnimationFrame(() => {
+        settling.current = 0;
+      });
+    });
+  }, [viewport, onScrolled, scrollToEnd]);
+  // A message has its real height only once it is in view, and following is what brings it there.
+  // So the thread follows once more when its size changes right after; not when it changes later, as
+  // it does when the person opens something in it.
   useEffect(() => {
+    if (content.current === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (settling.current !== 0 && atBottom.current) {
+        follow();
+      }
+    });
+    observer.observe(content.current);
+    return () => {
+      observer.disconnect();
+    };
+  }, [content, atBottom, follow]);
+  // The thread follows before the page is painted: a scroll told of between the growth and the follow
+  // would find it away from its end, which looks like a reader who scrolled up.
+  useLayoutEffect(() => {
+    if (left.current) {
+      atBottom.current = false;
+    }
     const newMessage = lastId !== previous.current;
     if (newMessage) {
       // A question the user has just sent is always shown, and so is a thread that was just opened.
@@ -443,19 +500,17 @@ function FollowNewest({
     }
     if (!newMessage) {
       // The answer only grew: follow at once, or a fast stream leaves the thread behind.
-      scrollToEnd({ behavior: 'instant' });
+      follow();
       return;
     }
     // A new message: two frames land after the scroller's own adjustment has painted.
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        scrollToEnd({ behavior: 'instant' });
-      });
+      frame = requestAnimationFrame(follow);
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [lastId, size, lastIsUser, atBottom, scrollToEnd]);
+  }, [lastId, size, lastIsUser, atBottom, follow]);
   return null;
 }
 

@@ -73,8 +73,8 @@ function macTestWorker(): string {
 const launchArgs = ['--no-sandbox'];
 
 export interface Session {
-  /** The agent that runs now; `restartAgent` replaces it. */
-  readonly agent: ChildProcess;
+  /** The agent that runs now; `restartAgent` replaces it. Throws when none was started. */
+  readonly agent: () => ChildProcess;
   readonly appArgs: readonly string[];
   readonly env: Record<string, string>;
   /** The agent's `HOME`, private to the test. */
@@ -93,6 +93,8 @@ export interface Session {
   readonly agentLog: () => string;
   readonly stopAgent: () => Promise<void>;
   readonly startAgent: () => Promise<void>;
+  /** Starts the agent the first time the test needs it; one the test has stopped stays stopped. */
+  readonly needAgent: () => Promise<void>;
 }
 
 export function stringEnv(extra: Record<string, string>): Record<string, string> {
@@ -154,8 +156,17 @@ export type LaunchOptions = Pick<Parameters<typeof electron.launch>[0] & object,
 // Kept in the test process so reloading or closing the renderer cannot erase its findings.
 const policyViolations = new WeakMap<Page, string[]>();
 
+/** Starts the app of the session, and before it the session's agent, unless the test has stopped it. */
+export async function launchApp(
+  session: Session,
+  options: LaunchOptions = {},
+): Promise<ElectronApplication> {
+  await session.needAgent();
+  return electron.launch({ args: [...session.appArgs], env: session.env, ...options });
+}
+
 export async function openApp(session: Session, options: LaunchOptions = {}): Promise<OpenedApp> {
-  const app = await electron.launch({ args: [...session.appArgs], env: session.env, ...options });
+  const app = await launchApp(session, options);
   return { app, ...(await prepareWindow(app)) };
 }
 
@@ -333,7 +344,8 @@ export async function windowText(page: Page): Promise<string> {
 }
 
 /**
- * Stops the real agent, puts a stand-in on its socket that answers each request line with
+ * Puts a stand-in in the place of the real agent, which is stopped if it runs and is not started
+ * if it does not: starting one unpacks a PostgreSQL. The stand-in answers each request line with
  * `answer` (a fixed reply, or a function of the line), and runs `check` on a new window; any
  * `securitypolicyviolation` of the page fails the check.
  */
@@ -344,10 +356,7 @@ export async function withStandIn(
   options: LaunchOptions & { readonly allowWindowClose?: boolean } = {},
 ): Promise<void> {
   const socketPath = agentSocketPath(session.env, process.platform);
-  session.agent.kill('SIGTERM');
-  if (session.agent.exitCode === null && session.agent.signalCode === null) {
-    await new Promise((resolve) => session.agent.once('exit', resolve));
-  }
+  await session.stopAgent();
   mkdirSync(path.dirname(socketPath), { recursive: true });
   rmSync(socketPath, { force: true });
   const server = net.createServer((socket) => {
@@ -397,8 +406,9 @@ export const test = base.extend<
     },
     { scope: 'worker', timeout: 10 * 60_000 },
   ],
-  // A real agent from this repo, with its socket in a private runtime directory and its settings
-  // in a private home directory.
+  // The place of a real agent from this repo, with its socket in a private runtime directory and its
+  // settings in a private home directory. The agent starts when the app is opened, so a test with a
+  // stand-in never starts one.
   session: async ({ sessionBinary }, use) => {
     const mac = process.platform === 'darwin';
     const root = mac
@@ -446,8 +456,11 @@ export const test = base.extend<
       CONSTRUCT_BROWSER_URL: '',
     });
     let agent: ChildProcess | null = null;
+    // Whether the test has started or stopped the agent, so that opening the app leaves it as it is.
+    let decided = false;
 
     const startAgent = async (): Promise<void> => {
+      decided = true;
       const log = openSync(logPath, 'a');
       const args = mac
         ? ['--exact', '--ignored', '--nocapture', 'service::worker::fixture']
@@ -465,6 +478,7 @@ export const test = base.extend<
       }).toPass({ timeout: 10_000 });
     };
     const stopAgent = async (): Promise<void> => {
+      decided = true;
       const running = agent;
       if (running === null) {
         return;
@@ -477,9 +491,8 @@ export const test = base.extend<
     };
 
     try {
-      await startAgent();
       await use({
-        get agent() {
+        agent: () => {
           if (agent === null) {
             throw new Error('the agent was never started');
           }
@@ -494,9 +507,14 @@ export const test = base.extend<
         workspaceDir: path.join(dataHome, 'construct', 'workspace'),
         recordsDir: path.join(dataHome, 'construct', 'records'),
         appArgs: [appDir, ...launchArgs, `--user-data-dir=${userDataDir}`],
-        agentLog: () => readFileSync(logPath, 'utf8'),
+        agentLog: () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''),
         stopAgent,
         startAgent,
+        needAgent: async () => {
+          if (!decided) {
+            await startAgent();
+          }
+        },
       });
     } finally {
       await stopAgent();
@@ -516,7 +534,7 @@ export const test = base.extend<
     }
   },
   app: async ({ session }, use) => {
-    const app = await electron.launch({ args: [...session.appArgs], env: session.env });
+    const app = await launchApp(session);
     try {
       await use(app);
     } finally {

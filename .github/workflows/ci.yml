@@ -406,10 +406,12 @@ jobs:
       - name: Test the app under a virtual display
         # The Playwright fixtures launch Electron with --no-sandbox.
         # Playwright gives whole files to a shard, which leaves one with three times the tests of
-        # another; with --fully-parallel it deals out single tests. One still runs at a time.
+        # another; with --fully-parallel it deals out single tests. Four run at a time, one for
+        # each processor of the machine, each with a display of its own (tests/displays.ts).
         run: >-
           xvfb-run -a npm exec -- playwright test
-          --fully-parallel --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --fully-parallel --workers=4
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

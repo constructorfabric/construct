@@ -1,10 +1,16 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { _electron as electron } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { ask, assistant, configure, input, test as chatTest } from './chat-helpers';
-import { expect, openApp, recordDownloads, recordNavigations, recordOpenedLinks } from './fixtures';
+import {
+  expect,
+  launchApp,
+  openApp,
+  recordDownloads,
+  recordNavigations,
+  recordOpenedLinks,
+} from './fixtures';
 import { closedPort, cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
 import type { Site } from './glasshouse-site';
 import type { Provider } from './provider';
@@ -15,8 +21,9 @@ const test = chatTest.extend<{ site: Site; trust: boolean }>({
   trust: [true, { option: true }],
   site: siteFixture,
   app: async ({ session, site, trust }, use) => {
-    const app = await electron.launch({
-      args: trust ? [...session.appArgs, site.trustFlag] : [...session.appArgs],
+    const app = await launchApp({
+      ...session,
+      appArgs: trust ? [...session.appArgs, site.trustFlag] : session.appArgs,
       env: { ...session.env, CONSTRUCT_GLASSHOUSE_URL: '' },
     });
     try {
