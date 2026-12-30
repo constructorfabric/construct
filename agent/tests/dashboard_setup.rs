@@ -2511,9 +2511,8 @@ fn the_estimate_says_what_a_setup_takes_before_anything_is_asked_or_written() {
     assert_eq!(ready["state"], "ready", "{ready}");
     assert_eq!(ready["sessions"], 3, "{ready}");
     assert!(ready["text_bytes"].as_u64().unwrap() > 0, "{ready}");
-    // The three small sessions share one reading, which is a call for the notes and one for the
-    // guesses.
-    assert_eq!(ready["calls"], 2, "{ready}");
+    // The three small sessions share one reading, which is one call.
+    assert_eq!(ready["calls"], 1, "{ready}");
     assert!(range(&ready["minutes"]).0 >= 1.0);
     assert!(range(&ready["usd"]).0 > 0.0);
     range(&ready["tokens"]);
@@ -2636,7 +2635,7 @@ fn the_estimate_is_of_what_is_left_to_read() {
         .job_with_notes(Paid::new(&state))
         .with_model_state(state);
     let whole = estimate(&job);
-    assert_eq!(whole["calls"], 2, "{whole}");
+    assert_eq!(whole["calls"], 1, "{whole}");
 
     let _ = job.start("");
     wait_for_job(&job, "failed");
