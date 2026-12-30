@@ -1,4 +1,4 @@
-import GridLayout from 'react-grid-layout';
+import { GridLayout, noCompactor } from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -11,8 +11,14 @@ const columns = 12;
 /** The height of a row, and the gap between widgets, in pixels. */
 const rowHeight = 56;
 const gap = 16;
+const gridConfig = {
+  cols: columns,
+  rowHeight,
+  margin: [gap, gap],
+  containerPadding: [0, 0],
+} as const;
 
-function layoutOf(widgets: readonly Widget[]): Layout[] {
+function layoutOf(widgets: readonly Widget[]): Layout {
   return widgets.map(({ id, position }) => ({
     i: id,
     x: position.column,
@@ -38,7 +44,7 @@ export function DashboardGrid({
 }): ReactNode {
   const [ref, { width }] = useSize<HTMLDivElement>();
   // A new document starts from its own places: the ones the user made belong to the old one.
-  const [kept, setKept] = useState<{ widgets: readonly Widget[]; layout: Layout[] }>({
+  const [kept, setKept] = useState<{ widgets: readonly Widget[]; layout: Layout }>({
     widgets,
     layout: layoutOf(widgets),
   });
@@ -54,15 +60,12 @@ export function DashboardGrid({
       {width > 0 && (
         <GridLayout
           width={width}
-          cols={columns}
-          rowHeight={rowHeight}
-          margin={[gap, gap]}
-          containerPadding={[0, 0]}
+          gridConfig={gridConfig}
           layout={layout}
           // The document says where a widget is: nothing slides up to fill a gap.
-          compactType={null}
-          isDraggable={arrangeable}
-          isResizable={arrangeable}
+          compactor={noCompactor}
+          dragConfig={{ enabled: arrangeable }}
+          resizeConfig={{ enabled: arrangeable }}
           onLayoutChange={(next) => {
             setKept((current) => ({ ...current, layout: next }));
           }}
