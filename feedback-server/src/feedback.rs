@@ -64,7 +64,7 @@ impl toolkit::Gear for Feedback {
     async fn init(&self, ctx: &GearCtx) -> Result<()> {
         let config: FeedbackConfig = ctx.config_or_default()?;
         config.validate()?;
-        let repository = Arc::new(FeedbackRepository::new(ctx.db_required()?));
+        let repository = Arc::new(FeedbackRepository::new(ctx.db_required()?.into()));
         self.repository
             .set(repository)
             .map_err(|_| anyhow::anyhow!("the feedback gear is already initialized"))?;
