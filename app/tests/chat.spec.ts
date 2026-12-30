@@ -886,6 +886,9 @@ test('each conversation keeps its own scroll position', async ({ page, provider 
   await expect.poll(() => atBottom(page)).toBe(true);
   await openRow(page, 'count alpha').click();
   await expect(assistant(page)).toContainText('alpha line 59');
+  // A thread that opens goes to its end over a few frames, sooner than a person can scroll.
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await page.waitForTimeout(300);
   await thread.evaluate((element) => {
     element.scrollTop = 0;
   });
