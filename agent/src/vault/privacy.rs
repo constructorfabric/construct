@@ -82,9 +82,12 @@ impl Privacy {
         !self.asked && update.minutes == DEFAULT
     }
 
+    /// Whether the session has to end. A first start has no choice of the person yet, so no idle
+    /// interval either: a computer nobody has touched for a while must not stop it.
     pub(super) fn expired(self, screen_locked: bool, idle_seconds: Option<u64>) -> bool {
         screen_locked
-            || self.enabled
+            || self.asked
+                && self.enabled
                 && idle_seconds.is_some_and(|elapsed| elapsed >= u64::from(self.minutes) * 60)
     }
 
@@ -157,6 +160,9 @@ mod tests {
             assert!(!policy.expired(false, Some(u64::MAX)));
             assert!(policy.expired(true, None));
         }
+        let first = Privacy::initial(Ok(None), 10);
+        assert!(!first.expired(false, Some(u64::MAX)));
+        assert!(first.expired(true, None));
     }
 
     #[test]

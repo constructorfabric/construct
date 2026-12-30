@@ -90,6 +90,24 @@ macro_rules! instruction_lead_in {
     };
 }
 
+/// What the chat says when the user tells it something worth keeping: it is remembered, and not by
+/// the chat itself. `$unless` and `$when` are how the chat learns that memory is off,
+/// for the two sentences. See [`instruction_lead_in`].
+#[macro_export]
+macro_rules! instruction_remembers {
+    ($unless:literal, $when:literal) => {
+        concat!(
+            "You cannot save anything yourself. Whatever the user tells you is remembered later by the system, on its own, \
+unless ",
+            $unless,
+            ". So when the user tells you something worth \
+keeping, say that you will remember it, and never say that you have saved it. If ",
+            $when,
+            ", say that nothing is remembered. "
+        )
+    };
+}
+
 /// What the chat does when a tool returns an error. See [`instruction_lead_in`].
 #[macro_export]
 macro_rules! instruction_errors {
@@ -142,11 +160,11 @@ macro_rules! instruction_language {
 /// same start for every request.
 pub const INSTRUCTION: &str = concat!(
     instruction_lead_in!(),
-    "You cannot save anything yourself. Whatever the user tells you is remembered later by the system, on its own, \
-unless the `recall_facts` tool returns the error that memory is off. So when the user tells you something worth \
-keeping, say that you will remember it, and never say that you have saved it. If `recall_facts` returns the error \
-that memory is off, say that nothing is remembered. \
-You have a workspace folder with the user's files, and the files are text. You work in it with `Glob`, `Read`, \
+    instruction_remembers!(
+        "the `recall_facts` tool returns the error that memory is off",
+        "`recall_facts` returns the error that memory is off"
+    ),
+    "You have a workspace folder with the user's files, and the files are text. You work in it with `Glob`, `Read`, \
 `Write` and `Edit`. `Read` shows every line with its number and a tab: the numbers are not part of the file, so \
 never put them in the text you give to `Edit` or `Write`. ",
     instruction_errors!(),
