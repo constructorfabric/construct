@@ -4,9 +4,11 @@
 //! The session's first message holds the setup's instruction and its start. Claude Code works with
 //! its own `Read`, `Glob`, `Grep`, `Write` and `Edit`, in the workspace folder only, with `history` and
 //! `setup-notes` closed to writes and its own `.claude` closed to all of them, with no shell and no sub-agents,
-//! and keeps its own context. When its turn ends the app checks the files; what the check finds is
-//! told to the same session, at most [`FIXES`] times. The sessions run in the workspace folder, which the Claude Code reader
-//! skips, and no settings file of the person is read.
+//! and keeps its own context. When it ends the app checks the files; what the check finds is told to
+//! a session of its own, at most [`FIXES`] times. That one is given what is wrong and nothing the
+//! first one read, as each step of a session sends all it has read again; only when a file was not
+//! written at all is the setup told again whole. The sessions run in the workspace folder, which the
+//! Claude Code reader skips, and no settings file of the person is read.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,7 +17,7 @@ use chat_core::chat::{Counter, Outcome, Step};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::chat::setup::{Outcome as SetupOutcome, SetupFiles};
+use crate::chat::setup::{CLAUDE_FIX_INSTRUCTION, Outcome as SetupOutcome, SetupFiles};
 use crate::claude_chat::{Attempt, ClaudeSession, Rules, SessionTurn};
 use crate::claude_code::Search;
 use crate::diagnostics::Event;
@@ -44,7 +46,7 @@ const SETUP_RULES: Rules = Rules {
 /// its default.
 const MODEL: ClaudeModelName = ClaudeModelName::Opus;
 
-/// How many times what the check finds is told to the session.
+/// How many times what the check finds is told to a session.
 pub const FIXES: usize = 2;
 
 /// The dashboard setup on Claude Code.
@@ -82,8 +84,8 @@ impl ClaudeSetup {
         self
     }
 
-    /// Run the session with `instruction` and `start`, then tell it what `files` find wrong, until
-    /// they find nothing or [`FIXES`] such turns have run. Once a turn is over, `files` are told
+    /// Run a session that is told `setup`, then one for what `files` find wrong, until
+    /// they find nothing or [`FIXES`] such sessions have run. Once a session is over, `files` are told
     /// each file it wrote. `meter` counts the text sent to Claude Code (the messages and what its
     /// tools read) and received from it (its text, and its calls as they are written).
     ///
@@ -91,24 +93,21 @@ impl ClaudeSetup {
     /// The plain reason Claude Code could not run the session.
     pub(crate) async fn run(
         &self,
-        instruction: &str,
-        start: &str,
+        setup: &[&str],
         files: &dyn SetupFiles,
         cancel: &CancellationToken,
         meter: &Counter,
     ) -> Result<SetupOutcome, String> {
         let ready = self.session.ready()?;
-        let mut id = uuid::Uuid::new_v4().to_string();
         let mut model = Some(MODEL);
-        let mut content = vec![text(instruction), text(start)];
-        let mut resume = false;
-        // What the session has cost so far, in dollars.
-        let mut cost = 0.0;
+        let setup: Vec<Value> = setup.iter().map(|part| text(part)).collect();
+        let mut content = setup.clone();
         let mut fix = 0;
         while fix <= FIXES {
             meter.sent(content.iter().map(text_len).sum());
+            let id = uuid::Uuid::new_v4().to_string();
             let turn = SessionTurn {
-                resume,
+                resume: false,
                 id: &id,
                 model,
                 content: content.clone(),
@@ -150,19 +149,9 @@ impl ClaudeSetup {
                 )
                 .emit();
                 model = None;
-                if !resume {
-                    // The first id may be held by the session that was refused.
-                    id = uuid::Uuid::new_v4().to_string();
-                }
                 continue;
             }
-            if let Some(mut used) = used {
-                // The result of a resumed session holds the cost of the turns before it, unless
-                // this Claude Code is an older one.
-                if resume && used.usd >= cost {
-                    used.usd -= cost;
-                }
-                cost += used.usd;
+            if let Some(used) = used {
                 files.used(used);
             }
             // The process of the turn is gone: the files are as it left them.
@@ -189,16 +178,15 @@ impl ClaudeSetup {
             let Some(problem) = files.problems().filter(|_| fix < FIXES) else {
                 return Ok(SetupOutcome::Done);
             };
-            content = vec![text(&format!(
-                "The app checked the files and found this: {problem} Fix it, then answer with one \
-                 short text."
-            ))];
-            if crate::vault::worker_root().is_some() {
-                content.insert(0, text(instruction));
-                content.insert(1, text(start));
+            let told = text(&format!(
+                "The app checked the files and found this: {} Fix it, then answer with one short text.",
+                problem.told
+            ));
+            content = if problem.unwritten {
+                setup.iter().cloned().chain([told]).collect()
             } else {
-                resume = true;
-            }
+                vec![text(CLAUDE_FIX_INSTRUCTION), told]
+            };
             fix += 1;
         }
         Ok(SetupOutcome::Done)

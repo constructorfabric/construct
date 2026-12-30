@@ -132,7 +132,7 @@ fn notes_of(workspace: &Workspace, sessions: &BTreeSet<&str>) -> String {
                     .next()
                     .is_some_and(|session| sessions.contains(session));
             }
-            if keep {
+            if keep && !session_notes::is_work(line) {
                 text.push_str(line);
                 text.push('\n');
             }
@@ -746,6 +746,20 @@ mod tests {
         }
         let sessions: Vec<&str> = pattern.quotes.iter().map(|q| q.session.as_str()).collect();
         assert_eq!(sessions, ["t/c", "t/d"]);
+    }
+
+    #[test]
+    fn a_pattern_is_written_from_the_notes_without_their_lists_of_work() {
+        let stand = Stand::new("work");
+        let notes = "unit: t/s@1\n\n=== t/s@1 ===\n\"keep it short\"\n- work: moved the shop\n";
+        stand
+            .workspace
+            .write(&format!("{}/n.md", session_notes::DIR), notes)
+            .unwrap();
+        assert_eq!(
+            notes_of(&stand.workspace, &BTreeSet::from(["t/s"])),
+            "=== t/s@1 ===\n\"keep it short\"\n"
+        );
     }
 
     #[tokio::test]

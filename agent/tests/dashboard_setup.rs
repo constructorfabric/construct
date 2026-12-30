@@ -16,7 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use connectors::{ClaudeCode, Registry};
-use construct_agent::chat::setup::CLAUDE_INSTRUCTION;
+use construct_agent::chat::setup::{
+    CLAUDE_FIX_INSTRUCTION, CLAUDE_INSTRUCTION, CLAUDE_NOTES_INSTRUCTION,
+};
 use construct_agent::chat::tool::ChatTool;
 use construct_agent::claude_code::Search;
 use construct_agent::claude_setup::{ClaudeSetup, FIXES};
@@ -405,11 +407,11 @@ fn an_account_that_cannot_use_the_model_builds_the_dashboard_on_its_default() {
     for args in [&default, &fixed] {
         assert!(!args.iter().any(|a| a == "--model"), "{args:?}");
     }
-    // The setup is told again, to a session of its own, which the fix goes on with.
+    // The setup is told again, to a session of its own, and so is the fix.
     assert_eq!(stand.bin("message2.txt"), stand.bin("message1.txt"));
-    let id = after(&default, "--session-id");
-    assert_ne!(id, after(&asked, "--session-id"));
-    assert_eq!(after(&fixed, "--resume"), id);
+    let ids = [&asked, &default, &fixed].map(|args| after(args, "--session-id"));
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(ids[1], ids[2]);
 }
 
 #[test]
@@ -430,7 +432,7 @@ fn a_run_the_default_model_fails_too_says_so_and_does_not_start_again() {
 }
 
 #[test]
-fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_they_pass() {
+fn what_the_check_finds_is_told_to_a_short_session_and_the_files_are_kept_once_they_pass() {
     let good = dashboard(&["lab"], &json!({}));
     let not_a_dashboard = json!({ "type": "not a dashboard" }).to_string();
     // The first turn writes files wrong, or leaves the findings out (`None`); the session is told
@@ -441,8 +443,21 @@ fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_
             vec!["`dashboards/activity.json` does not pass its type"],
         ),
         (
-            vec![("dashboard.json", Some("{".to_owned()))],
+            vec![("dashboard.json", Some("{]".to_owned()))],
             vec!["`dashboards/activity.json` is not JSON."],
+        ),
+        // A file that ends too early holds only a part of what was found.
+        (
+            vec![("dashboard.json", Some("{".to_owned()))],
+            vec!["`dashboards/activity.json` is missing or cannot be read."],
+        ),
+        (
+            vec![("findings.json", Some("{\"trackers\": [".to_owned()))],
+            vec!["`findings.json` is missing or cannot be read."],
+        ),
+        (
+            vec![("findings.json", Some(String::new()))],
+            vec!["`findings.json` is missing or cannot be read."],
         ),
         (
             vec![("findings.json", Some("[]".to_owned()))],
@@ -450,7 +465,7 @@ fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_
         ),
         (
             vec![("report.md", Some("x".repeat(70_000)))],
-            vec!["`setup-report.md` is too long, or not text."],
+            vec!["`setup-report.md` is longer than 64 KB, or not text."],
         ),
         (
             vec![("findings.json", None)],
@@ -458,7 +473,7 @@ fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_
         ),
         (
             vec![
-                ("dashboard.json", Some("{".to_owned())),
+                ("dashboard.json", Some("{]".to_owned())),
                 ("findings.json", Some("[]".to_owned())),
             ],
             vec![
@@ -499,15 +514,38 @@ fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_
         assert_eq!(done["report"], REPORT, "{told}");
 
         assert_eq!(stand.claude_runs().len(), 2, "{told}");
-        // The second turn continued the first session, and was told what the check found.
-        let id = after(&stand.claude_args(1), "--session-id").to_owned();
-        assert_eq!(after(&stand.claude_args(2), "--resume"), id);
-        let message: Value = serde_json::from_str(&stand.bin("message2.txt")).unwrap();
-        let text = message["message"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains(&told), "{told} in {text}");
+        // The second session is not the first one again, which would send all it read once more.
+        let [first, second] = [1, 2].map(|run| stand.claude_args(run));
+        assert!(!second.iter().any(|a| a == "--resume"), "{second:?}");
+        assert_ne!(
+            after(&first, "--session-id"),
+            after(&second, "--session-id")
+        );
+        let blocks = told_in(&stand.bin("message2.txt"));
+        assert!(
+            blocks.last().unwrap().contains(&told),
+            "{told} in {blocks:?}"
+        );
+        // Files that are there are only put right; what was not written needs the whole setup.
+        if told.contains("is missing") {
+            assert_eq!(blocks[0], CLAUDE_INSTRUCTION, "{told}");
+        } else {
+            assert_eq!(blocks[0], CLAUDE_FIX_INSTRUCTION, "{told}");
+            assert_eq!(blocks.len(), 2, "{told}");
+        }
         let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
         assert_eq!(page["payload"]["hidden_projects"], json!(["lab"]));
     }
+}
+
+/// The texts of the `message` that a run of the fake `claude` was given.
+fn told_in(message: &str) -> Vec<String> {
+    let message: Value = serde_json::from_str(message).unwrap();
+    let blocks = message["message"]["content"].as_array().unwrap();
+    blocks
+        .iter()
+        .map(|block| block["text"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// The name under which a run of the fake `claude` finds the fixed copy of the file `name`.
@@ -1172,6 +1210,42 @@ fn a_run_with_notes_reads_every_session_in_time_order_then_builds_the_dashboard_
     assert!(stand.read(ACTIVITY_FILE).is_some());
     assert!(!stand.base.join("data/workspace/history").exists());
     assert!(!stand.base.join("data/workspace/setup-notes").exists());
+}
+
+#[test]
+fn a_run_with_notes_on_claude_code_starts_the_dashboard_from_them() {
+    let claude = FakeClaude {
+        files: run_files(&dashboard(&["lab"], &json!({}))),
+        ..FakeClaude::running(vec![writes(&ALL_FILES)])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+
+    let message: Value = serde_json::from_str(&stand.bin("message1.txt")).unwrap();
+    let blocks: Vec<&str> = message["message"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["text"].as_str().unwrap())
+        .collect();
+    let [instruction, material, start] = blocks[..] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(instruction, CLAUDE_NOTES_INSTRUCTION);
+    assert_eq!(start, "Set up my dashboard.");
+    // Each session file is listed with its notes, and the notes are there.
+    let listed = material
+        .lines()
+        .filter(|line| line.starts_with("history/") && line.ends_with("| below"))
+        .count();
+    assert_eq!(listed, 3, "{material}");
+    assert!(material.contains("=== the notes, oldest session first ==="));
 }
 
 #[test]
@@ -2577,8 +2651,8 @@ fn the_estimate_is_of_what_is_left_to_read() {
 #[test]
 fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
     let document = dashboard(&["lab"], &json!({}));
-    // The check finds the first files wrong, so the session has a second turn. The result of a
-    // resumed session holds what the session cost before it.
+    // The check finds the first files wrong, so a second session corrects them. Each result holds
+    // what its own session cost.
     let costs = |usd: f64, tokens: u64| {
         json!({"type":"result","subtype":"success","is_error":false,"result":"ok",
             "total_cost_usd": usd,
@@ -2591,7 +2665,7 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
     first.push_str(&copies(&[("bad.json", ACTIVITY_FILE)]));
     first.push_str(&echo(&[costs(2.0, 500)]));
     let mut second = copies(&ALL_FILES);
-    second.push_str(&echo(&[costs(2.25, 50)]));
+    second.push_str(&echo(&[costs(0.25, 50)]));
     let claude = FakeClaude {
         files,
         ..FakeClaude::running(vec![first, second])
@@ -2614,7 +2688,7 @@ fn the_status_says_what_the_run_used_while_it_goes_and_once_it_is_done() {
 
     let done = wait_for_job(&job, "done");
     let used = &done["used"];
-    // The notes, the guesses and the profile; then the two turns of the session.
+    // The notes, the guesses and the profile; then the two sessions.
     assert_eq!(used["calls"], 3 + 2, "{done}");
     assert_eq!(used["in"], 3 * 1000 + 550, "{done}");
     assert_eq!(used["out"], 3 * 100 + 20, "{done}");

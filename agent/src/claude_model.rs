@@ -499,6 +499,11 @@ impl ClaudeModel {
         };
         let arguments = arguments(model, system.as_ref().map(SystemFile::path));
         let mut command = claude_command(&program, &search, &self.folder, arguments);
+        if flow.sends_once() {
+            // Claude Code writes every prompt to the cache for the next turn. Here none follows, and
+            // a write costs up to twice what the text costs without it.
+            command.env("DISABLE_PROMPT_CACHING", "1");
+        }
         let Ok(mut child) = command.spawn() else {
             return (Once::Failed("Claude Code does not start"), None);
         };
