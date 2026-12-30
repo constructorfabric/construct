@@ -188,8 +188,11 @@ test('the thread follows the answer down only while the reader is at the bottom'
   await thread.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
+  // Also on a slow computer, where several lines arrive before the page is drawn again.
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   await ask(page, 'again');
-  await expect(assistant(page).last()).toContainText('line 59');
+  await expect(assistant(page).last()).toContainText('line 59', { timeout: 20_000 });
   await expect.poll(() => atBottom(page)).toBe(true);
 });
 
